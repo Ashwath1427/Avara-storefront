@@ -1,33 +1,33 @@
 {
   "enabled": true,
-  "version": "1.2.4",
+  "version": "1.2.5",
   "platforms": {
     "windows": {
       "enabled": true,
-      "version": "1.2.4",
-      "filename": "AVARA-1.2.4-windows-setup.exe",
-      "size": 133223224,
-      "sha256": "eb897c6341612504e590cb2c1e7a4290f1318ea88c13dbe982aff9010cdaefb8",
+      "version": "1.2.5",
+      "filename": "AVARA-1.2.5-fix1-windows-setup.exe",
+      "size": 149767870,
+      "sha256": "7f2af6ee8c4c965421d2879d268488e02dec60113ad682cc16e12a09cad5bc6a",
       "parts": [
         {
-          "name": "AVARA-1.2.4-windows-setup.exe.part01",
+          "name": "AVARA-1.2.5-fix1-windows-setup.exe.part01",
           "size": 41943040,
-          "sha256": "248f8cedbe7f44958aa8796d44e5708909ff2239d2f6b1cf318c0a8cd9b3ae14"
+          "sha256": "4d507602bf11d60e25132d10e081d33b1e45353744575cdef83dab3ab5da2d60"
         },
         {
-          "name": "AVARA-1.2.4-windows-setup.exe.part02",
+          "name": "AVARA-1.2.5-fix1-windows-setup.exe.part02",
           "size": 41943040,
-          "sha256": "c891d0190794a69551882daf58d22e8705d8f886d0431cc6d218c5ecc19bee8f"
+          "sha256": "620b996cf30ec86b604e196c867b972962cd3873323874e9f7f8ba8aff197fc2"
         },
         {
-          "name": "AVARA-1.2.4-windows-setup.exe.part03",
+          "name": "AVARA-1.2.5-fix1-windows-setup.exe.part03",
           "size": 41943040,
-          "sha256": "de4c2d3515d98d7de07ee7e08c3a8e690a39d9e9ac22cfa635c316540749f207"
+          "sha256": "bed18ea77e4f1832ca2186bc87a2d6ec2771091a0e7e5b79b8d84da7c107d2b2"
         },
         {
-          "name": "AVARA-1.2.4-windows-setup.exe.part04",
-          "size": 7394104,
-          "sha256": "a08aec90e96d62c41466b31e29bf8f1e0dab5f3540f892207e5ec404643ca8f0"
+          "name": "AVARA-1.2.5-fix1-windows-setup.exe.part04",
+          "size": 23938750,
+          "sha256": "50dc2aac8613c238c56496bfb80387187602b62d6262e82bc76b9449f4a35225"
         }
       ],
       "requirement": "Windows 10 or 11 (64-bit)"
@@ -69,41 +69,47 @@
     }
   },
   "notes": [
-    "Long questions get a full answer in seconds",
-    "AVARA no longer mistakes your questions for commands",
-    "Recovers by itself if it ever closes unexpectedly",
-    "Focus mode: just type your PIN to unlock early",
-    "Attach any file, including videos",
-    "Appearance colours and light mode work in every style"
+    "Try AVARA Basic free for one week",
+    "Websites now come with real photos and look great on phones",
+    "Presentations get photos, speaker notes and key takeaways",
+    "New offline voices: Warm, Bright, Calm and Deep",
+    "A smoother Dynamic Island and better voice understanding",
+    "Say \"open my <name> workspace\" or \"open Spotify web\""
   ],
   "email": {
-    "subject": "Important AVARA update: please install 1.2.4",
-    "intro": "AVARA 1.2.4 is out for Windows and Mac. We read every review and crash report you sent, fixed the problems you told us about, and added new security and stability protection.",
-    "urgent": true,
+    "subject": "AVARA 1.2.5 is here: better websites, slides and voices",
+    "intro": "AVARA 1.2.5 is out for Windows (Mac follows in the next few days). Here is what is new.",
+    "urgent": false,
     "sections": [
       {
-        "title": "Fixed from your reviews",
+        "title": "Build things",
         "items": [
-          "Long questions now get a full answer in seconds (no more messages about Groq, Ollama or a local model)",
-          "AVARA no longer mistakes questions for commands: \"time complexity\" isn't the clock, \"write a poem about rain\" isn't the weather, and \"how do I mute someone on Instagram\" won't mute your computer",
-          "Settings → Appearance: colours now apply in every interface style, and Light mode works",
-          "Focus mode: to end a locked session early, just type your PIN on the lock screen"
+          "Websites: real, licensed photos (with credits), a cleaner design that works on phones, and they are saved in your AVARA workspace folder",
+          "Presentations: a title slide, photos, speaker notes, key takeaways and exactly the number of slides you ask for"
         ]
       },
       {
-        "title": "Security & stability",
+        "title": "Talk to AVARA",
         "items": [
-          "If AVARA ever closes unexpectedly, it now reopens by itself within a few seconds",
-          "AVARA only types into other apps when you clearly ask it to (\"type …\")",
-          "Crash reports are only sent with your OK, with keys and passwords removed, and now tell us exactly what went wrong so we can fix it faster"
+          "New offline voices: Warm, Bright, Calm and Deep (Settings → Voice & listening)",
+          "Replies appear instantly; press both Alt keys to stop AVARA talking",
+          "Better understanding of what you say, e.g. \"start a focus mode for one minute\"",
+          "Say \"open my <name> workspace\" to restore a saved workspace, or \"web\" to use a website, e.g. \"open Spotify web\""
         ]
       },
       {
-        "title": "New",
+        "title": "Smoother and fixed",
         "items": [
-          "Attach any file in chat, even videos: ask \"what is this video about?\"",
-          "AVARA remembers your name: ask \"do you know me?\"",
-          "Mac (Apple Silicon) gets the same update today"
+          "The Dynamic Island is smoother and no longer flickers",
+          "Study Mode: clear old plans in one click",
+          "Fixed: a rare freeze at start-up, and focus mode by voice",
+          "The Spotify login was removed on purpose: Spotify still works through the app or website"
+        ]
+      },
+      {
+        "title": "New here?",
+        "items": [
+          "Try AVARA Basic free for one week: no card needed"
         ]
       }
     ]
