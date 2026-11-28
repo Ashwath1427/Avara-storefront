@@ -19,6 +19,12 @@
     .eyebrow{color:var(--cyan);font:500 12px/1.4 "DM Mono",ui-monospace,monospace;letter-spacing:.18em;text-transform:uppercase}
     h1{margin:16px 0 4px;font-size:clamp(1.75rem,1.4rem + 1.4vw,2.5rem);letter-spacing:-.03em;line-height:1.1}h2{font-size:1.05rem;margin:0 0 6px;letter-spacing:-.01em}
     .meta{color:var(--muted);font-size:13px}
+    .usage{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 16px;margin-top:10px;max-width:760px}
+    .usage .u-top{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
+    .usage .u-top b{color:var(--text);font-weight:600}
+    .usage .u-bar{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:5px}
+    .usage .u-bar span{display:block;height:100%;border-radius:99px;background:var(--ok)}
+    .usage .u-bar span.warn{background:var(--warn)}.usage .u-bar span.bad{background:var(--bad)}
     .panel{border:1px solid var(--line);border-radius:18px;background:var(--panel);padding:20px;margin-top:16px}
     input,select,textarea{padding:10px 14px;border:1px solid var(--line-strong);border-radius:10px;background:var(--bg);color:var(--text);font:inherit;min-height:44px}
     textarea{min-height:120px;width:100%;resize:vertical}
@@ -109,7 +115,8 @@
 
     <section class="panel" data-panel="emails" hidden>
       <div class="row" style="justify-content:space-between"><p class="meta" id="email-config"></p><div class="row"><button class="btn" id="email-new" type="button">Write an email</button><button class="btn secondary" id="emails-refresh" type="button">Refresh</button></div></div>
-      <div class="scroll"><table><thead><tr><th>Time</th><th>To</th><th>Type</th><th>Subject</th><th>Status</th></tr></thead><tbody id="email-body"></tbody></table></div>
+      <div class="row" id="email-tools"><button class="btn secondary" id="emails-view" type="button">Show bin</button><button class="btn secondary" id="emails-move" type="button">Move selected to bin</button><button class="btn secondary" id="emails-failed" type="button">Bin all failed</button><button class="btn secondary" id="emails-restore" type="button" hidden>Restore selected</button><button class="btn danger" id="emails-empty" type="button" hidden>Empty bin</button></div>
+      <div class="scroll"><table><thead><tr><th><input type="checkbox" id="email-all" aria-label="Select all emails" style="width:auto;min-height:0"></th><th>Time</th><th>To</th><th>Type</th><th>Subject</th><th>Status</th></tr></thead><tbody id="email-body"></tbody></table></div>
     </section>
 
     <section class="panel" data-panel="audit" hidden>
@@ -263,12 +270,39 @@ async function loadInstalls() {
     for (const item of result.entitlements) list.append(renderInstall(item));
   } catch (error) { notice(error.message); }
 }
+// Usage: plan time left, then each Basic allowance (used / limit / left). Pro has no limits.
+function usageBar(label, detail, fraction) {
+  const box = el('div'), top = el('div', 'u-top'), bar = el('div', 'u-bar'), fill = el('span');
+  top.append(el('b', '', label), el('span', '', detail));
+  const pct = Math.max(0, Math.min(1, fraction));
+  fill.style.width = (pct * 100).toFixed(1) + '%';
+  if (pct >= 1) fill.className = 'bad'; else if (pct >= .7) fill.className = 'warn';
+  bar.append(fill); bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', label + ': ' + detail);
+  bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-valuenow', Math.round(pct * 100));
+  box.append(top, bar); return box;
+}
+function usageBars(item) {
+  const wrap = el('div'), grid = el('div', 'usage'), now = Date.now() / 1000;
+  if (item.expires_at && item.starts_at && item.state !== 'cancelled') {
+    const total = Math.max(1, item.expires_at - item.starts_at), left = Math.max(0, item.expires_at - now);
+    const days = Math.ceil(left / 86400);
+    grid.append(usageBar('Plan time', days + ' day' + (days === 1 ? '' : 's') + ' left', 1 - left / total));
+  }
+  for (const u of (item.usage && item.usage.items) || []) {
+    grid.append(u.limit === null ? usageBar(u.label, 'Unlimited', 0)
+      : usageBar(u.label, u.used + ' of ' + u.limit + ' used · ' + u.left + ' left', u.limit ? u.used / u.limit : 1));
+  }
+  const reported = item.usage && item.usage.reported_at;
+  wrap.append(grid, el('div', 'meta', reported ? 'Usage as of ' + when(reported) : 'Usage not reported yet (it arrives with AVARA 1.2.5 or newer).'));
+  return wrap;
+}
 function renderInstall(item) {
   const card = el('article', 'item'), info = el('div');
   const title = el('h2', '', '#' + item.id + ' · ' + item.plan_name); title.append(pill(item.state));
   info.append(title, el('div', 'meta', 'Until ' + when(item.expires_at) + (item.paused_at && item.state !== 'active' ? ' · stopped ' + when(item.paused_at) : '')),
     el('div', 'meta', (item.installation_id || 'old app (not yet updated)') + (item.platform ? ' · ' + item.platform : '') + (item.last_seen ? ' · last seen ' + when(item.last_seen) : '')),
-    el('div', 'meta', (item.legacy ? 'From website order #' + item.legacy_order_id : 'From app order #' + item.source_order_id) + (item.customer_name ? ' · ' + item.customer_name + ' · ' + item.customer_email : '')));
+    el('div', 'meta', (item.legacy ? 'From website order #' + item.legacy_order_id : 'From app order #' + item.source_order_id) + (item.customer_name ? ' · ' + item.customer_name + ' · ' + item.customer_email : '')),
+    usageBars(item));
   const actions = el('div', 'actions');
   if (item.customer_email && item.installation_id) actions.append(button('Email', 'secondary', () => openEmail({installation_id: item.installation_id}, item.customer_name, item.customer_email, 'About your AVARA plan')));
   else actions.append(button('Email', 'secondary', () => openEmail(null, item.customer_name, item.customer_email, 'About your AVARA plan')));
@@ -434,21 +468,38 @@ $('email-form').addEventListener('submit', async event => {
   } catch (error) { notice(error.message); $('email-dialog').close(); }
   finally { $('email-send').disabled = false; }
 });
+let emailBin = false;
 async function loadEmails() {
   try {
-    const result = await api('/api/owner/emails');
-    $('email-config').textContent = result.configured ? 'Customer emails are sent automatically for orders, approvals and plan changes.'
+    const result = await api('/api/owner/emails?bin=' + emailBin);
+    $('email-config').textContent = emailBin ? 'Bin: emails you removed. Restore them, or empty the bin to delete failed ones for good.'
+      : result.configured ? 'Customer emails are sent automatically for orders, approvals and plan changes.'
       : 'Email sending is not set up yet: add RESEND_API_KEY (and a verified sender in AVARA_STORE_EMAIL_FROM) on Render. Emails below were not delivered.';
+    $('emails-view').textContent = emailBin ? 'Back to emails' : 'Show bin' + (result.in_bin ? ' (' + result.in_bin + ')' : '');
+    for (const id of ['emails-move', 'emails-failed']) $(id).hidden = emailBin;
+    for (const id of ['emails-restore', 'emails-empty']) $(id).hidden = !emailBin;
+    $('email-all').checked = false;
     const body = $('email-body'); body.textContent = '';
     for (const entry of result.emails) {
-      const row = el('tr'), status = el('td'); status.append(pill(entry.status));
+      const row = el('tr'), status = el('td'), pick = el('td'), box = el('input');
+      box.type = 'checkbox'; box.className = 'email-pick'; box.value = entry.id; box.style.cssText = 'width:auto;min-height:0';
+      box.setAttribute('aria-label', 'Select email to ' + entry.to); pick.append(box);
+      status.append(pill(entry.status));
       if (entry.error) status.append(el('div', 'meta', entry.error));
-      row.append(el('td', '', when(entry.at)), el('td', '', entry.to), el('td', '', entry.kind.replace('_', ' ')), el('td', '', entry.subject), status);
+      row.append(pick, el('td', '', when(entry.at)), el('td', '', entry.to), el('td', '', entry.kind.replace('_', ' ')), el('td', '', entry.subject), status);
       body.append(row);
     }
-    if (!result.emails.length) { const row = el('tr'), cell = el('td', 'meta', 'No emails yet.'); cell.colSpan = 5; row.append(cell); body.append(row); }
+    if (!result.emails.length) { const row = el('tr'), cell = el('td', 'meta', emailBin ? 'The bin is empty.' : 'No emails yet.'); cell.colSpan = 6; row.append(cell); body.append(row); }
   } catch (error) { notice(error.message); }
 }
+const pickedEmails = () => [...document.querySelectorAll('.email-pick:checked')].map(box => Number(box.value));
+async function emailAction(path, body) { notice((await api(path, 'POST', body)).message); loadEmails(); }
+$('email-all').onchange = () => document.querySelectorAll('.email-pick').forEach(box => { box.checked = $('email-all').checked; });
+$('emails-view').onclick = () => { emailBin = !emailBin; loadEmails(); };
+$('emails-move').onclick = () => { const ids = pickedEmails(); if (!ids.length) return notice('Tick the emails to move first.'); emailAction('/api/owner/emails/bin', {ids}); };
+$('emails-failed').onclick = () => { if (confirm('Move every failed or unsent email to the bin?')) emailAction('/api/owner/emails/bin', {failed: true}); };
+$('emails-restore').onclick = () => { const ids = pickedEmails(); if (!ids.length) return notice('Tick the emails to restore first.'); emailAction('/api/owner/emails/restore', {ids}); };
+$('emails-empty').onclick = () => { if (confirm('Empty the bin? Failed and unsent emails are deleted for good. Sent ones stay hidden here, so no customer gets the same email twice.')) emailAction('/api/owner/emails/bin/empty'); };
 $('emails-refresh').onclick = loadEmails;
 
 api('/api/owner/session').then(showDashboard).catch(showLogin);

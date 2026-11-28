@@ -203,6 +203,10 @@ def db():
     if 'deleted_at' not in columns:
         con.execute('ALTER TABLE orders ADD COLUMN deleted_at INTEGER')
     con.executescript(SQLITE_LICENSING_SCHEMA)
+    install_columns = {row[1] for row in con.execute('PRAGMA table_info(app_installations)')}
+    for column, kind in (('usage_json', 'TEXT'), ('usage_at', 'INTEGER')):
+        if column not in install_columns:  # SQLite stores made before the usage report
+            con.execute(f'ALTER TABLE app_installations ADD COLUMN {column} {kind}')
     con.executemany(
         'INSERT INTO plans(id,name,tier,price_inr,term_days,six_month,active,sort,legacy_label) '
         'VALUES (?,?,?,?,?,?,1,?,?) ON CONFLICT(id) DO NOTHING',
@@ -224,7 +228,7 @@ CREATE TABLE IF NOT EXISTS plans (
 CREATE TABLE IF NOT EXISTS app_installations (
   id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, legacy_code TEXT NOT NULL UNIQUE,
   platform TEXT NOT NULL DEFAULT 'unknown', app_version TEXT, user_id INTEGER REFERENCES users(id),
-  created INTEGER NOT NULL, last_seen INTEGER NOT NULL);
+  created INTEGER NOT NULL, last_seen INTEGER NOT NULL, usage_json TEXT, usage_at INTEGER);
 CREATE TABLE IF NOT EXISTS activation_codes (
   code_hash TEXT PRIMARY KEY, installation_id TEXT NOT NULL REFERENCES app_installations(id),
   nonce TEXT NOT NULL, hint TEXT NOT NULL,
@@ -1827,10 +1831,56 @@ class InstallationRegistration(BaseModel):
     app_version: str = Field(default='', max_length=40, pattern=r'^[0-9A-Za-z.+_-]*$')
 
 
+USAGE_FEATURES = ('website', 'presentation', 'screen')
+USAGE_LIMITS = {'website': 3, 'presentation': 3, 'screen': 30}  # the app's Basic allowances (backend/activation.LIMITS)
+USAGE_LABELS = {'website': 'Websites', 'presentation': 'Presentations', 'screen': 'Screen tasks'}
+
+
+def plan_usage(tier: str, six_month, usage_json, usage_at) -> dict:
+    """Per feature: used, limit and left this license period (Pro: no limit). 'reported' is when the app last said."""
+    try:
+        used = json.loads(usage_json) if usage_json else {}
+    except ValueError:
+        used = {}
+    items = []
+    for key in USAGE_FEATURES:
+        count = int(used.get(key, 0) or 0)
+        limit = None if tier == 'pro' else USAGE_LIMITS[key] * (2 if six_month else 1)
+        items.append({'feature': key, 'label': USAGE_LABELS[key], 'used': count, 'limit': limit,
+                      'left': None if limit is None else max(0, limit - count)})
+    return {'items': items, 'reported_at': usage_at}
+
+
 class InstallationStatusRequest(BaseModel):
     token: str = Field(pattern=r'^[a-f0-9]{64}$')
     platform: str = Field(default='unknown', pattern=r'^(windows|mac|linux|unknown)$')
     app_version: str = Field(default='', max_length=40, pattern=r'^[0-9A-Za-z.+_-]*$')
+    usage: dict[str, int] | None = None  # how much of each Basic allowance this installation used this period
+
+
+_usage_columns = {'ready': False, 'checked': 0.0}
+
+
+def usage_columns_ready(con) -> bool:
+    """Postgres gets the usage columns from migration 20261128000009: until it's applied, usage isn't stored
+    (a failed write would abort the whole activation check)."""
+    if isinstance(con, sqlite3.Connection) or _usage_columns['ready']:
+        return True
+    if time.monotonic() - _usage_columns['checked'] < 60:
+        return False
+    _usage_columns['checked'] = time.monotonic()
+    row = con.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema='avara_store' "
+                      "AND table_name='app_installations' AND column_name IN ('usage_json','usage_at')").fetchone()
+    _usage_columns['ready'] = bool(row and row[0] == 2)
+    return _usage_columns['ready']
+
+
+def store_usage(con, inst_id: str, usage: dict | None, now: int) -> None:
+    if not usage or not usage_columns_ready(con):
+        return
+    clean = {key: max(0, min(int(value), 100000)) for key, value in usage.items() if key in USAGE_FEATURES}
+    con.execute('UPDATE app_installations SET usage_json=?, usage_at=? WHERE id=?',
+                (json.dumps(clean, separators=(',', ':')), now, inst_id))
 
 
 @app.get('/api/plans')
@@ -2078,9 +2128,99 @@ def activation_status_v2(data: InstallationStatusRequest, request: Request, resp
             known = upsert_installation(con, data.token, data.platform, data.app_version, now)
             link_legacy_entitlement(con, known, data.token)
             audit(con, 'app:' + known, 'legacy_installation_linked', known, None, ip)
+        if known:
+            store_usage(con, known, data.usage, now)
         payload, code_info = installation_status(con, known, data.token, now)
         account = installation_account(con, known)
     return signed_status(payload, code_info, account)
+
+
+# ------------------------------------------------------------- one free week (Basic, once per account and per PC)
+FREE_WEEK = {'id': 'free_week', 'name': 'Free week', 'tier': 'basic', 'price_inr': 0, 'term_days': 7}
+
+
+class FreeWeekRequest(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+@app.post('/api/v2/trial/start')
+def start_free_week(data: FreeWeekRequest, request: Request, response: Response, background_tasks: BackgroundTasks):
+    """Seven days of Basic for a signed-in account that never had one, on a PC that never had one."""
+    response.headers['Cache-Control'] = 'no-store'
+    signing_key()
+    ip, inst_id, now = client_ip(request), licensing.installation_id(data.token), int(time.time())
+    rate_limit(f'trial-ip:{ip}', 10, 3600)
+    with db() as con:
+        require_licensing(con)
+        row = con.execute('SELECT user_id FROM app_installations WHERE id=?', (inst_id,)).fetchone()
+        if not row or not row[0]:
+            raise HTTPException(403, 'Sign in with your AVARA account to start your free week.')
+        user_id = row[0]
+        # shortcut: "per PC" = per AVARA installation token (kept on reinstall); wiping AVARA's data folder makes a new one
+        if con.execute("SELECT 1 FROM audit_log WHERE action='free_week_started' AND (target=? OR detail=?)",
+                       (f'user:{user_id}', inst_id)).fetchone():
+            raise HTTPException(409, 'This account or this computer has already had its free week. Choose a plan to keep using AVARA.')
+        current = con.execute('SELECT id, state, expires_at FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
+        if current and current[1] == 'active' and current[2] > now:
+            raise HTTPException(409, 'AVARA is already active on this computer.')
+        con.execute('INSERT INTO plans(id,name,tier,price_inr,term_days,six_month,active,sort,legacy_label) '
+                    "VALUES (?,?,?,?,?,0,0,99,'Free week — 7 days') ON CONFLICT(id) DO NOTHING",
+                    (FREE_WEEK['id'], FREE_WEEK['name'], FREE_WEEK['tier'], FREE_WEEK['price_inr'], FREE_WEEK['term_days']))
+        expires = now + FREE_WEEK['term_days'] * 86400
+        if current:
+            con.execute("UPDATE entitlements SET plan_id=?, tier=?, six_month=0, state='active', paused_at=NULL, starts_at=?, "
+                        'expires_at=?, source_order_id=NULL, updated_at=? WHERE id=?',
+                        (FREE_WEEK['id'], FREE_WEEK['tier'], now, expires, now, current[0]))
+        else:
+            con.execute("INSERT INTO entitlements(installation_id,plan_id,tier,six_month,state,starts_at,expires_at,updated_at) "
+                        "VALUES (?,?,?,0,'active',?,?,?)", (inst_id, FREE_WEEK['id'], FREE_WEEK['tier'], now, expires, now))
+        audit(con, 'app:' + inst_id, 'free_week_started', f'user:{user_id}', inst_id, ip)
+        user = con.execute('SELECT name, email FROM users WHERE id=?', (user_id,)).fetchone()
+        payload, code_info = installation_status(con, inst_id, data.token, now)
+        account = installation_account(con, inst_id)
+    if user:
+        background_tasks.add_task(_deliver_customer_email, user_id, user[1], 'trial_welcome',
+                                  'Your free week of AVARA has started', free_week_welcome_body(user[0], expires),
+                                  f'trial:{inst_id}')
+    return signed_status(payload, code_info, account)
+
+
+def _day(ts: int) -> str:
+    return time.strftime('%A, %d %B', time.localtime(ts))
+
+
+def free_week_welcome_body(name: str, expires: int) -> str:
+    return (f"Hi {name or 'there'},\n\nYour free week of AVARA has started. You have AVARA Basic until {_day(expires)}.\n\n"
+            "A few things to try:\n• Hold Right Alt (Right Option on Mac) and just say what you need\n"
+            "• Drop a PDF, Word file or photo into the chat and ask \"summarise this\"\n"
+            "• Say \"remind me to study at 7\" or \"plan my day\"\n\n"
+            "When the week ends, choose a plan inside AVARA to keep everything as it is (from ₹150/month).\n\n"
+            f"Questions? Just reply to this email.\n\n{OWNER_SIGNATURE}\nYour desktop. Your AI.")
+
+
+def free_week_reminder_body(name: str, expires: int) -> str:
+    return (f"Hi {name or 'there'},\n\nYour free week of AVARA ends on {_day(expires)}.\n\n"
+            "To keep using AVARA, open it and choose a plan (Basic from ₹150/month, or Pro for websites and "
+            "presentations). Your chats, settings and reminders stay exactly as they are.\n\n"
+            f"Questions? Just reply to this email.\n\n{OWNER_SIGNATURE}\nYour desktop. Your AI.")
+
+
+def send_free_week_reminders(now=None) -> int:
+    """One reminder per free week, about a day before it ends (the loop runs every 6 hours)."""
+    now = int(now or time.time())
+    with db() as con:
+        if not licensing_ready(con):
+            return 0
+        due = con.execute(
+            "SELECT e.installation_id, e.expires_at, u.id, u.name, u.email FROM entitlements e "
+            "JOIN app_installations a ON a.id=e.installation_id JOIN users u ON u.id=a.user_id "
+            "WHERE e.plan_id='free_week' AND e.state='active' AND e.expires_at>? AND e.expires_at<=? "
+            "AND NOT EXISTS (SELECT 1 FROM email_log l WHERE l.kind='trial_reminder' AND l.ref='trial:' || e.installation_id)",
+            (now, now + 30 * 3600)).fetchall()
+    for inst_id, expires, user_id, name, email in due:
+        _deliver_customer_email(user_id, email, 'trial_reminder', 'Your free week of AVARA ends tomorrow',
+                                free_week_reminder_body(name, expires), f'trial:{inst_id}')
+    return len(due)
 
 
 # ------------------------------------------------------------- owner session
@@ -2437,10 +2577,11 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
             params = (licensing.code_hash(canonical),)
     with db() as con:
         require_licensing(con)
+        usage_cols = 'i.usage_json, i.usage_at' if usage_columns_ready(con) else 'NULL, NULL'
         rows = con.execute(
             f'''SELECT e.id, e.installation_id, e.legacy_code IS NOT NULL, e.plan_id, p.name, e.tier, e.six_month, e.state,
                        e.starts_at, e.expires_at, e.paused_at, e.source_order_id, e.legacy_order_id, e.updated_at,
-                       i.platform, i.last_seen, u.name, u.email
+                       i.platform, i.last_seen, u.name, u.email, {usage_cols}
                 FROM entitlements e JOIN plans p ON p.id=e.plan_id
                 LEFT JOIN app_installations i ON i.id=e.installation_id
                 LEFT JOIN orders lo ON lo.id=e.legacy_order_id
@@ -2454,7 +2595,7 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
         'six_month': bool(r[6]), 'state': 'expired' if r[7] == 'active' and r[9] <= now else r[7],
         'starts_at': r[8], 'expires_at': r[9], 'paused_at': r[10], 'source_order_id': r[11],
         'legacy_order_id': r[12], 'updated_at': r[13], 'platform': r[14], 'last_seen': r[15],
-        'customer_name': r[16], 'customer_email': r[17],
+        'customer_name': r[16], 'customer_email': r[17], 'usage': plan_usage(r[5], r[6], r[18], r[19]),
     } for r in rows], 'plans': plans, 'server_time': now}
 
 
@@ -2553,17 +2694,86 @@ def owner_email_customer(data: OwnerEmail, request: Request, background_tasks: B
             'Saved, but email sending is not set up yet (RESEND_API_KEY on Render). See the Emails tab.'}
 
 
+def binned_email_ids(con) -> set[int]:
+    """Emails the owner moved to the bin. email_log is never edited for this: the server reads it to avoid sending the
+    same email twice, so the bin is a mark in the audit log (latest of binned/restored wins), with no schema change."""
+    marks: dict[int, bool] = {}
+    for target, action in con.execute("SELECT target, action FROM audit_log WHERE action IN ('email_binned','email_restored') "
+                                      "AND target LIKE 'email:%' ORDER BY id").fetchall():
+        try:
+            marks[int(target.split(':', 1)[1])] = action == 'email_binned'
+        except (ValueError, IndexError):
+            continue
+    return {email_id for email_id, binned in marks.items() if binned}
+
+
+class EmailIds(BaseModel):
+    ids: list[int] = Field(default_factory=list, max_length=500)
+    failed: bool = False  # "Bin all failed": every failed / not-sent email instead of a list
+
+
 @app.get('/api/owner/emails')
-def owner_email_log(request: Request, response: Response, limit: int = 200):
+def owner_email_log(request: Request, response: Response, limit: int = 200, bin: bool = False):
     owner_session(request)
     response.headers['Cache-Control'] = 'no-store'
     with db() as con:
         require_licensing(con)
+        binned = binned_email_ids(con)
         rows = con.execute('SELECT id, at, to_email, kind, subject, status, error FROM email_log ORDER BY id DESC LIMIT ?',
-                           (max(1, min(int(limit), 500)),)).fetchall()
-    return {'configured': bool(email_transport()),
+                           (max(1, min(int(limit), 500)) + len(binned),)).fetchall()
+    rows = [r for r in rows if (r[0] in binned) == bin][:max(1, min(int(limit), 500))]
+    return {'configured': bool(email_transport()), 'in_bin': len(binned),
             'emails': [{'id': r[0], 'at': r[1], 'to': r[2], 'kind': r[3], 'subject': r[4], 'status': r[5], 'error': r[6]}
                        for r in rows]}
+
+
+@app.post('/api/owner/emails/bin')
+def owner_bin_emails(data: EmailIds, request: Request):
+    actor = owner_session(request)
+    with db() as con:
+        require_licensing(con)
+        binned = binned_email_ids(con)
+        if data.failed:
+            ids = [r[0] for r in con.execute("SELECT id FROM email_log WHERE status <> 'sent'").fetchall()]
+        else:
+            ids = [r[0] for r in con.execute(f"SELECT id FROM email_log WHERE id IN ({','.join('?' * len(data.ids))})",
+                                             tuple(data.ids)).fetchall()] if data.ids else []
+        ids = [i for i in ids if i not in binned]
+        for email_id in ids:
+            audit(con, actor, 'email_binned', f'email:{email_id}', None, client_ip(request))
+    return {'moved': len(ids), 'message': f"{len(ids)} email{'' if len(ids) == 1 else 's'} moved to the bin."}
+
+
+@app.post('/api/owner/emails/restore')
+def owner_restore_emails(data: EmailIds, request: Request):
+    actor = owner_session(request)
+    with db() as con:
+        require_licensing(con)
+        ids = [i for i in data.ids if i in binned_email_ids(con)]
+        for email_id in ids:
+            audit(con, actor, 'email_restored', f'email:{email_id}', None, client_ip(request))
+    return {'restored': len(ids), 'message': f"{len(ids)} email{'' if len(ids) == 1 else 's'} restored."}
+
+
+@app.post('/api/owner/emails/bin/empty')
+def owner_empty_email_bin(request: Request):
+    """Delete binned emails for good, except ones that were SENT: those stay (hidden in the bin) because the update and
+    free-week emails check them so nobody gets the same email twice."""
+    actor = owner_session(request)
+    with db() as con:
+        require_licensing(con)
+        ids = sorted(binned_email_ids(con))
+        gone = [r[0] for r in con.execute(f"SELECT id FROM email_log WHERE status <> 'sent' AND id IN ({','.join('?' * len(ids))})",
+                                          tuple(ids)).fetchall()] if ids else []
+        if gone:
+            con.execute(f"DELETE FROM email_log WHERE id IN ({','.join('?' * len(gone))})", tuple(gone))
+            for email_id in gone:  # the mark is no longer needed
+                audit(con, actor, 'email_restored', f'email:{email_id}', 'deleted for good', client_ip(request))
+        kept = len(ids) - len(gone)
+    return {'deleted': len(gone), 'kept': kept,
+            'message': f"Deleted {len(gone)} email{'' if len(gone) == 1 else 's'} for good."
+                       + (f" {kept} sent email{'' if kept == 1 else 's'} stay hidden in the bin (they stop customers getting "
+                          "the same email twice)." if kept else '')}
 
 
 @app.get('/api/owner/audit')
@@ -2837,6 +3047,10 @@ def _update_email_loop():
                             result.get('version'), result['sent'], result.get('waiting', 0))
         except Exception as exc:
             logger.warning('Update emails failed (%s)', type(exc).__name__)
+        try:
+            send_free_week_reminders()
+        except Exception as exc:
+            logger.warning('Free-week reminders failed (%s)', type(exc).__name__)
         time.sleep(6 * 3600)
 
 
