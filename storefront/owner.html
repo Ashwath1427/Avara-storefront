@@ -125,7 +125,7 @@
       <p class="meta">The code a visitor must crack from two hints. It changes after every opening. Never share it.</p>
       <p style="font:700 2rem/1.2 ui-monospace,monospace;letter-spacing:.3em;margin:14px 0" id="lock-code" aria-label="Current lock code">······</p>
       <ol class="meta" id="lock-hints"></ol>
-      <div class="row"><span class="meta grow" id="lock-opened"></span><button class="btn secondary" id="lock-refresh" type="button">Refresh</button></div>
+      <div class="row"><span class="meta grow" id="lock-opened"></span><button class="btn secondary" id="lock-refresh" type="button">Refresh</button><button class="btn danger" id="lock-reset" type="button">Reset lock</button></div>
     </section>
 
     <section class="panel" data-panel="audit" hidden>
@@ -400,15 +400,17 @@ async function loadAudit() {
 $('audit-refresh').onclick = loadAudit;
 
 // ---------------------------------------------------------------- website number lock
-async function loadLock() {
+async function loadLock(reset = false) {
   try {
-    const lock = await api('/api/owner/reward-lock');
+    const lock = await api(reset ? '/api/owner/reward-lock/reset' : '/api/owner/reward-lock', reset ? 'POST' : 'GET');
+    if (reset) notice(`Lock reset: a new code is set and ${lock.cleared} past winner${lock.cleared === 1 ? '' : 's'} cleared.`);
     $('lock-code').textContent = lock.code;
     $('lock-hints').replaceChildren(...lock.hints.map(hint => el('li', '', hint)));
     $('lock-opened').textContent = `Opened ${lock.opened} time${lock.opened === 1 ? '' : 's'} so far.`;
   } catch (error) { notice(error.message); }
 }
-$('lock-refresh').onclick = loadLock;
+$('lock-refresh').onclick = () => loadLock();
+$('lock-reset').onclick = () => { if (confirm('Reset the number lock? Every past winner and their reward code is deleted, and a new code is set.')) loadLock(true); };
 
 // ---------------------------------------------------------------- customer emails
 let emailTarget = null;

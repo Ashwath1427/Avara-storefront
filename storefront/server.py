@@ -1299,6 +1299,21 @@ def owner_reward_lock(request: Request, response: Response):
     return {'code': lock['pin'], 'hints': lock['clues'], 'opened': opened}
 
 
+@app.post('/api/owner/reward-lock/reset')
+def owner_reset_reward_lock(request: Request):
+    """Start the game over: forget every past winner and guess, and set a brand-new code."""
+    actor = owner_session(request)
+    with reward_db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        winners = con.execute('SELECT COUNT(*) FROM reward_claims').fetchone()[0]
+        con.execute('DELETE FROM reward_attempts')
+        con.execute('DELETE FROM reward_claims')
+        con.execute('UPDATE reward_locks SET consumed=1 WHERE consumed=0')
+        lock = current_reward_lock(con)
+        audit(con, actor, 'reward_lock_reset', None, {'winners_cleared': winners}, client_ip(request))
+    return {'code': lock['pin'], 'hints': lock['clues'], 'opened': 0, 'cleared': winners}
+
+
 class RewardUnlock(BaseModel):
     lock_id: str = Field(min_length=10, max_length=64)
     pin: str = Field(pattern=r'^[0-9]{6}$', min_length=6, max_length=6)
