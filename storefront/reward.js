@@ -12,7 +12,7 @@
   dialog.innerHTML = `
     <div class="reward-top"><span class="eyebrow">YOU FOUND SOMETHING</span><button type="button" class="reward-close" id="reward-close">Close</button></div>
     <div class="lock-seal" aria-hidden="true">&#128274;</div><h2 id="reward-title">The sealed number lock</h2>
-    <p class="fine">Solve the six clues, then enter the digits in order. Each combination opens once, for the first correct answer. One reward per account.</p>
+    <p class="fine">Two hints. Six digits. Crack the code. Each code opens once, for the first correct answer, then a new code is set. One reward per account.</p>
     <form id="reward-form" hidden><ol class="reward-clues" id="reward-clues"></ol><label for="reward-pin">Six-digit combination</label><input id="reward-pin" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" minlength="6" required placeholder="000000"><div class="reward-actions"><button class="btn" id="reward-unlock" type="submit">Break the seal</button></div></form>
     <section id="reward-receipt" class="reward-receipt" hidden aria-label="Reward claim receipt"><div class="eyebrow">AVARA BASIC &middot; 1 MONTH FREE</div><h3>You opened the lock!</h3><code class="reward-code" id="reward-code"></code><p id="reward-account" class="fine"></p><p id="reward-date" class="fine"></p><p><strong>To claim:</strong> take a screenshot of this entire receipt and email it with your code from the account email shown above.</p><p id="reward-contact"></p><p class="fine">Pending owner verification and approval. Your free month starts when the owner activates Basic. This code is tied to your account and cannot grant another reward.</p><div class="reward-actions"><a class="btn" id="reward-email">Email screenshot to claim</a><button class="reward-close" id="reward-copy" type="button">Copy code</button></div><p class="fine">Attach your screenshot in your email app before sending. No email is sent automatically. Reopen this lock any time to recover your receipt.</p></section>
     <p id="reward-feedback" role="status" aria-live="polite"></p><button type="button" class="reward-close" id="reward-refresh">Reload lock / saved receipt</button>`;
@@ -34,7 +34,7 @@
     } else {
       lockId = data.lock_id; const list = el('reward-clues'); list.replaceChildren();
       (data.clues || []).forEach(clue => { const item = document.createElement('li'); item.textContent = clue; list.append(item); });
-      feedback('The seal is intact. Solve each clue to find its digit.'); el('reward-pin').focus();
+      feedback('The seal is intact. Work out all six digits from the two hints.'); el('reward-pin').focus();
     }
   }
   async function load() {

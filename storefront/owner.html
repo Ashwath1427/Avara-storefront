@@ -78,6 +78,7 @@
       <button role="tab" data-tab="installs" aria-selected="false">Installations</button>
       <button role="tab" data-tab="reviews" aria-selected="false">Reviews</button>
       <button role="tab" data-tab="emails" aria-selected="false">Emails</button>
+      <button role="tab" data-tab="lock" aria-selected="false">Number lock</button>
       <button role="tab" data-tab="audit" aria-selected="false">Audit log</button>
     </nav>
     <div class="notice" id="notice" role="status" aria-live="polite"></div>
@@ -117,6 +118,14 @@
       <div class="row" style="justify-content:space-between"><p class="meta" id="email-config"></p><div class="row"><button class="btn" id="email-new" type="button">Write an email</button><button class="btn secondary" id="emails-refresh" type="button">Refresh</button></div></div>
       <div class="row" id="email-tools"><button class="btn secondary" id="emails-view" type="button">Show bin</button><button class="btn secondary" id="emails-move" type="button">Move selected to bin</button><button class="btn secondary" id="emails-failed" type="button">Bin all failed</button><button class="btn secondary" id="emails-restore" type="button" hidden>Restore selected</button><button class="btn danger" id="emails-empty" type="button" hidden>Empty bin</button></div>
       <div class="scroll"><table><thead><tr><th><input type="checkbox" id="email-all" aria-label="Select all emails" style="width:auto;min-height:0"></th><th>Time</th><th>To</th><th>Type</th><th>Subject</th><th>Status</th></tr></thead><tbody id="email-body"></tbody></table></div>
+    </section>
+
+    <section class="panel" data-panel="lock" hidden>
+      <h2>Website number lock</h2>
+      <p class="meta">The code a visitor must crack from two hints. It changes after every opening. Never share it.</p>
+      <p style="font:700 2rem/1.2 ui-monospace,monospace;letter-spacing:.3em;margin:14px 0" id="lock-code" aria-label="Current lock code">······</p>
+      <ol class="meta" id="lock-hints"></ol>
+      <div class="row"><span class="meta grow" id="lock-opened"></span><button class="btn secondary" id="lock-refresh" type="button">Refresh</button></div>
     </section>
 
     <section class="panel" data-panel="audit" hidden>
@@ -198,7 +207,7 @@ function selectTab(tab) {
   document.querySelectorAll('[role=tab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
   document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== tab);
   notice('');
-  ({codes: loadCodes, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmails, audit: loadAudit})[tab]();
+  ({codes: loadCodes, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmails, lock: loadLock, audit: loadAudit})[tab]();
 }
 document.querySelectorAll('[role=tab]').forEach(t => t.onclick = () => selectTab(t.dataset.tab));
 
@@ -389,6 +398,17 @@ async function loadAudit() {
   } catch (error) { notice(error.message); }
 }
 $('audit-refresh').onclick = loadAudit;
+
+// ---------------------------------------------------------------- website number lock
+async function loadLock() {
+  try {
+    const lock = await api('/api/owner/reward-lock');
+    $('lock-code').textContent = lock.code;
+    $('lock-hints').replaceChildren(...lock.hints.map(hint => el('li', '', hint)));
+    $('lock-opened').textContent = `Opened ${lock.opened} time${lock.opened === 1 ? '' : 's'} so far.`;
+  } catch (error) { notice(error.message); }
+}
+$('lock-refresh').onclick = loadLock;
 
 // ---------------------------------------------------------------- customer emails
 let emailTarget = null;

@@ -1229,24 +1229,42 @@ def reward_db():
         con.close()
 
 
+def new_reward_code() -> tuple[str, list[str]]:
+    """A 6-digit code and its only 2 hints (owner, 29 Nov): a math puzzle for the first three digits, a logic riddle
+    for the last three. Together they always give exactly one answer; the hints never state a digit."""
+    import math
+    first = 100 + secrets.randbelow(900)
+    n = math.isqrt(first) + 1 + secrets.randbelow(4)  # n² > first, so the subtraction is always positive
+    middle = 1 + secrets.randbelow(8)
+    step = 1 + secrets.randbelow(min(middle, 9 - middle))
+    down = secrets.randbelow(2) == 1
+    last = [middle + step, middle, middle - step] if down else [middle - step, middle, middle + step]
+    pin = f'{first:03d}' + ''.join(map(str, last))
+    return pin, [f'The first three digits are {n}² − {n * n - first}.',
+                 f'The last three digits are all different, add up to {3 * middle}, and count '
+                 f'{"down" if down else "up"} by {step}.']
+
+
 def current_reward_lock(con):
+    """The open lock as {'lock_id', 'clues', 'pin'} (callers that answer the public never pass 'pin' on).
+    A new lock with a new code is made whenever the last one was opened."""
     import json
-    row = con.execute('SELECT id,clues FROM reward_locks WHERE consumed=0 LIMIT 1').fetchone()
-    if row:
-        return {'lock_id': row[0], 'clues': json.loads(row[1])}
+    for lock_id, stored in con.execute('SELECT id,clues FROM reward_locks WHERE consumed=0').fetchall():
+        data = json.loads(stored)
+        if isinstance(data, dict):
+            return {'lock_id': lock_id, 'clues': data['hints'], 'pin': data['pin']}
+        # an old six-clue lock (each clue gave away one digit): retire it unopened
+        con.execute('UPDATE reward_locks SET consumed=1 WHERE id=? AND consumed=0', (lock_id,))
     # PIN hashes are unique across all rounds, including retired rounds.
     for _ in range(100):
-        pin = ''.join(str(secrets.randbelow(10)) for _ in range(6))
+        pin, hints = new_reward_code()
         digest = hashlib.sha256(pin.encode()).hexdigest()
         if con.execute('SELECT 1 FROM reward_locks WHERE pin_hash=?', (digest,)).fetchone():
             continue
         lock_id = secrets.token_urlsafe(18)
-        clues = []
-        for digit in pin:
-            offset = secrets.randbelow(15) + 5
-            clues.append(f'{int(digit) + offset} minus {offset}')
-        con.execute('INSERT INTO reward_locks(id,pin_hash,clues) VALUES(?,?,?)', (lock_id, digest, json.dumps(clues)))
-        return {'lock_id': lock_id, 'clues': clues}
+        con.execute('INSERT INTO reward_locks(id,pin_hash,clues) VALUES(?,?,?)',
+                    (lock_id, digest, json.dumps({'hints': hints, 'pin': pin})))
+        return {'lock_id': lock_id, 'clues': hints, 'pin': pin}
     raise HTTPException(503, 'A new lock could not be prepared. Try again later.')
 
 
@@ -1265,7 +1283,20 @@ def reward_status(request: Request):
         claim = con.execute('SELECT code,created FROM reward_claims WHERE user_id=?', (user_id,)).fetchone()
         if claim:
             return reward_receipt(claim, email)
-        return current_reward_lock(con)
+        lock = current_reward_lock(con)
+        return {'lock_id': lock['lock_id'], 'clues': lock['clues']}  # never the code itself
+
+
+@app.get('/api/owner/reward-lock')
+def owner_reward_lock(request: Request, response: Response):
+    """The owner page: the lock's current code and its two hints (a new code after every opening)."""
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    with reward_db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        lock = current_reward_lock(con)
+        opened = con.execute('SELECT COUNT(*) FROM reward_claims').fetchone()[0]
+    return {'code': lock['pin'], 'hints': lock['clues'], 'opened': opened}
 
 
 class RewardUnlock(BaseModel):
@@ -1295,7 +1326,7 @@ def reward_unlock(data: RewardUnlock, request: Request):
                 if not lock or lock[1]:
                     error = (409, 'This lock has already been opened or is unavailable. Reopen for a fresh puzzle.')
                 elif not hmac.compare_digest(lock[0], hashlib.sha256(data.pin.encode()).hexdigest()):
-                    error = (400, 'Incorrect combination. Solve the six clues in order.')
+                    error = (400, 'Incorrect code. Read both hints again.')
                 else:
                     code = 'AVARA-BASIC-' + secrets.token_hex(10).upper()
                     con.execute('UPDATE reward_locks SET consumed=1 WHERE id=? AND consumed=0', (data.lock_id,))
