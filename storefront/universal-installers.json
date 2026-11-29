@@ -1,114 +1,102 @@
 {
   "enabled": true,
-  "version": "1.2.5",
+  "version": "1.2.6",
   "platforms": {
     "windows": {
       "enabled": true,
-      "version": "1.2.5",
-      "filename": "AVARA-1.2.5-fix2-windows-setup.exe",
-      "size": 149862602,
-      "sha256": "37a6f52abf08d294e994d9a5eef18ae078406987278be1376b747bda3159b4ed",
+      "version": "1.2.6",
+      "filename": "AVARA-1.2.6-windows-setup.exe",
+      "size": 151071848,
+      "sha256": "4ce299a8356305ce8d8545df0021a107b4f55d2f2d61c0b23560a6fd727409c6",
       "parts": [
         {
-          "name": "AVARA-1.2.5-fix2-windows-setup.exe.part01",
+          "name": "AVARA-1.2.6-windows-setup.exe.part01",
           "size": 41943040,
-          "sha256": "776085ed23998c2c1a37fc158be7fe1ef4254f1e0b75fdd1cf8dee4027cb5955"
+          "sha256": "7c94b1362f3f6cf214f8ba119ad94415ff548b92df7845b7b4de94c133c59a9b"
         },
         {
-          "name": "AVARA-1.2.5-fix2-windows-setup.exe.part02",
+          "name": "AVARA-1.2.6-windows-setup.exe.part02",
           "size": 41943040,
-          "sha256": "9fb63b7d8818f813abcc456a56ea600da6a47f458d0e9c95a1a48dc91af6f587"
+          "sha256": "a2efa185d59e2f7bf0dc02e6611d28014bceb5d5fc1a050402449d6200153fb3"
         },
         {
-          "name": "AVARA-1.2.5-fix2-windows-setup.exe.part03",
+          "name": "AVARA-1.2.6-windows-setup.exe.part03",
           "size": 41943040,
-          "sha256": "fd46532dc8348527785e8163151142913dd79b4e65e07232f658d196f8227744"
+          "sha256": "3c8fea06fbbe6ef24ef19e62e999e3cf4354b6c05efc3179bd81f642c377b7b2"
         },
         {
-          "name": "AVARA-1.2.5-fix2-windows-setup.exe.part04",
-          "size": 24033482,
-          "sha256": "7aef5f6ee70a0cb2acaaba73bc1d19fc61f7c8cb59e3cfae5964856db6235039"
+          "name": "AVARA-1.2.6-windows-setup.exe.part04",
+          "size": 25242728,
+          "sha256": "139ffc7b5c9f2f1a7ca769b1a8342a2b4eba765bb9eab4bf184b807a3397b04a"
         }
       ],
       "requirement": "Windows 10 or 11 (64-bit)"
     },
     "mac-arm64": {
       "enabled": true,
-      "version": "1.2.5",
-      "filename": "AVARA-1.2.5-mac-arm64.dmg",
-      "size": 224351807,
-      "sha256": "3ce6cd524cb3150e50ec01b7e04b060c5f763953190c97584078ed4cb3d3e897",
+      "version": "1.2.6",
+      "filename": "AVARA-1.2.6-mac-arm64.dmg",
+      "size": 216460046,
+      "sha256": "1fbe62e0d5b0e718cb0879f5c5dae7483c6e1717cb96787e13909dd57ba23726",
       "parts": [
         {
-          "name": "AVARA-1.2.5-mac-arm64.dmg.part01",
+          "name": "AVARA-1.2.6-mac-arm64.dmg.part01",
           "size": 41943040,
-          "sha256": "17e28f059ebaed6ca29c4ee462b0c1b87972bd7bdd93d3901c0b001894ff2188"
+          "sha256": "06eb6055219a8f719ee7883aa4e562c6ca532692de8acda364929c402c4b3d9b"
         },
         {
-          "name": "AVARA-1.2.5-mac-arm64.dmg.part02",
+          "name": "AVARA-1.2.6-mac-arm64.dmg.part02",
           "size": 41943040,
-          "sha256": "f9c215353d6ecd91857cbf2081b79b942a1ab0b945b7e3c9580020522b0177f2"
+          "sha256": "2d375893cfe23059521d4617fc1fd5474a1e1ededf5716481413e757141dca27"
         },
         {
-          "name": "AVARA-1.2.5-mac-arm64.dmg.part03",
+          "name": "AVARA-1.2.6-mac-arm64.dmg.part03",
           "size": 41943040,
-          "sha256": "ec8908b14db931e43d8b4cefdca89d4b1f38beccf6c12f0b75a9899c72d9cf47"
+          "sha256": "ffafa6e64bf74104c5f529f2cde42139b16f3ced15708f1f6fd8b238f23debd9"
         },
         {
-          "name": "AVARA-1.2.5-mac-arm64.dmg.part04",
+          "name": "AVARA-1.2.6-mac-arm64.dmg.part04",
           "size": 41943040,
-          "sha256": "e5f51cf279e1f9e2d6aa9d5d421ae50d6374c10c60b0f2562fb64eae9aff87a1"
+          "sha256": "548a1f3b43e996f2ab8440a53f7fdc05ead7ae7e314fa9ae757759b664119a04"
         },
         {
-          "name": "AVARA-1.2.5-mac-arm64.dmg.part05",
+          "name": "AVARA-1.2.6-mac-arm64.dmg.part05",
           "size": 41943040,
-          "sha256": "ad18d388c38699e82fd81385fa1cc1fd63a7fcbffc5022272d4689bcf527e735"
+          "sha256": "5733a19e7480fdadb7e2890fb3aa291f1b9bcfdc81e2fc1ebb5209c9bdc84a88"
         },
         {
-          "name": "AVARA-1.2.5-mac-arm64.dmg.part06",
-          "size": 14636607,
-          "sha256": "baf13b651f3756a1393be78a07498ec97d3f9de83306b6f8fef7f59ee258abda"
+          "name": "AVARA-1.2.6-mac-arm64.dmg.part06",
+          "size": 6744846,
+          "sha256": "d0e235690130aeddac6537e7cb5460930a675d92638536bbdbe2681cf3083ef1"
         }
       ],
       "requirement": "Apple Silicon, macOS 14 or later"
     }
   },
   "notes": [
-    "Try AVARA Basic free for one week",
-    "Websites: multi-page sites, pick Minimal, Bold or Elegant, edit one section, publish a live link",
-    "Presentations: 4 themes, real charts, transitions and a PDF copy",
-    "Answers about twice as fast; new offline voices",
-    "Smoother Dynamic Island; ask about attached videos by voice",
-    "Say \"open claude code\" to open it in a terminal"
+    "A brand-new look: cleaner, more compact pages in glass on black",
+    "Pick your colour theme: Lagoon, Sunset, Midnight, Aurora or Graphite",
+    "A plan card in the sidebar shows your plan, free-week days and usage",
+    "Say \"open task manager\" to open it, even if AVARA mishears it a little",
+    "Try AVARA Basic free for one week"
   ],
   "email": {
-    "subject": "AVARA 1.2.5 is here: better websites, slides and voices",
-    "intro": "AVARA 1.2.5 is out for Windows (Mac follows in the next few days). Here is what is new.",
+    "subject": "AVARA 1.2.6 is here: a brand-new look",
+    "intro": "AVARA 1.2.6 is out for Windows and Mac. It looks completely new, and everything you know is still where it was.",
     "urgent": false,
     "sections": [
       {
-        "title": "Build things",
+        "title": "A new look",
         "items": [
-          "Websites: real, licensed photos (with credits), a cleaner design that works on phones, and they are saved in your AVARA workspace folder",
-          "Presentations: a title slide, photos, speaker notes, key takeaways and exactly the number of slides you ask for"
-        ]
-      },
-      {
-        "title": "Talk to AVARA",
-        "items": [
-          "New offline voices: Warm, Bright, Calm and Deep (Settings \u2192 Voice & listening)",
-          "Replies appear instantly; press both Alt keys to stop AVARA talking",
-          "Better understanding of what you say, e.g. \"start a focus mode for one minute\"",
-          "Say \"open my <name> workspace\" to restore a saved workspace, or \"web\" to use a website, e.g. \"open Spotify web\""
+          "Cleaner, more compact pages in glass on black, with the same tabs as before",
+          "Five colour themes: Lagoon, Sunset, Midnight, Aurora and Graphite (Settings → Appearance)",
+          "A plan card in the sidebar shows your plan, free-week days left and your usage"
         ]
       },
       {
         "title": "Smoother and fixed",
         "items": [
-          "The Dynamic Island is smoother and no longer flickers",
-          "Study Mode: clear old plans in one click",
-          "Fixed: a rare freeze at start-up, and focus mode by voice",
-          "The Spotify login was removed on purpose: Spotify still works through the app or website"
+          "Say \"open task manager\" and AVARA opens it, even if it slightly mishears you"
         ]
       },
       {
