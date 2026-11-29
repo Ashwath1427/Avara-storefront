@@ -34,35 +34,40 @@
     },
     "mac-arm64": {
       "enabled": true,
-      "version": "1.2.4",
-      "filename": "AVARA-1.2.4-mac-arm64.dmg",
-      "size": 177326888,
-      "sha256": "3735bddfd7d636917ca0cf7eae684427328ff32a16e2b2baf56dca05d5bd47eb",
+      "version": "1.2.5",
+      "filename": "AVARA-1.2.5-mac-arm64.dmg",
+      "size": 224351807,
+      "sha256": "3ce6cd524cb3150e50ec01b7e04b060c5f763953190c97584078ed4cb3d3e897",
       "parts": [
         {
-          "name": "AVARA-1.2.4-mac-arm64.dmg.part01",
+          "name": "AVARA-1.2.5-mac-arm64.dmg.part01",
           "size": 41943040,
-          "sha256": "8d69096f2b51b8f79b26b5098c1355bb2f6cf073933aeb444083813e9764a7f9"
+          "sha256": "17e28f059ebaed6ca29c4ee462b0c1b87972bd7bdd93d3901c0b001894ff2188"
         },
         {
-          "name": "AVARA-1.2.4-mac-arm64.dmg.part02",
+          "name": "AVARA-1.2.5-mac-arm64.dmg.part02",
           "size": 41943040,
-          "sha256": "a3f9e9409a1bd068a178437d3249e17680d91659ea472b0b60797bc052dee710"
+          "sha256": "f9c215353d6ecd91857cbf2081b79b942a1ab0b945b7e3c9580020522b0177f2"
         },
         {
-          "name": "AVARA-1.2.4-mac-arm64.dmg.part03",
+          "name": "AVARA-1.2.5-mac-arm64.dmg.part03",
           "size": 41943040,
-          "sha256": "ecad0ffc6a7e91db46610a333d256b5ea774c76b77f691f86cd295890a80eb6a"
+          "sha256": "ec8908b14db931e43d8b4cefdca89d4b1f38beccf6c12f0b75a9899c72d9cf47"
         },
         {
-          "name": "AVARA-1.2.4-mac-arm64.dmg.part04",
+          "name": "AVARA-1.2.5-mac-arm64.dmg.part04",
           "size": 41943040,
-          "sha256": "b55fa37e37d203979047b3ac74d7deda3fc129d4def30d3fdbafefc3710c8e3e"
+          "sha256": "e5f51cf279e1f9e2d6aa9d5d421ae50d6374c10c60b0f2562fb64eae9aff87a1"
         },
         {
-          "name": "AVARA-1.2.4-mac-arm64.dmg.part05",
-          "size": 9554728,
-          "sha256": "7ff982d4badd2143ad32b2bee7890b6d9ab5193138e9ef57828992c3d98753b7"
+          "name": "AVARA-1.2.5-mac-arm64.dmg.part05",
+          "size": 41943040,
+          "sha256": "ad18d388c38699e82fd81385fa1cc1fd63a7fcbffc5022272d4689bcf527e735"
+        },
+        {
+          "name": "AVARA-1.2.5-mac-arm64.dmg.part06",
+          "size": 14636607,
+          "sha256": "baf13b651f3756a1393be78a07498ec97d3f9de83306b6f8fef7f59ee258abda"
         }
       ],
       "requirement": "Apple Silicon, macOS 14 or later"
@@ -91,7 +96,7 @@
       {
         "title": "Talk to AVARA",
         "items": [
-          "New offline voices: Warm, Bright, Calm and Deep (Settings → Voice & listening)",
+          "New offline voices: Warm, Bright, Calm and Deep (Settings \u2192 Voice & listening)",
           "Replies appear instantly; press both Alt keys to stop AVARA talking",
           "Better understanding of what you say, e.g. \"start a focus mode for one minute\"",
           "Say \"open my <name> workspace\" to restore a saved workspace, or \"web\" to use a website, e.g. \"open Spotify web\""
