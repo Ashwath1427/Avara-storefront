@@ -5,29 +5,29 @@
     "windows": {
       "enabled": true,
       "version": "1.2.5",
-      "filename": "AVARA-1.2.5-fix1-windows-setup.exe",
-      "size": 149767870,
-      "sha256": "7f2af6ee8c4c965421d2879d268488e02dec60113ad682cc16e12a09cad5bc6a",
+      "filename": "AVARA-1.2.5-fix2-windows-setup.exe",
+      "size": 149862602,
+      "sha256": "37a6f52abf08d294e994d9a5eef18ae078406987278be1376b747bda3159b4ed",
       "parts": [
         {
-          "name": "AVARA-1.2.5-fix1-windows-setup.exe.part01",
+          "name": "AVARA-1.2.5-fix2-windows-setup.exe.part01",
           "size": 41943040,
-          "sha256": "4d507602bf11d60e25132d10e081d33b1e45353744575cdef83dab3ab5da2d60"
+          "sha256": "776085ed23998c2c1a37fc158be7fe1ef4254f1e0b75fdd1cf8dee4027cb5955"
         },
         {
-          "name": "AVARA-1.2.5-fix1-windows-setup.exe.part02",
+          "name": "AVARA-1.2.5-fix2-windows-setup.exe.part02",
           "size": 41943040,
-          "sha256": "620b996cf30ec86b604e196c867b972962cd3873323874e9f7f8ba8aff197fc2"
+          "sha256": "9fb63b7d8818f813abcc456a56ea600da6a47f458d0e9c95a1a48dc91af6f587"
         },
         {
-          "name": "AVARA-1.2.5-fix1-windows-setup.exe.part03",
+          "name": "AVARA-1.2.5-fix2-windows-setup.exe.part03",
           "size": 41943040,
-          "sha256": "bed18ea77e4f1832ca2186bc87a2d6ec2771091a0e7e5b79b8d84da7c107d2b2"
+          "sha256": "fd46532dc8348527785e8163151142913dd79b4e65e07232f658d196f8227744"
         },
         {
-          "name": "AVARA-1.2.5-fix1-windows-setup.exe.part04",
-          "size": 23938750,
-          "sha256": "50dc2aac8613c238c56496bfb80387187602b62d6262e82bc76b9449f4a35225"
+          "name": "AVARA-1.2.5-fix2-windows-setup.exe.part04",
+          "size": 24033482,
+          "sha256": "7aef5f6ee70a0cb2acaaba73bc1d19fc61f7c8cb59e3cfae5964856db6235039"
         }
       ],
       "requirement": "Windows 10 or 11 (64-bit)"
@@ -70,11 +70,11 @@
   },
   "notes": [
     "Try AVARA Basic free for one week",
-    "Websites now come with real photos and look great on phones",
-    "Presentations get photos, speaker notes and key takeaways",
-    "New offline voices: Warm, Bright, Calm and Deep",
-    "A smoother Dynamic Island and better voice understanding",
-    "Say \"open my <name> workspace\" or \"open Spotify web\""
+    "Websites: multi-page sites, pick Minimal, Bold or Elegant, edit one section, publish a live link",
+    "Presentations: 4 themes, real charts, transitions and a PDF copy",
+    "Answers about twice as fast; new offline voices",
+    "Smoother Dynamic Island; ask about attached videos by voice",
+    "Say \"open claude code\" to open it in a terminal"
   ],
   "email": {
     "subject": "AVARA 1.2.5 is here: better websites, slides and voices",
