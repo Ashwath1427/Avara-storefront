@@ -167,6 +167,8 @@
     .download-card h3 { font-size: 1.5rem; }
     .download-card .btn { margin-top: var(--s2); }
     .download-card .detail { min-height: 1.4em; overflow-wrap: anywhere; }
+    .download-card .checksum { font-size: .8rem; overflow-wrap: anywhere; opacity: .8; }
+    .download-card .checksum code { font-size: .78rem; }
 
     /* ---------- FAQ ---------- */
     .faq { display: grid; gap: var(--s3); max-width: 820px; margin-inline: auto; }
@@ -362,7 +364,7 @@
 
   <section id="account" aria-labelledby="account-title">
     <div class="wrap">
-      <div class="section-head center"><span class="eyebrow">Account</span><h2 id="account-title">Your AVARA</h2><p>Optional: sign in to see your plan and expiry, or to leave a review.</p></div>
+      <div class="section-head center"><span class="eyebrow">Account</span><h2 id="account-title">Your AVARA</h2><p>Sign in (or create an account) to download AVARA, see your plan and expiry, or leave a review.</p></div>
       <div class="account">
         <div id="account-panel">
           <div class="tabs" role="group" aria-label="Account mode"><button type="button" id="login-tab" aria-pressed="true">Sign in</button><button type="button" id="signup-tab" aria-pressed="false">Create account</button></div>
@@ -440,7 +442,11 @@ async function loadInstallations() {
     if (!list.children.length) list.textContent = 'No computer is linked yet. Enter the code shown in AVARA below to see its plan here.';
   } catch (error) { list.textContent = error.message; }
 }
+let signedInName = null, pendingDownload = null;
+function startDownload(platform) { pendingDownload = null; location.href = '/download/' + platform; }
 function showSession(name) {
+  signedInName = name || null;
+  if (name && pendingDownload) startDownload(pendingDownload);  // they signed in to download: start it now
   field('account-panel').hidden = Boolean(name);
   field('my-avara').hidden = !name;
   field('signed-in').hidden = !name;
@@ -457,10 +463,34 @@ async function loadDownloads() {
       link.setAttribute('aria-disabled', String(!info.available));
       link.textContent = info.available ? 'Download for ' + (card.dataset.platform === 'mac' ? 'Mac' : 'Windows') : 'Not available yet';
       detail.textContent = info.available ? ((info.version || result.version) ? 'Version ' + (info.version || result.version) + ' · ' : '') + Math.round(info.size / 1048576) + ' MB' : (info.message || '');
+      let sum = card.querySelector('.checksum');
+      if (!sum) { sum = document.createElement('p'); sum.className = 'fine checksum'; card.append(sum); }
+      sum.hidden = !(info.available && info.sha256);
+      if (!sum.hidden) {
+        const command = card.dataset.platform === 'mac' ? 'shasum -a 256 ' + info.filename : 'Get-FileHash ' + info.filename;
+        sum.textContent = '';
+        sum.append('SHA-256: ', Object.assign(document.createElement('code'), {textContent: info.sha256}),
+                   document.createElement('br'), 'Check it after downloading: ', Object.assign(document.createElement('code'), {textContent: command}));
+      }
     }
   } catch {
     document.querySelectorAll('.download-card .btn').forEach(link => { link.textContent = 'Not available right now'; });
   }
+}
+function askToSignIn(platform) {
+  pendingDownload = platform;
+  authMode(false);
+  notice('Sign in, or create an account, to download AVARA. The download starts as soon as you are signed in.');
+  field('account').scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+  field('email').focus({preventScroll: true});
+}
+for (const link of document.querySelectorAll('.download-card .btn')) {
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    if (link.getAttribute('aria-disabled') === 'true') return;
+    const platform = link.closest('.download-card').dataset.platform;
+    if (signedInName) startDownload(platform); else askToSignIn(platform);
+  });
 }
 field('refresh-installations').onclick = loadInstallations;
 field('signup-tab').onclick = () => { authMode(true); notice(''); };
@@ -504,7 +534,10 @@ field('link-form').onsubmit = async event => {
 })();
 if (location.protocol !== 'file:') {
   loadDownloads();
-  api('/api/session').then(result => { if (!field('auth-submit').disabled) showSession(result.name); }).catch(() => {});
+  const wanted = new URLSearchParams(location.search).get('download');
+  if (wanted === 'windows' || wanted === 'mac') { pendingDownload = wanted; history.replaceState(null, '', location.pathname + location.hash); }
+  api('/api/session').then(result => { if (!field('auth-submit').disabled) showSession(result.name); })
+    .catch(() => { if (pendingDownload) askToSignIn(pendingDownload); });
 }
 </script>
 <script src="/reward.js?v=1" defer></script>

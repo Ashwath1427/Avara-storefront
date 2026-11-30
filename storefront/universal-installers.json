@@ -30,7 +30,11 @@
           "sha256": "139ffc7b5c9f2f1a7ca769b1a8342a2b4eba765bb9eab4bf184b807a3397b04a"
         }
       ],
-      "requirement": "Windows 10 or 11 (64-bit)"
+      "requirement": "Windows 10 or 11 (64-bit)",
+      "github": {
+        "tag": "v1.2.6",
+        "asset": "AVARA-1.2.6-windows-setup.exe"
+      }
     },
     "mac-arm64": {
       "enabled": true,
@@ -70,7 +74,11 @@
           "sha256": "d0e235690130aeddac6537e7cb5460930a675d92638536bbdbe2681cf3083ef1"
         }
       ],
-      "requirement": "Apple Silicon, macOS 14 or later"
+      "requirement": "Apple Silicon, macOS 14 or later",
+      "github": {
+        "tag": "v1.2.6",
+        "asset": "AVARA-1.2.6-mac-arm64.dmg"
+      }
     }
   },
   "notes": [

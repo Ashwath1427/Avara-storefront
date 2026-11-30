@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ import sqlite3
 import ssl
 import threading
 import time
+import urllib.parse
 import urllib.request
 from urllib.error import HTTPError
 from urllib.parse import quote
@@ -20,7 +22,7 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 try:  # Imported as storefront.server in tests, as server on Render.
@@ -2914,7 +2916,7 @@ def public_downloads_enabled() -> bool:
 
 def universal_platform(platform: str):
     release = UNIVERSAL_RELEASE.get('platforms', {}).get(PUBLIC_PLATFORMS[platform][0])
-    if not release or not release.get('enabled', True) or not release.get('parts'):
+    if not release or not release.get('enabled', True) or not (release.get('parts') or release.get('github')):
         return None
     return release
 
@@ -2945,10 +2947,10 @@ def storage_parts_ready(release) -> bool:
 def public_download_status(response: Response):
     response.headers['Cache-Control'] = 'no-store'
     enabled = public_downloads_enabled()
-    result = {'version': UNIVERSAL_RELEASE.get('version'), 'enabled': enabled, 'platforms': {}}
+    result = {'version': UNIVERSAL_RELEASE.get('version'), 'enabled': enabled, 'signin_required': True, 'platforms': {}}
     for platform, (_key, _media, requirement) in PUBLIC_PLATFORMS.items():
         release = universal_platform(platform) if enabled else None
-        available = bool(release) and storage_parts_ready(release)
+        available = bool(release) and _download_ready(release)
         message = None if available else ((release or UNIVERSAL_RELEASE.get('platforms', {}).get(PUBLIC_PLATFORMS[platform][0]) or {})
                                           .get('message') or 'Coming soon. Check back shortly.')
         result['platforms'][platform] = {
@@ -2957,6 +2959,106 @@ def public_download_status(response: Response):
                 'version': release.get('version') or UNIVERSAL_RELEASE.get('version')} if available else {}),
         }
     return result
+
+
+# ------------------------------------------------------------------ installer downloads
+# Installers live as release assets in a PRIVATE GitHub repo (AVARA_RELEASES_REPO). After sign-in, the server asks
+# GitHub for the asset with a read-only token (AVARA_RELEASES_TOKEN, a Render environment variable only) and sends the
+# browser to the short-lived signed link GitHub answers with, so the installer's bytes never pass through Render.
+# AVARA_DOWNLOAD_SOURCE=supabase is the manual emergency switch back to the old path (streams through Render).
+GITHUB_API = 'https://api.github.com'
+DOWNLOADS_PER_ACCOUNT_PER_DAY = 10
+_asset_cache: dict[tuple, tuple[float, int | None]] = {}
+
+
+def download_source() -> str:
+    return 'supabase' if os.getenv('AVARA_DOWNLOAD_SOURCE', 'github').strip().lower() == 'supabase' else 'github'
+
+
+def _releases_repo() -> str:
+    repo = os.getenv('AVARA_RELEASES_REPO', '').strip()
+    return repo if re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+', repo) else ''
+
+
+def _github_request(url: str, accept: str = 'application/vnd.github+json') -> urllib.request.Request:
+    request = urllib.request.Request(url, headers={
+        'Authorization': 'Bearer ' + os.getenv('AVARA_RELEASES_TOKEN', '').strip(), 'Accept': accept,
+        'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'avara-storefront'})
+    return request
+
+
+class _KeepRedirect(urllib.request.HTTPRedirectHandler):
+    """GitHub answers an asset download with a 302 to a signed link: hand that link to the browser, never follow it."""
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_github_opener = urllib.request.build_opener(_KeepRedirect)
+
+
+def github_asset_id(release) -> int | None:
+    """The release asset's id (cached 10 minutes; failures 1 minute). None when not set up or not found."""
+    info = release.get('github') or {}
+    repo, token = _releases_repo(), os.getenv('AVARA_RELEASES_TOKEN', '').strip()
+    if not (repo and token and info.get('tag') and info.get('asset')):
+        return None
+    key = (repo, info['tag'], info['asset'], release.get('size'))
+    cached = _asset_cache.get(key)
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
+    asset_id = None
+    try:
+        url = f"{GITHUB_API}/repos/{repo}/releases/tags/{quote(str(info['tag']), safe='')}"
+        with _github_opener.open(_github_request(url), timeout=10) as response:
+            data = json.loads(response.read(2_000_000))
+        for asset in data.get('assets') or []:
+            if asset.get('name') == info['asset'] and int(asset.get('size') or -1) == int(release.get('size') or -2):
+                asset_id = int(asset['id'])
+        if asset_id is None:
+            logger.warning('Download: release %s has no asset %s of the expected size', info['tag'], info['asset'])
+    except HTTPError as error:
+        logger.warning('Download: GitHub release lookup returned HTTP %s', error.code)
+        error.close()
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        logger.warning('Download: GitHub release lookup failed: %s', type(error).__name__)
+    _asset_cache[key] = (time.monotonic() + (600 if asset_id else 60), asset_id)
+    return asset_id
+
+
+def github_download_link(asset_id: int) -> tuple[str, str | None]:
+    """('redirect', signed link) | ('busy', None) when GitHub would stream the file through us | ('unavailable', None)."""
+    url = f'{GITHUB_API}/repos/{_releases_repo()}/releases/assets/{int(asset_id)}'
+    try:
+        response = _github_opener.open(_github_request(url, 'application/octet-stream'), timeout=10)
+    except HTTPError as error:
+        location = error.headers.get('Location', '') if error.headers else ''
+        error.close()
+        if error.code in (301, 302, 303, 307, 308) and location.startswith('https://'):
+            logger.info('Download: GitHub signed link issued (%s)', urllib.parse.urlsplit(location).hostname)
+            return 'redirect', location
+        logger.warning('Download: GitHub asset request returned HTTP %s', error.code)
+        if error.code in (401, 403, 404):
+            _asset_cache.clear()  # token expired or asset gone: look it up again next time
+        return 'unavailable', None
+    except (OSError, ValueError) as error:
+        logger.warning('Download: GitHub asset request failed: %s', type(error).__name__)
+        return 'unavailable', None
+    response.close()  # 200: GitHub started sending the file itself; never proxy it through Render
+    logger.warning('Download: GitHub answered 200 instead of a signed link; asked the user to retry')
+    return 'busy', None
+
+
+def _download_page(status: int, title: str, message: str) -> HTMLResponse:
+    page = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,'
+            'initial-scale=1"><title>AVARA download</title><style>body{font-family:system-ui,sans-serif;background:#000;'
+            'color:#eee;display:grid;place-items:center;min-height:100vh;margin:0}main{max-width:28rem;padding:2rem;'
+            'text-align:center}a{color:#7dd3c0}</style></head><body><main><h1>' + html.escape(title) + '</h1><p>'
+            + html.escape(message) + '</p><p><a href="/#download">Back to downloads</a></p></main></body></html>')
+    return HTMLResponse(page, status_code=status, headers={'Cache-Control': 'no-store'})
+
+
+def _download_ready(release) -> bool:
+    return github_asset_id(release) is not None if download_source() == 'github' else storage_parts_ready(release)
 
 
 _NOT_A_PERSON = re.compile(
@@ -2972,13 +3074,25 @@ def public_download(platform: str, request: Request):
     release = universal_platform(platform) if public_downloads_enabled() else None
     if not release:
         raise HTTPException(503, 'This download is not available yet.')
-    # Every download streams ~150-220 MB through Render (5 GB/month on Hobby): bots, link scanners and previews
-    # get nothing, and one address gets at most 6 an hour and 10 a day.
     agent = request.headers.get('user-agent', '')
-    if not agent.strip() or _NOT_A_PERSON.search(agent):
+    if not agent.strip() or _NOT_A_PERSON.search(agent):  # bots, link scanners and previews get nothing
         raise HTTPException(403, 'Open this link in your web browser to download AVARA.')
+    try:
+        user_id = session(request)[0]
+    except HTTPException:  # downloads are for signed-in customers: back to the website, sign in, then it starts
+        return RedirectResponse(f'/?download={platform}#account', status_code=303, headers={'Cache-Control': 'no-store'})
     rate_limit(f'download:{platform}:{client_ip(request)}', 6, 3600)
     rate_limit(f'download-day:{client_ip(request)}', 10, 86400)
+    rate_limit(f'download-account:{user_id}', DOWNLOADS_PER_ACCOUNT_PER_DAY, 86400)
+    if download_source() == 'github':
+        asset_id = github_asset_id(release)
+        outcome, link = github_download_link(asset_id) if asset_id else ('unavailable', None)
+        if outcome == 'redirect':
+            return RedirectResponse(link, status_code=302, headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
+        if outcome == 'busy':
+            return _download_page(503, 'Download busy', 'The download is busy right now. Try again in a minute.')
+        return _download_page(503, 'Download unavailable', 'Downloads are unavailable right now. Try again shortly.')
+    # AVARA_DOWNLOAD_SOURCE=supabase: the old path (the installer streams through Render)
     if not storage_parts_ready(release):
         raise HTTPException(503, 'The installer is temporarily unavailable. Try again shortly.')
     requests = [storage_object_request(part['name']) for part in release['parts']]
