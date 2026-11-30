@@ -2959,6 +2959,12 @@ def public_download_status(response: Response):
     return result
 
 
+_NOT_A_PERSON = re.compile(
+    r'bot\b|bot/|crawl|spider|slurp|preview|scanner|scan/|safelinks|proofpoint|mimecast|barracuda|facebookexternalhit|'
+    r'whatsapp|telegram|discord|slack|skype|curl/|wget/|python-requests|python-urllib|aiohttp|go-http|okhttp|java/|'
+    r'libwww|httpclient|headless', re.I)
+
+
 @app.get('/download/{platform}')
 def public_download(platform: str, request: Request):
     if platform not in PUBLIC_PLATFORMS:
@@ -2966,8 +2972,13 @@ def public_download(platform: str, request: Request):
     release = universal_platform(platform) if public_downloads_enabled() else None
     if not release:
         raise HTTPException(503, 'This download is not available yet.')
-    # Downloads cost bandwidth, so they are limited per address on the server.
+    # Every download streams ~150-220 MB through Render (5 GB/month on Hobby): bots, link scanners and previews
+    # get nothing, and one address gets at most 6 an hour and 10 a day.
+    agent = request.headers.get('user-agent', '')
+    if not agent.strip() or _NOT_A_PERSON.search(agent):
+        raise HTTPException(403, 'Open this link in your web browser to download AVARA.')
     rate_limit(f'download:{platform}:{client_ip(request)}', 6, 3600)
+    rate_limit(f'download-day:{client_ip(request)}', 10, 86400)
     if not storage_parts_ready(release):
         raise HTTPException(503, 'The installer is temporarily unavailable. Try again shortly.')
     requests = [storage_object_request(part['name']) for part in release['parts']]
@@ -3028,10 +3039,11 @@ def update_email_body(name: str, version: str, notes: list, email: dict | None =
     _, intro, urgent, sections = update_email_parts(version, notes, email)
     body = ''.join(f"{title}:\n" + ''.join(f"• {item}\n" for item in items) + "\n" for title, items in sections)
     act = "Please install it as soon as possible: it takes about a minute.\n\n" if urgent else ''
-    downloads = ''.join(f"• {label}: {PUBLIC_SITE_URL}/download/{slug}\n" if _platform_on(key, version)
+    # the website's Download section, not the file itself: mail link-scanners would pull the whole installer through
+    # Render (5 GB/month) for every email they check
+    downloads = ''.join(f"• {label}: {PUBLIC_SITE_URL}/#download\n" if _platform_on(key, version)
                         else f"• {label}: coming in the next few days\n"
-                        for label, slug, key in (("Windows", "windows", "windows"),
-                                                 ("Mac (Apple Silicon)", "mac", "mac-arm64")))
+                        for label, key in (("Windows", "windows"), ("Mac (Apple Silicon)", "mac-arm64")))
     return (f"Hi {name or 'there'},\n\n"
             f"{intro}\n\n" + act + body +
             "How to update (about 2 minutes):\n"
