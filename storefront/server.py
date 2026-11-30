@@ -2652,6 +2652,92 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
     } for r in rows], 'plans': plans, 'server_time': now}
 
 
+ACTIVE_DAYS = 7  # "active": used AVARA or signed in on the website within this many days
+_signup_cache: tuple[float, dict | None] = (0.0, None)
+
+
+def supabase_signup_dates() -> dict[str, int] | None:
+    """email -> sign-up time, from Supabase's storefront_accounts.first_synced_at (set when the account was created:
+    _sync_supabase_account runs at every sign-up). Read on the server with the service key; None if unavailable."""
+    global _signup_cache
+    if _signup_cache[0] > time.monotonic():
+        return _signup_cache[1]
+    url = os.getenv('SUPABASE_URL', '').strip().rstrip('/')
+    key = os.getenv('SUPABASE_SERVICE_ROLE_KEY', '').strip()
+    dates = None
+    if url and key:
+        headers = {'apikey': key, 'Accept': 'application/json'}
+        if not key.startswith('sb_secret_'):
+            headers['Authorization'] = 'Bearer ' + key
+        try:
+            request = urllib.request.Request(
+                url + '/rest/v1/storefront_accounts?select=email,first_synced_at&order=first_synced_at.asc&limit=10000',
+                headers=headers)
+            with urllib.request.urlopen(request, timeout=6) as response:
+                rows = json.loads(response.read(5_000_000))
+            from datetime import datetime
+            dates = {}
+            for row in rows:
+                stamp = datetime.fromisoformat(str(row['first_synced_at']).replace('Z', '+00:00'))
+                dates[str(row['email']).strip().lower()] = int(stamp.timestamp())
+        except HTTPError as error:
+            logger.warning('Owner accounts: Supabase sign-up dates returned HTTP %s', error.code)
+            error.close()
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            logger.warning('Owner accounts: Supabase sign-up dates unavailable (%s)', type(error).__name__)
+    _signup_cache = (time.monotonic() + (60 if dates is not None else 30), dates)
+    return dates
+
+
+@app.get('/api/owner/accounts')
+def owner_accounts(request: Request, response: Response):
+    """Every customer account: linked PCs, current plan, last use of the app and of the website."""
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    now = int(time.time())
+    with db() as con:
+        users = con.execute('SELECT id, name, email FROM users ORDER BY id DESC LIMIT 1000').fetchall()
+        # a session lasts SESSION_SECONDS from sign-in, so the latest expiry tells the last website sign-in
+        signins = dict(con.execute('SELECT user_id, MAX(expires) FROM sessions GROUP BY user_id').fetchall())
+        pcs = con.execute('SELECT user_id, platform, app_version, created, last_seen FROM app_installations '
+                          'WHERE user_id IS NOT NULL').fetchall() if licensing_ready(con) else []
+        plans = con.execute(
+            'SELECT i.user_id, p.name, e.state, e.expires_at FROM entitlements e JOIN plans p ON p.id=e.plan_id '
+            'JOIN app_installations i ON i.id=e.installation_id WHERE i.user_id IS NOT NULL').fetchall() \
+            if licensing_ready(con) else []
+    by_user: dict[int, dict] = {}
+    for user_id, platform, version, created, last_seen in pcs:
+        entry = by_user.setdefault(user_id, {'pcs': [], 'first_pc_at': created, 'app_last_seen': last_seen})
+        entry['pcs'].append({'platform': platform, 'app_version': version, 'last_seen': last_seen})
+        entry['first_pc_at'] = min(entry['first_pc_at'], created)
+        entry['app_last_seen'] = max(entry['app_last_seen'], last_seen)
+    best: dict[int, tuple] = {}
+    for user_id, plan_name, state, expires_at in plans:
+        live = state == 'active' and expires_at > now
+        rank = (live, expires_at)
+        if user_id not in best or rank > best[user_id][0]:
+            best[user_id] = (rank, plan_name, 'active' if live else ('expired' if state == 'active' else state), expires_at)
+    signups = supabase_signup_dates()
+    accounts = []
+    for user_id, name, email in users:
+        extra = by_user.get(user_id, {'pcs': [], 'first_pc_at': None, 'app_last_seen': None})
+        last_web = signins.get(user_id)
+        last_web = last_web - SESSION_SECONDS if last_web else None
+        last_active = max([t for t in (extra['app_last_seen'], last_web) if t] or [0]) or None
+        plan = best.get(user_id)
+        accounts.append({'id': user_id, 'name': name, 'email': email, 'pcs': extra['pcs'],
+                         'signed_up_at': (signups or {}).get(str(email).strip().lower()),
+                         'first_pc_at': extra['first_pc_at'], 'app_last_seen': extra['app_last_seen'],
+                         'last_web_sign_in': last_web, 'last_active': last_active,
+                         'active': bool(last_active and now - last_active <= ACTIVE_DAYS * 86400),
+                         'plan': {'name': plan[1], 'state': plan[2], 'expires_at': plan[3]} if plan else None})
+    summary = {'accounts': len(accounts), 'active': sum(a['active'] for a in accounts),
+               'with_active_plan': sum(bool(a['plan'] and a['plan']['state'] == 'active') for a in accounts),
+               'no_pc_linked': sum(not a['pcs'] for a in accounts), 'active_days': ACTIVE_DAYS,
+               'signup_dates': signups is not None}
+    return {'accounts': accounts, 'summary': summary, 'server_time': now}
+
+
 @app.post('/api/owner/entitlements/{entitlement_id}')
 def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, request: Request, background_tasks: BackgroundTasks):
     actor = owner_session(request)

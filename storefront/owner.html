@@ -75,6 +75,7 @@
     <div class="row" style="justify-content:space-between;margin-top:12px"><span class="meta" id="who"></span><button class="btn secondary" id="logout" type="button">Sign out</button></div>
     <nav class="tabs" role="tablist">
       <button role="tab" data-tab="codes" aria-selected="true">Codes &amp; orders</button>
+      <button role="tab" data-tab="accounts" aria-selected="false">Accounts</button>
       <button role="tab" data-tab="installs" aria-selected="false">Installations</button>
       <button role="tab" data-tab="reviews" aria-selected="false">Reviews</button>
       <button role="tab" data-tab="emails" aria-selected="false">Emails</button>
@@ -99,6 +100,12 @@
       <div class="counts meta" id="code-counts" style="margin-top:10px"></div>
       <div class="list" id="code-list"></div>
       <p class="meta">This list refreshes every 10 seconds.</p>
+    </section>
+
+    <section class="panel" data-panel="accounts" hidden>
+      <p class="meta" id="account-summary"></p>
+      <div class="row"><input class="grow" id="account-search" placeholder="Filter by name or email" maxlength="254"><label class="meta"><input type="checkbox" id="account-active-only" style="width:auto;min-height:0;margin-right:6px">Active only</label><button class="btn secondary" id="account-refresh" type="button">Refresh</button></div>
+      <div class="list" id="account-list"></div>
     </section>
 
     <section class="panel" data-panel="installs" hidden>
@@ -207,7 +214,7 @@ function selectTab(tab) {
   document.querySelectorAll('[role=tab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
   document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== tab);
   notice('');
-  ({codes: loadCodes, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmails, lock: loadLock, audit: loadAudit})[tab]();
+  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmails, lock: loadLock, audit: loadAudit})[tab]();
 }
 document.querySelectorAll('[role=tab]').forEach(t => t.onclick = () => selectTab(t.dataset.tab));
 
@@ -268,6 +275,45 @@ $('approve-form').onsubmit = async event => {
 $('code-refresh').onclick = () => loadCodes();
 $('code-status').onchange = () => loadCodes();
 $('code-search').onkeydown = event => { if (event.key === 'Enter') { if ($('code-search').value.trim()) $('code-status').value = 'all'; loadCodes(); } };
+
+// ---------------------------------------------------------------- accounts
+let accountRows = [];
+async function loadAccounts() {
+  try {
+    const result = await api('/api/owner/accounts');
+    accountRows = result.accounts;
+    const s = result.summary;
+    $('account-summary').textContent = s.accounts + ' account' + (s.accounts === 1 ? '' : 's') + ' · ' + s.active + ' active in the last '
+      + s.active_days + ' days · ' + s.with_active_plan + ' with an active plan · ' + s.no_pc_linked + ' without a linked PC'
+      + (s.signup_dates ? '' : ' · sign-up dates unavailable (Supabase not reachable)');
+    renderAccounts();
+  } catch (error) { notice(error.message); }
+}
+function renderAccounts() {
+  const q = $('account-search').value.trim().toLowerCase(), activeOnly = $('account-active-only').checked;
+  const list = $('account-list'); list.textContent = '';
+  const rows = accountRows.filter(a => (!q || (a.name + ' ' + a.email).toLowerCase().includes(q)) && (!activeOnly || a.active));
+  if (!rows.length) list.append(el('p', 'meta', accountRows.length ? 'No account matches.' : 'No customer accounts yet.'));
+  for (const a of rows) {
+    const card = el('article', 'item'), info = el('div');
+    const title = el('h2', '', a.name + ' · ' + a.email);
+    title.append(pill(a.active ? 'active' : 'inactive'));
+    const plan = a.plan ? a.plan.name + ' (' + a.plan.state + (a.plan.expires_at ? ', until ' + when(a.plan.expires_at) : '') + ')' : 'No plan';
+    const pcs = a.pcs.length ? a.pcs.map(pc => (pc.platform || 'computer') + (pc.app_version ? ' ' + pc.app_version : '') + ' · seen ' + when(pc.last_seen)).join('  |  ')
+      : 'No PC linked yet (signed up on the website)';
+    info.append(title, el('div', 'meta', 'Plan: ' + plan),
+      el('div', 'meta', 'Signed up: ' + (a.signed_up_at ? when(a.signed_up_at) : 'unknown')),
+      el('div', 'meta', 'Last active: ' + when(a.last_active) + ' · app ' + when(a.app_last_seen) + ' · website sign-in ' + when(a.last_web_sign_in)),
+      el('div', 'meta', 'Computers (' + a.pcs.length + '): ' + pcs + (a.first_pc_at ? ' · first linked ' + when(a.first_pc_at) : '')));
+    const actions = el('div', 'actions');
+    actions.append(button('Email', 'secondary', () => openEmail(null, a.name, a.email, 'About your AVARA account')));
+    card.append(info, actions);
+    list.append(card);
+  }
+}
+$('account-refresh').onclick = loadAccounts;
+$('account-search').oninput = renderAccounts;
+$('account-active-only').onchange = renderAccounts;
 
 // ---------------------------------------------------------------- installations
 async function loadInstalls() {
