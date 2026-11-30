@@ -902,7 +902,8 @@ def moderate_review(review_id: int, data: ReviewModeration, request: Request):
     return {'message': 'Review ' + data.status + '.'}
 
 @app.post('/api/account')
-def account(data: Account, background_tasks: BackgroundTasks):
+def account(data: Account, background_tasks: BackgroundTasks, request: Request):
+    rate_limit(f'account-ip:{client_ip(request)}', 10, 3600)
     email = data.email.strip().lower()
     name = data.name.strip()
     if not name or email.count('@') != 1 or any(c in email for c in '\r\n '):
@@ -920,7 +921,10 @@ def account(data: Account, background_tasks: BackgroundTasks):
     return {'message':'Account created. Please sign in.'}
 
 @app.post('/api/login')
-def login(data: Credentials, background_tasks: BackgroundTasks):
+def login(data: Credentials, background_tasks: BackgroundTasks, request: Request):
+    # password guessing: per network and per account (each attempt also costs a full scrypt)
+    rate_limit(f'login-ip:{client_ip(request)}', 30, 900)
+    rate_limit(f'login-email:{data.email.strip().lower()[:120]}', 10, 900)
     with db() as con:
         row = con.execute('SELECT id,salt,password,name FROM users WHERE email=?', (data.email.strip().lower(),)).fetchone()
         salt = row[1] if row else bytes(16)
@@ -2203,8 +2207,9 @@ def start_free_week(data: FreeWeekRequest, request: Request, response: Response,
             raise HTTPException(403, 'Sign in with your AVARA account to start your free week.')
         user_id = row[0]
         # shortcut: "per PC" = per AVARA installation token (kept on reinstall); wiping AVARA's data folder makes a new one
-        if con.execute("SELECT 1 FROM audit_log WHERE action='free_week_started' AND (target=? OR detail=?)",
-                       (f'user:{user_id}', inst_id)).fetchone():
+        # audit() stores detail as JSON ('"ins_…"' with quotes): compare that form, or the per-PC check never matches
+        if con.execute("SELECT 1 FROM audit_log WHERE action='free_week_started' AND (target=? OR detail=? OR detail=?)",
+                       (f'user:{user_id}', json.dumps(inst_id, sort_keys=True), inst_id)).fetchone():
             raise HTTPException(409, 'This account or this computer has already had its free week. Choose a plan to keep using AVARA.')
         current = con.execute('SELECT id, state, expires_at FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
         if current and current[1] == 'active' and current[2] > now:
