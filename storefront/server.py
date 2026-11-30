@@ -919,6 +919,7 @@ def account(data: Account, background_tasks: BackgroundTasks, request: Request):
         )
         if not inserted.rowcount:
             raise HTTPException(409, 'This account already exists. Please sign in.')
+        record_new_account(con, con.execute('SELECT id FROM users WHERE email=?', (email,)).fetchone()[0], client_ip(request))
     background_tasks.add_task(_sync_supabase_account, email, name)
     return {'message':'Account created. Please sign in.'}
 
@@ -2035,6 +2036,8 @@ def installation_sign_in(mode: str, data: InstallationAccount, request: Request,
                 raise HTTPException(409, 'This computer already has a plan under another AVARA account. Sign in with that account.')
             con.execute('UPDATE app_installations SET user_id=? WHERE id=?', (row[0], inst_id))
             audit(con, f'user:{row[0]}', 'app_account_created' if created_name else 'app_signed_in', inst_id, None, ip)
+            if created_name:
+                record_new_account(con, row[0], ip)
             moved_from = carry_plan_to_installation(con, row[0], inst_id, now)
             if moved_from:  # reinstall / new PC / new version: the customer's plan follows their account
                 audit(con, f'user:{row[0]}', 'plan_moved_to_installation', inst_id, {'from': moved_from}, ip)
@@ -3270,6 +3273,13 @@ def update_email_body(name: str, version: str, notes: list, email: dict | None =
             f"{OWNER_SIGNATURE}\nYour desktop. Your AI.")
 
 
+def record_new_account(con, user_id: int, ip=None) -> None:
+    """A new account already has the release it signed up with: note that version, so the "new AVARA is out" email
+    only reaches it for versions released after it joined. Also the account's real sign-up time (audit_log.at)."""
+    audit(con, f'user:{user_id}', 'account_created', f'user:{user_id}',
+          {'release': str(UNIVERSAL_RELEASE.get('version') or '')}, ip)
+
+
 def send_update_announcements(now=None, sleep=time.sleep) -> dict:
     """Email every customer once about the current release. Safe to call any number of times."""
     version = str(UNIVERSAL_RELEASE.get('version') or '')
@@ -3289,7 +3299,10 @@ def send_update_announcements(now=None, sleep=time.sleep) -> dict:
         sent_today = con.execute("SELECT COUNT(*) FROM email_log WHERE kind='update_released' AND status='sent' AND at>?",
                                  (now - 86400,)).fetchone()[0]
         customers = [tuple(row) for row in con.execute('SELECT id, name, email FROM users ORDER BY id')]
-    pending = [c for c in customers if c[2] and c[2].lower() not in done]
+        joined_on_this_version = {str(row[0]) for row in con.execute(
+            "SELECT target FROM audit_log WHERE action='account_created' AND detail=?",
+            (json.dumps({'release': version}, sort_keys=True),))}
+    pending = [c for c in customers if c[2] and c[2].lower() not in done and f'user:{c[0]}' not in joined_on_this_version]
     budget = max(0, UPDATE_EMAIL_DAILY_LIMIT - int(sent_today))
     notes = UNIVERSAL_RELEASE.get('notes') or []
     email_info = UNIVERSAL_RELEASE.get('email') if isinstance(UNIVERSAL_RELEASE.get('email'), dict) else None

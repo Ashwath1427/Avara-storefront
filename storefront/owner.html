@@ -68,7 +68,9 @@
   <section class="panel" id="login-panel" hidden>
     <h2>Sign in</h2>
     <p class="meta">Enter the private owner key configured in Render. It is sent once; afterwards a secure session cookie is used. Never share it.</p>
-    <form class="row" id="login-form"><input class="grow" id="owner-key" type="password" autocomplete="current-password" minlength="24" required placeholder="Owner key"><button class="btn" type="submit">Sign in</button></form>
+    <!-- Its own "username", so the browser keeps the owner key apart from customer account passwords on this same site
+         (without it, a saved website-account password was auto-filled here and rejected). -->
+    <form class="row" id="login-form"><input type="text" name="username" autocomplete="username" value="AVARA owner key" hidden aria-hidden="true" tabindex="-1"><input class="grow" id="owner-key" name="owner-key" type="password" autocomplete="current-password" minlength="24" required placeholder="Owner key (paste it, don't use a saved account password)"><button class="btn" type="submit">Sign in</button></form>
   </section>
 
   <section id="dashboard" hidden>
