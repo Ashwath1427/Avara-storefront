@@ -2,7 +2,7 @@
 
 ## Download and install
 
-1. Download AVARA from the website's Download section. There is one installer per system, the same for every plan. No account or order is needed to download.
+1. Download AVARA from the website's Download section. There is one installer per system, the same for every plan. Sign in, or create a free account, first: the download starts as soon as you are signed in. Each card shows the installer's SHA-256; to check your file, run `Get-FileHash <file>` in PowerShell (Windows) or `shasum -a 256 <file>` in Terminal (Mac) and compare.
 2. Windows: run `AVARA-…-windows-setup.exe`. Mac (Apple Silicon, macOS 14 or later): open the DMG and drag AVARA to Applications.
 3. Open AVARA and choose your plan. AVARA shows a one-time code such as `AVR-7F3K-92QD`.
 4. Email the code to the AVARA owner at kasula.ashwath3180076@gmail.com and pay by cash or UPI. Keep AVARA open and online; it unlocks itself after approval and shows your plan and expiry.
@@ -53,7 +53,7 @@ Screen understanding, microphone, camera, and app control may need the correspon
 
 ## Troubleshooting and uninstall
 
-- Download not available: the release may still be uploading. Try again later or contact the owner.
+- Download not available: sign in first. If you are signed in, the release may still be uploading or the download is busy; try again in a minute, or contact the owner.
 - Mac compatibility: the current release requires Apple Silicon and macOS 14 or later.
 - Plan check cannot connect: confirm internet access and wait a minute for the service to wake. If it persists, send the owner your code and a redacted log.
 - AI offline: test your chosen provider, key, quota, or running Ollama model.

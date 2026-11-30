@@ -2,7 +2,47 @@
 
 The public storefront runs FastAPI on Render; private orders, sessions, installations and reviews use Supabase Postgres in `avara_store`. The desktop app and private owner builds are separate from this repository.
 
-## Current customer workflow
+## Downloads (current, since 30 Nov 2026)
+
+Customers download AVARA from the website's Download section after they **sign in or create an account**. The
+download route (`GET /download/windows|mac`):
+
+1. refuses bots, link previews and mail link scanners (user-agent check) before doing anything;
+2. sends a signed-out visitor back to the website (`/?download=<platform>#account`); the download starts by itself
+   after sign-in;
+3. limits each address to 6 downloads an hour and 10 a day, and each account to 10 a day;
+4. asks GitHub for the installer, a release asset in a **private** repository, with a read-only token, and redirects
+   the browser to GitHub's short-lived signed link. The installer's bytes never pass through Render (its free plan
+   has 5 GB of bandwidth a month). If GitHub would stream the file instead of answering with a link, the customer is
+   asked to retry in a minute; the file is never proxied.
+
+The Download page shows each installer's SHA-256 (from `universal-installers.json`). Update emails link to the
+website's Download section, never to a file.
+
+Render settings for this (values only in Render, never in this repository):
+
+| Setting | What it is |
+|---|---|
+| `AVARA_RELEASES_REPO` | `owner/repository` of the private releases repository |
+| `AVARA_RELEASES_TOKEN` | fine-grained GitHub token: Contents read-only, that repository only. Renew it before it expires |
+| `AVARA_DOWNLOAD_SOURCE` | optional; `supabase` switches back to the old path (Supabase pieces streamed through Render) |
+
+Each release in the manifest names its GitHub tag and file (`"github": {"tag": "v1.2.6", "asset": "<file>"}`). The
+numbered Supabase pieces stay as the fallback.
+
+## Owner page
+
+`/owner` (private owner key, session cookie and CSRF token; every action is audit-logged): codes and orders,
+**Accounts** (every customer account with its plan, computers, sign-up date and last activity; "Active only" hides
+accounts not used in 7 days), installations, reviews, emails, number lock and the audit log. The owner-key field has
+its own browser identity so saved customer passwords are never auto-filled into it.
+
+New accounts (website and app) are recorded with the release they signed up on, so the automatic "new AVARA is out"
+email only reaches them for later releases.
+
+## Older order workflow (history)
+
+Kept for reference: the current flow is the universal installer below.
 
 1. Customer signs up/signs in and requests a cash order for Windows or Mac and a monthly or six-month plan.
 2. Owner verifies payment and approves the order at `/owner` using the private owner key.
@@ -25,7 +65,7 @@ Native delivery is enabled by the checked-in `installer-parts.json` manifest; `A
 
 Windows 1.0.1 is withdrawn from customer delivery while the `Trojan:Win32/Bearfoos.A!ml` Defender detection reported on an installed `AVARA.exe` is investigated. The stored numbered Windows parts are retained for evidence and hash comparison, but `enabled: false` prevents order downloads and excludes Windows from the published release catalog. Do not re-enable it merely because a local custom scan is clean. Re-enable only after source review, a newly built and Authenticode-signed release, Microsoft sample-analysis results, clean scans on fresh Windows machines, and an installation smoke test.
 
-## Storage inventory
+## Storage inventory (history: 1.0.1)
 
 | Target | Single customer download | Internal parts | Total bytes |
 |---|---|---:|---:|
@@ -70,7 +110,7 @@ Customer instructions are maintained in `AVARA_SETUP_GUIDE.md` and `setup.html`;
 
 Use `migrate_store.py` only with a verified SQLite backup and a privately configured destination before accepting writes. If the backup is unavailable, `supabase-order-recovery.sql` documents verified customer reconciliation; old public mirror numbers can repeat. Do not infer ownership or password recovery from mirror records alone.
 
-The footer lock reward is server-backed and limited to one claim per account; verify matching claims before manually fulfilling free access. Keep production backups and do not reset reward tables. Cash approval remains manual. Email verification, account recovery, rate limiting, monitoring, published legal notices and a security review remain production hardening work.
+The footer lock reward is server-backed and limited to one claim per account; verify matching claims before manually fulfilling free access. Keep production backups and do not reset reward tables. Cash approval remains manual. Sign-in, sign-up, owner login and downloads are rate-limited. Email verification, account recovery, monitoring, published legal notices and a security review remain production hardening work.
 
 ## Separate plan downloads
 
@@ -86,7 +126,8 @@ One Windows setup and one Apple Silicon DMG for every plan. The plan is never in
 - `POST /api/v2/installations/register`: the app chooses a plan. Creates a pending order and a one-time code `AVR-XXXX-XXXX` (48 h, one installation, one use). Only HMACs of codes and SHA-256 of installation secrets are stored.
 - `POST /api/v2/activation/status`: Ed25519-signed ticket (installation, plan, expiry, six-month flag, issued-at). The app verifies it with the public key it ships and works offline until the ticket expires.
 - Owner (`/owner`, session cookie + CSRF token, every action audit-logged): `/api/owner/login`, `/api/owner/license-orders` (+ `/approve`, `/{id}/reject`), `/api/owner/entitlements/{id}` (pause, resume, cancel, change_plan, extend), `/api/owner/audit`.
-- `GET /api/downloads`, `GET /download/windows|mac`: public universal downloads, closed until `universal-installers.json` is enabled or `AVARA_PUBLIC_DOWNLOADS=true`.
+- `GET /api/downloads` (availability, size, SHA-256; `signin_required`), `GET /download/windows|mac` (sign-in, then GitHub's signed link; see **Downloads** above). Closed until `universal-installers.json` is enabled or `AVARA_PUBLIC_DOWNLOADS=true`.
+- `GET /api/owner/accounts`: every customer account for the owner page (no password data).
 - Old copies keep using `POST /api/activation/check`; old website orders keep their downloads.
 
 Schema changes ship only as SQL migrations in `migrations/` (run in order in the Supabase SQL editor before deploying). Required new Render variables: `AVARA_TICKET_SIGNING_KEY`, `AVARA_CODE_PEPPER`. See `.env.example`. Approvals go through one function, `grant_license_order()`, so a payment provider can approve codes later without changing the code or ticket system.

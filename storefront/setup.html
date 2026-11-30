@@ -14,7 +14,7 @@
   </style></head><body><main><a href="/">Back to AVARA</a><h1>AVARA setup guide</h1>
 <h2>Download and install</h2>
 <ul>
-<li>Download AVARA from the <a href="/#download">download section</a>. There is one installer per system and it is the same for every plan; no account or order is needed to download.</li>
+<li>Download AVARA from the <a href="/#download">download section</a>. There is one installer per system and it is the same for every plan. Sign in, or create a free account, first: the download starts as soon as you are signed in. Each card shows the installer&rsquo;s SHA-256; to check your file, run <code>Get-FileHash &lt;file&gt;</code> in PowerShell (Windows) or <code>shasum -a 256 &lt;file&gt;</code> in Terminal (Mac) and compare.</li>
 <li><strong>Windows:</strong> run <code>AVARA-…-windows-setup.exe</code> and follow the installer. It installs for your Windows user only.</li>
 <li><strong>Mac:</strong> requires Apple Silicon and macOS 14 or later (Apple menu → About This Mac). Open the DMG, drag AVARA to Applications, eject the disk image, and open the installed app.</li>
 <li>When AVARA opens it shows <strong>Choose your plan</strong>. Pick Basic, Pro, 6-Month Basic or 6-Month Pro. AVARA shows a one-time code such as <code>AVR-7F3K-92QD</code>.</li>
@@ -56,7 +56,7 @@
 <p>Screen understanding, microphone, camera, and app control may need the corresponding macOS permissions. Review each request yourself. Windows-specific automation is not guaranteed on macOS. Mac availability in the storefront does not mean every feature has been tested on both Mac architectures.</p>
 <h2>Troubleshooting and uninstall</h2>
 <ul>
-<li>Download not available: the release may still be uploading. Try again later or contact the owner.</li>
+<li>Download not available: sign in first. If you are signed in, the release may still be uploading or the download is busy; try again in a minute, or contact the owner.</li>
 <li>Mac compatibility: the current release requires Apple Silicon and macOS 14 or later.</li>
 <li>Plan check cannot connect: confirm internet access and wait a minute for the service to wake. If it persists, send the owner your code and a redacted log.</li>
 <li>AI offline: test your chosen provider, key, quota, or running Ollama model.</li>

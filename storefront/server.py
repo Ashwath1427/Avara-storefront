@@ -3157,7 +3157,7 @@ _NOT_A_PERSON = re.compile(
 
 
 @app.get('/download/{platform}')
-def public_download(platform: str, request: Request):
+def public_download(platform: str, request: Request, background_tasks: BackgroundTasks):
     if platform not in PUBLIC_PLATFORMS:
         raise HTTPException(404)
     release = universal_platform(platform) if public_downloads_enabled() else None
@@ -3176,7 +3176,8 @@ def public_download(platform: str, request: Request):
     if download_source() == 'github':
         asset_id = github_asset_id(release)
         outcome, link = github_download_link(asset_id) if asset_id else ('unavailable', None)
-        if outcome == 'redirect':
+        if outcome == 'redirect':  # the download really starts: send this platform's setup guide (once) afterwards
+            background_tasks.add_task(send_setup_guide, user_id, platform, release['filename'])
             return RedirectResponse(link, status_code=302, headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
         if outcome == 'busy':
             return _download_page(503, 'Download busy', 'The download is busy right now. Try again in a minute.')
@@ -3189,6 +3190,7 @@ def public_download(platform: str, request: Request):
         first = urllib.request.urlopen(requests[0], timeout=30)
     except (HTTPError, OSError, ValueError):
         raise HTTPException(503, 'The installer is temporarily unavailable. Try again shortly.')
+    background_tasks.add_task(send_setup_guide, user_id, platform, release['filename'])
     return StreamingResponse(
         stream_installer_parts(requests, release, first), media_type=PUBLIC_PLATFORMS[platform][1],
         headers={'Cache-Control': 'no-store', 'Content-Length': str(release['size']),
@@ -3273,6 +3275,109 @@ def update_email_body(name: str, version: str, notes: list, email: dict | None =
             f"{OWNER_SIGNATURE}\nYour desktop. Your AI.")
 
 
+# ------------------------------------------------------------------ setup-guide emails
+# When a signed-in customer's download really starts, they get ONE setup guide for that platform (email_log kind
+# 'setup_guide', ref 'platform:<windows|mac>'). Accounts that already have a PC on that platform (customers updating)
+# get none. 24-30 h later (the 6-hour email loop), an account that has had a guide but still has no linked PC gets ONE
+# "Stuck installing?" email (kind 'setup_followup', ref 'account').
+SETUP_GUIDE_KIND, SETUP_FOLLOWUP_KIND = 'setup_guide', 'setup_followup'
+SETUP_FOLLOWUP_AFTER = 24 * 3600
+SETUP_TRY_FIRST = ('"Plan my study for tomorrow"', '"Remind me to submit my project at 7 PM"',
+                   '"Make a presentation on the water cycle"')
+_setup_email_lock = threading.Lock()  # one check-then-send at a time, so a double click can't send two guides
+
+
+def _sign_off() -> str:
+    return f'Stuck, or something not working? Just reply to this email and we\'ll help.\n\n{OWNER_SIGNATURE}\nYour desktop. Your AI.'
+
+
+def setup_guide_email(platform: str, name: str, email: str, filename: str) -> tuple[str, str]:
+    """(subject, plain-text body) of the setup guide for 'windows' or 'mac'."""
+    hello = f"Hi {name or 'there'},\n\n"
+    try_first = '3 things to try first:\n' + ''.join(f'• {item}\n' for item in SETUP_TRY_FIRST) + '\n'
+    free_week = ('Sign in and start your free week\n'
+                 f'• Sign in with this same account ({email}).\n'
+                 '• Press "Start my free week" to try AVARA Basic free for 7 days. No card needed.\n\n')
+    if platform == 'mac':
+        return 'Setting up AVARA on your Mac (about 3 minutes)', (
+            hello + 'Your AVARA download has started. AVARA for Mac needs an Apple Silicon Mac (M1 or newer) with '
+            'macOS 14 or later.\n\n'
+            '1. Install\n'
+            f'• Open {filename} from your Downloads folder.\n'
+            '• Drag AVARA into the Applications folder, then open it from Applications.\n'
+            '• If macOS says it can\'t verify AVARA: open System Settings → Privacy & Security, scroll down, click '
+            '"Open Anyway" next to AVARA, and confirm.\n\n'
+            '2. Allow what AVARA needs (System Settings → Privacy & Security)\n'
+            '• Microphone: so AVARA can hear you.\n'
+            '• Accessibility and Input Monitoring: so the talk key works.\n'
+            '• Reopen AVARA after allowing them.\n\n'
+            '3. ' + free_week +
+            '4. Talk to AVARA\n'
+            '• Hold the Right Option key, speak, and let go.\n'
+            '• You can also just type in the chat box.\n\n' + try_first + _sign_off())
+    return 'Setting up AVARA on Windows (about 3 minutes)', (
+        hello + 'Your AVARA download has started. Here\'s how to get going.\n\n'
+        '1. Install\n'
+        f'• Open {filename} from your Downloads folder.\n'
+        '• If Windows shows a blue box "Windows protected your PC": click "More info", then "Run anyway". This '
+        'appears because AVARA is new and not yet widely known to Windows, not because anything is wrong.\n'
+        '• Follow the installer, then open AVARA.\n\n'
+        '2. ' + free_week +
+        '3. Talk to AVARA\n'
+        '• Hold the Right Alt key, speak, and let go. That\'s it.\n'
+        '• You can also just type in the chat box.\n\n' + try_first + _sign_off())
+
+
+def setup_followup_email(name: str) -> tuple[str, str]:
+    return 'Stuck installing AVARA? Reply and we\'ll help', (
+        f"Hi {name or 'there'},\n\n"
+        'You downloaded AVARA yesterday, but it isn\'t set up on a computer yet.\n\n'
+        'If something got in the way (a Windows or Mac security warning, the installer, or signing in), just reply '
+        'to this email and tell us what happened. A screenshot helps. We\'ll get you going.\n\n'
+        f'{OWNER_SIGNATURE}\nYour desktop. Your AI.')
+
+
+def send_setup_guide(user_id: int, platform: str, filename: str) -> str:
+    """Background task after a download starts. Returns what happened (for logs and tests)."""
+    if platform not in ('windows', 'mac'):
+        return 'unknown platform'
+    ref = f'platform:{platform}'
+    with _setup_email_lock:
+        with db() as con:
+            if not licensing_ready(con):
+                return 'database not ready'
+            user = con.execute('SELECT name, email FROM users WHERE id=?', (user_id,)).fetchone()
+            if not user or not user[1]:
+                return 'no such account'
+            if con.execute('SELECT 1 FROM app_installations WHERE user_id=? AND platform=?', (user_id, platform)).fetchone():
+                return 'already has a PC on this platform'
+            if con.execute("SELECT 1 FROM email_log WHERE user_id=? AND kind=? AND ref=? AND status='sent'",
+                           (user_id, SETUP_GUIDE_KIND, ref)).fetchone():
+                return 'already sent'
+        subject, body = setup_guide_email(platform, user[0], user[1], filename)
+        _deliver_customer_email(user_id, user[1], SETUP_GUIDE_KIND, subject, body, ref)
+    return 'sent'
+
+
+def send_setup_followups(now=None, limit: int = 100) -> dict:
+    """One "Stuck installing?" email for accounts that got a setup guide 24 h+ ago but still have no linked PC."""
+    now = int(now or time.time())
+    with db() as con:
+        if not licensing_ready(con):
+            return {'sent': 0, 'reason': 'database not ready'}
+        rows = con.execute(
+            "SELECT u.id, u.name, u.email FROM users u WHERE "
+            "EXISTS (SELECT 1 FROM email_log g WHERE g.user_id=u.id AND g.kind=? AND g.status='sent' AND g.at<=?) "
+            "AND NOT EXISTS (SELECT 1 FROM app_installations i WHERE i.user_id=u.id) "
+            "AND NOT EXISTS (SELECT 1 FROM email_log f WHERE f.user_id=u.id AND f.kind=? AND f.status='sent') "
+            "ORDER BY u.id LIMIT ?",
+            (SETUP_GUIDE_KIND, now - SETUP_FOLLOWUP_AFTER, SETUP_FOLLOWUP_KIND, limit)).fetchall()
+    for user_id, name, email in rows:
+        subject, body = setup_followup_email(name)
+        _deliver_customer_email(user_id, email, SETUP_FOLLOWUP_KIND, subject, body, 'account')
+    return {'sent': len(rows)}
+
+
 def record_new_account(con, user_id: int, ip=None) -> None:
     """A new account already has the release it signed up with: note that version, so the "new AVARA is out" email
     only reaches it for versions released after it joined. Also the account's real sign-up time (audit_log.at)."""
@@ -3327,6 +3432,12 @@ def _update_email_loop():
             send_free_week_reminders()
         except Exception as exc:
             logger.warning('Free-week reminders failed (%s)', type(exc).__name__)
+        try:
+            result = send_setup_followups()
+            if result.get('sent'):
+                logger.info('Setup follow-up emails: %s sent', result['sent'])
+        except Exception as exc:
+            logger.warning('Setup follow-up emails failed (%s)', type(exc).__name__)
         time.sleep(6 * 3600)
 
 
