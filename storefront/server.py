@@ -858,6 +858,144 @@ def page(page: str):
     return FileResponse(ROOT / (page + '.html'))
 
 
+# --- Google Drive Picker hand-back -------------------------------------------------------------
+# The desktop app opens /drive-picker?r=<id> in the browser; the page lets the user pick Drive files
+# (Google Picker, drive.file) and posts their ids here; the app polls for them once.
+# shortcut: in-memory, so a Render restart or a second worker loses pending picks; the user just retries.
+PICKER_TTL = 600
+PICKER_MAX_REQUESTS = 2000
+_picker_requests: dict = {}
+_picker_lock = threading.Lock()
+
+
+class PickerStart(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+    platform: str = Field(default='unknown', pattern=r'^(windows|mac|linux|unknown)$')
+
+
+class PickerPoll(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+    request_id: str = Field(pattern=r'^[A-Za-z0-9_-]{10,64}$')
+
+
+class PickedFile(BaseModel):
+    id: str = Field(pattern=r'^[A-Za-z0-9_-]{10,200}$')
+    name: str = Field(max_length=300)
+    mimeType: str = Field(max_length=200)
+
+
+class PickerDone(BaseModel):
+    files: list[PickedFile] = Field(min_length=1, max_length=20)
+
+
+def _picker_prune(now: float):
+    for key in [k for k, v in _picker_requests.items() if v['expires'] <= now]:
+        del _picker_requests[key]
+
+
+def _picker_get(request_id: str) -> dict:
+    """The live request (caller holds the lock); 404 when unknown or expired."""
+    now = time.time()
+    _picker_prune(now)
+    item = _picker_requests.get(request_id)
+    if not item:
+        raise HTTPException(404, 'This Drive picker link has expired or is unknown. Start again from AVARA.')
+    return item
+
+
+def _public_base(request: Request) -> str:
+    return os.getenv('AVARA_STORE_PUBLIC_URL', '').strip().rstrip('/') or str(request.base_url).rstrip('/')
+
+
+def _require_same_origin(request: Request):
+    origin = request.headers.get('origin')
+    if origin is None:
+        return
+    own = {_public_base(request), str(request.base_url).rstrip('/')}
+    own = {urllib.parse.urlsplit(u)._replace(path='', query='', fragment='').geturl() for u in own}
+    if origin.rstrip('/') not in own:
+        raise HTTPException(403, 'This request must come from the AVARA website.')
+
+
+@app.post('/api/v2/picker/start')
+def picker_start(data: PickerStart, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    inst_id = licensing.installation_id(data.token)
+    rate_limit(f'picker-ip:{client_ip(request)}', 30, 3600)
+    rate_limit(f'picker-installation:{inst_id}', 20, 3600)
+    request_id = secrets.token_urlsafe(16)
+    now = time.time()
+    with _picker_lock:
+        _picker_prune(now)
+        if len(_picker_requests) >= PICKER_MAX_REQUESTS:
+            raise HTTPException(503, 'The Drive picker is busy. Try again in a few minutes.')
+        _picker_requests[request_id] = {'installation_id': inst_id, 'platform': data.platform, 'state': 'pending',
+                                        'files': None, 'expires': now + PICKER_TTL}
+    return {'request_id': request_id, 'url': f'{_public_base(request)}/drive-picker?r={request_id}', 'expires_in': PICKER_TTL}
+
+
+@app.get('/drive-picker')
+def drive_picker_page():
+    return FileResponse(ROOT / 'drive-picker.html', headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/api/picker/config')
+def picker_config(response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    values = {'client_id': os.getenv('AVARA_GOOGLE_WEB_CLIENT_ID', '').strip(),
+              'api_key': os.getenv('AVARA_GOOGLE_PICKER_API_KEY', '').strip(),
+              'app_id': os.getenv('AVARA_GOOGLE_PROJECT_NUMBER', '').strip()}
+    if not all(values.values()):
+        raise HTTPException(503, 'Google Drive picking is not set up on this website yet. Ask the AVARA owner.')
+    return values
+
+
+@app.get('/api/picker/{request_id}')
+def picker_state(request_id: str, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    with _picker_lock:
+        item = _picker_get(request_id)
+        return {'state': item['state'], 'expires_in': max(0, int(item['expires'] - time.time()))}
+
+
+def _picker_finish(request_id: str, request: Request, state: str, files=None):
+    _require_same_origin(request)
+    with _picker_lock:
+        item = _picker_get(request_id)
+        if item['state'] != 'pending':
+            raise HTTPException(409, 'These files were already sent to AVARA.' if state == 'done' else 'This picker is already finished.')
+        item['state'], item['files'] = state, files
+    return {'ok': True}
+
+
+@app.post('/api/picker/{request_id}/done')
+def picker_done(request_id: str, data: PickerDone, request: Request):
+    return _picker_finish(request_id, request, 'done', [f.model_dump() for f in data.files])
+
+
+@app.post('/api/picker/{request_id}/cancel')
+def picker_cancel(request_id: str, request: Request):
+    return _picker_finish(request_id, request, 'cancelled')
+
+
+@app.post('/api/v2/picker/poll')
+def picker_poll(data: PickerPoll, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    inst_id = licensing.installation_id(data.token)
+    with _picker_lock:
+        _picker_prune(time.time())
+        item = _picker_requests.get(data.request_id)
+        if not item:
+            return {'state': 'expired'}
+        if not hmac.compare_digest(item['installation_id'], inst_id):
+            raise HTTPException(403, 'This Drive pick belongs to a different PC (wrong PC).')
+        if item['state'] == 'done':
+            item['state'], files = 'delivered', item['files']
+            item['files'] = None
+            return {'state': 'done', 'files': files}
+        return {'state': item['state']}
+
+
 class ReviewSubmission(BaseModel):
     body: str = Field(min_length=10, max_length=1000)
 
@@ -1890,7 +2028,8 @@ class InstallationRegistration(BaseModel):
     app_version: str = Field(default='', max_length=40, pattern=r'^[0-9A-Za-z.+_-]*$')
 
 
-USAGE_FEATURES = ('website', 'presentation', 'screen')
+USAGE_FEATURES = ('website', 'presentation', 'screen', 'google')
+GOOGLE_UNVERIFIED_LIMIT = 100
 USAGE_LIMITS = {'website': 3, 'presentation': 3, 'screen': 30}  # the app's Basic allowances (backend/activation.LIMITS)
 USAGE_LABELS = {'website': 'Websites', 'presentation': 'Presentations', 'screen': 'Screen tasks'}
 
@@ -1902,7 +2041,7 @@ def plan_usage(tier: str, six_month, usage_json, usage_at) -> dict:
     except ValueError:
         used = {}
     items = []
-    for key in USAGE_FEATURES:
+    for key in USAGE_LIMITS:  # the allowances only ("google" is a yes/no flag, counted on the Accounts tab)
         count = int(used.get(key, 0) or 0)
         limit = None if tier == 'pro' else USAGE_LIMITS[key] * (2 if six_month else 1)
         items.append({'feature': key, 'label': USAGE_LABELS[key], 'used': count, 'limit': limit,
@@ -2741,7 +2880,11 @@ def owner_accounts(request: Request, response: Response):
                          'last_web_sign_in': last_web, 'last_active': last_active,
                          'active': bool(last_active and now - last_active <= ACTIVE_DAYS * 86400),
                          'plan': {'name': plan[1], 'state': plan[2], 'expires_at': plan[3]} if plan else None})
-    summary = {'accounts': len(accounts), 'active': sum(a['active'] for a in accounts),
+    with db() as con:  # Google's limit for an unverified app: 100 users (counted from the apps' own reports)
+        google_pcs = con.execute("SELECT COUNT(DISTINCT user_id) FROM app_installations WHERE usage_json LIKE ?",
+                                 ('%"google":1%',)).fetchone()[0] if licensing_ready(con) and usage_columns_ready(con) else 0
+    summary = {'google_connected': int(google_pcs or 0), 'google_limit': GOOGLE_UNVERIFIED_LIMIT,
+               'accounts': len(accounts), 'active': sum(a['active'] for a in accounts),
                'with_active_plan': sum(bool(a['plan'] and a['plan']['state'] == 'active') for a in accounts),
                'no_pc_linked': sum(not a['pcs'] for a in accounts), 'active_days': ACTIVE_DAYS,
                'signup_dates': signups is not None}

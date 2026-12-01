@@ -312,7 +312,8 @@ async function loadAccounts() {
     const s = result.summary;
     $('account-summary').textContent = s.accounts + ' account' + (s.accounts === 1 ? '' : 's') + ' · ' + s.active + ' active in the last '
       + s.active_days + ' days · ' + s.with_active_plan + ' with an active plan · ' + s.no_pc_linked + ' without a linked PC'
-      + (s.signup_dates ? '' : ' · sign-up dates unavailable (Supabase not reachable)');
+      + (s.signup_dates ? '' : ' · sign-up dates unavailable (Supabase not reachable)')
+      + ' · Google connected: ' + (s.google_connected || 0) + ' / ' + (s.google_limit || 100) + ' (Google’s limit until the app is verified)';
     renderAccounts();
   } catch (error) { notice(error.message); }
 }
