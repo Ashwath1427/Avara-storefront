@@ -55,6 +55,16 @@
     dialog{width:min(560px,calc(100% - 28px));border:1px solid var(--line-strong);border-radius:18px;background:var(--panel);color:var(--text);padding:22px}
     dialog::backdrop{background:#020610cc;backdrop-filter:blur(6px)}
     dialog form{display:grid;gap:12px}dialog label{display:grid;gap:6px;color:var(--muted);font-size:13px;font-weight:600}
+    .filters{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;align-items:center}.chip{border:1px solid var(--line-strong);border-radius:999px;padding:0 14px;min-height:34px;background:transparent;color:var(--muted);font:600 12.5px Manrope,"Segoe UI",sans-serif;cursor:pointer}
+    .chip[aria-pressed=true]{background:#8be9ff1f;border-color:var(--cyan);color:var(--text)}
+    .item.sel{grid-template-columns:auto minmax(0,1fr) auto}.item.sel>input{width:18px;min-height:18px;margin:0}
+    .bulk{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:10px 14px;border:1px solid #ff9aa544;border-radius:12px;background:#ff9aa50d}
+    .goes{margin:4px 0 0;padding-left:20px;color:var(--text);font-size:14px;line-height:1.7}
+    .warnbox{border:1px solid #ffd48666;background:#ffd4860f;border-radius:12px;padding:12px 14px;color:var(--warn);font-size:13.5px;line-height:1.55}
+    .warnbox.calm{color:var(--muted);border-color:var(--line-strong);background:transparent}
+    .btn.danger-solid{background:#ff6b7d;color:#1a0306}.btn.danger-solid:hover{background:#ff8a99}
+    .check{display:flex!important;gap:10px;align-items:center;color:var(--text)!important}.check input{width:18px;min-height:18px;margin:0}
+    @media(max-width:760px){.item.sel{grid-template-columns:auto 1fr}}
     [hidden]{display:none!important}
     @media(max-width:760px){.item{grid-template-columns:1fr}.item .actions{justify-content:flex-start;max-width:none}}
     @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -107,6 +117,8 @@
     <section class="panel" data-panel="accounts" hidden>
       <p class="meta" id="account-summary"></p>
       <div class="row"><input class="grow" id="account-search" placeholder="Filter by name or email" maxlength="254"><label class="meta"><input type="checkbox" id="account-active-only" style="width:auto;min-height:0;margin-right:6px">Active only</label><button class="btn secondary" id="account-refresh" type="button">Refresh</button></div>
+      <div class="filters" id="account-filters"><span class="meta">Find unwanted:</span><button type="button" class="chip" data-filter="nopc" aria-pressed="false">No PC linked</button><button type="button" class="chip" data-filter="noplan" aria-pressed="false">No plan</button><button type="button" class="chip" data-filter="idle" aria-pressed="false">Not active in 30 days</button><button type="button" class="chip" data-filter="clear" aria-pressed="false">Clear filters</button></div>
+      <div class="bulk" id="account-bulk" hidden><span><b id="account-selected-count"></b> <span class="meta" id="account-selected-names"></span></span><span class="row"><button class="btn secondary" type="button" id="account-select-all">Select all shown</button><button class="btn secondary" type="button" id="account-select-none">Clear selection</button><button class="btn danger" type="button" id="account-delete-selected">Delete selected</button></span></div>
       <div class="list" id="account-list"></div>
     </section>
 
@@ -150,6 +162,19 @@
       <label>Subject<input id="email-subject" maxlength="150" required></label>
       <label>Message<textarea id="email-message" maxlength="5000" required></textarea></label>
       <div class="row"><button class="btn" id="email-send" value="send" type="submit">Send email</button><button class="btn secondary" value="cancel" type="button" id="email-cancel">Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <form method="dialog" id="delete-form" style="gap:14px">
+      <h2 id="delete-title" style="color:var(--bad)"></h2>
+      <p class="meta" id="delete-who" style="margin:0"></p>
+      <div class="warnbox" id="delete-money" hidden></div>
+      <div><b>What gets deleted:</b><ul class="goes" id="delete-goes"></ul></div>
+      <div><b>What happens to their computers:</b><ul class="goes" id="delete-pcs"></ul></div>
+      <div class="warnbox calm" id="delete-note"></div>
+      <label>Type DELETE to confirm<input id="delete-typed" autocomplete="off" spellcheck="false" maxlength="20"></label>
+      <label class="check" id="delete-paid-row" hidden><input type="checkbox" id="delete-paid">I understand this customer paid and the account can't be brought back.</label>
+      <div class="row"><button class="btn danger-solid" type="button" id="delete-go" disabled></button><button class="btn secondary" type="button" id="delete-cancel">Cancel</button></div>
     </form>
   </dialog>
   <dialog id="decide-dialog" aria-labelledby="decide-title">
@@ -283,7 +308,7 @@ let accountRows = [];
 async function loadAccounts() {
   try {
     const result = await api('/api/owner/accounts');
-    accountRows = result.accounts;
+    accountRows = result.accounts; accountNow = result.server_time || accountNow;
     const s = result.summary;
     $('account-summary').textContent = s.accounts + ' account' + (s.accounts === 1 ? '' : 's') + ' · ' + s.active + ' active in the last '
       + s.active_days + ' days · ' + s.with_active_plan + ' with an active plan · ' + s.no_pc_linked + ' without a linked PC'
@@ -291,13 +316,25 @@ async function loadAccounts() {
     renderAccounts();
   } catch (error) { notice(error.message); }
 }
+const accountFilters = new Set(), selectedAccounts = new Set();
+let accountNow = Math.floor(Date.now() / 1000);
+const IDLE_SECONDS = 30 * 86400;
+const accountTests = {nopc: a => !a.pcs.length, noplan: a => !a.plan, idle: a => !a.last_active || accountNow - a.last_active > IDLE_SECONDS};
 function renderAccounts() {
   const q = $('account-search').value.trim().toLowerCase(), activeOnly = $('account-active-only').checked;
   const list = $('account-list'); list.textContent = '';
-  const rows = accountRows.filter(a => (!q || (a.name + ' ' + a.email).toLowerCase().includes(q)) && (!activeOnly || a.active));
+  for (const chip of document.querySelectorAll('#account-filters [data-filter]')) {
+    const test = accountTests[chip.dataset.filter];
+    chip.setAttribute('aria-pressed', String(accountFilters.has(chip.dataset.filter)));
+    if (test) chip.textContent = chip.textContent.replace(/ \(\d+\)$/, '') + ' (' + accountRows.filter(test).length + ')';
+  }
+  const rows = accountRows.filter(a => (!q || (a.name + ' ' + a.email).toLowerCase().includes(q)) && (!activeOnly || a.active)
+    && [...accountFilters].every(f => accountTests[f](a)));
   if (!rows.length) list.append(el('p', 'meta', accountRows.length ? 'No account matches.' : 'No customer accounts yet.'));
   for (const a of rows) {
-    const card = el('article', 'item'), info = el('div');
+    const card = el('article', 'item sel'), info = el('div');
+    const box = el('input'); box.type = 'checkbox'; box.checked = selectedAccounts.has(a.id); box.setAttribute('aria-label', 'Select ' + a.name);
+    box.onchange = () => { box.checked ? selectedAccounts.add(a.id) : selectedAccounts.delete(a.id); renderBulk(rows); };
     const title = el('h2', '', a.name + ' · ' + a.email);
     title.append(pill(a.active ? 'active' : 'inactive'));
     const plan = a.plan ? a.plan.name + ' (' + a.plan.state + (a.plan.expires_at ? ', until ' + when(a.plan.expires_at) : '') + ')' : 'No plan';
@@ -308,11 +345,93 @@ function renderAccounts() {
       el('div', 'meta', 'Last active: ' + when(a.last_active) + ' · app ' + when(a.app_last_seen) + ' · website sign-in ' + when(a.last_web_sign_in)),
       el('div', 'meta', 'Computers (' + a.pcs.length + '): ' + pcs + (a.first_pc_at ? ' · first linked ' + when(a.first_pc_at) : '')));
     const actions = el('div', 'actions');
-    actions.append(button('Email', 'secondary', () => openEmail(null, a.name, a.email, 'About your AVARA account')));
-    card.append(info, actions);
+    actions.append(button('Email', 'secondary', () => openEmail(null, a.name, a.email, 'About your AVARA account')),
+      button('Delete', 'danger', () => openDelete([a.id])));
+    card.append(box, info, actions);
     list.append(card);
   }
+  renderBulk(rows);
 }
+function renderBulk(shown) {
+  const known = new Map(accountRows.map(a => [a.id, a]));
+  for (const id of [...selectedAccounts]) if (!known.has(id)) selectedAccounts.delete(id);  // deleted or gone
+  $('account-bulk').hidden = !selectedAccounts.size && !accountFilters.size;
+  $('account-selected-count').textContent = selectedAccounts.size + ' selected';
+  const names = [...selectedAccounts].map(id => known.get(id).name);
+  $('account-selected-names').textContent = names.length ? '· ' + names.slice(0, 4).join(', ') + (names.length > 4 ? ' +' + (names.length - 4) : '') : '';
+  $('account-delete-selected').textContent = 'Delete selected (' + selectedAccounts.size + ')';
+  $('account-delete-selected').disabled = !selectedAccounts.size;
+  $('account-select-all').onclick = () => { shown.forEach(a => selectedAccounts.add(a.id)); renderAccounts(); };
+}
+$('account-filters').onclick = event => {
+  const chip = event.target.closest('[data-filter]');
+  if (!chip) return;
+  if (chip.dataset.filter === 'clear') accountFilters.clear();
+  else accountFilters.has(chip.dataset.filter) ? accountFilters.delete(chip.dataset.filter) : accountFilters.add(chip.dataset.filter);
+  renderAccounts();
+};
+$('account-select-none').onclick = () => { selectedAccounts.clear(); renderAccounts(); };
+$('account-delete-selected').onclick = () => openDelete([...selectedAccounts]).catch(error => notice(error.message));
+
+// ---- delete confirmation (no undo: the server re-checks the typed DELETE and the paid confirmation)
+let deleteIds = [], deleteMoney = false;
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+async function openDelete(ids) {
+  const preview = await api('/api/owner/accounts/delete-preview', 'POST', {ids});
+  const accounts = preview.accounts, total = key => accounts.reduce((sum, a) => sum + a[key], 0), single = accounts.length === 1;
+  deleteIds = accounts.map(a => a.id); deleteMoney = preview.has_money;
+  $('delete-title').textContent = (single ? 'Delete ' + accounts[0].name : 'Delete ' + accounts.length + ' accounts') + "? This can't be undone.";
+  $('delete-who').textContent = accounts.map(a => a.name + ' (' + a.email + ')').join(', ');
+  const money = accounts.filter(a => a.has_money), anon = accounts.filter(a => a.outcome === 'anonymized');
+  const box = $('delete-money'); box.hidden = !money.length; box.textContent = '';
+  if (money.length) {
+    box.append(el('b', '', '⚠ ' + (single ? 'This account has' : money.length + ' of these accounts have') + ' a paid plan or orders.'));
+    for (const a of money) {
+      const bits = [];
+      if (a.paid_plan) bits.push(a.paid_plan.name + ', active until ' + when(a.paid_plan.expires_at));
+      if (a.web_orders.length) bits.push(plural(a.web_orders.length, 'website order', 'website orders') + ' (' + a.web_orders.map(o => o.plan + ' ' + o.status + ' ' + when(o.created)).join('; ') + ')');
+      if (a.app_orders.length) bits.push(plural(a.app_orders.length, 'app order', 'app orders') + ' (' + a.app_orders.map(o => o.plan + ' ' + inr(o.price_inr) + ' ' + o.status).join('; ') + ')');
+      box.append(el('div', '', a.name + ': ' + bits.join(' · ')));
+    }
+    box.append(el('div', '', 'Order records are never deleted: they stay under an anonymous "Deleted user" record (plan, date, status), and their details are copied into the audit log. Each PC keeps its plan until it ends.'));
+  }
+  const goes = $('delete-goes'); goes.textContent = '';
+  goes.append(el('li', '', (single ? 'The account' : 'The ' + accounts.length + ' accounts') + ": name, email and password. They can't sign in again (they could sign up again as new)."));
+  goes.append(el('li', '', plural(total('sessions'), 'website sign-in session', 'website sign-in sessions')));
+  goes.append(el('li', '', plural(total('emails'), 'email-log entry', 'email-log entries')));
+  if (total('reviews')) goes.append(el('li', '', plural(total('reviews'), 'review', 'reviews')));
+  if (total('rewards')) goes.append(el('li', '', plural(total('rewards'), 'number-lock entry', 'number-lock entries')));
+  goes.append(el('li', '', 'Their copy in Supabase (storefront_accounts)'));
+  if (anon.length) goes.append(el('li', '', plural(anon.length, 'account', 'accounts') + ' with website orders: the name and email become "Deleted user"; the order rows stay.'));
+  const pcs = accounts.flatMap(a => a.pcs), pcList = $('delete-pcs'); pcList.textContent = '';
+  pcList.append(el('li', '', pcs.length ? plural(pcs.length, 'PC', 'PCs') + ' (' + pcs.map(p => (p.platform || 'computer') + (p.app_version ? ' ' + p.app_version : '')).join(', ') + ') unlinked from the account'
+    : '0 linked PCs, so nothing to unlink'));
+  $('delete-note').textContent = (money.length ? '' : single ? 'This account has no plan and no orders. ' : 'None of these accounts has a plan or an order. ')
+    + 'The deletion is written to the audit log (you, the time, each email).';
+  $('delete-typed').value = ''; $('delete-paid').checked = false; $('delete-paid-row').hidden = !deleteMoney;
+  $('delete-go').textContent = single ? (deleteMoney ? 'Delete paid account' : 'Delete account') : 'Delete ' + accounts.length + ' accounts';
+  syncDeleteButton();
+  $('delete-dialog').showModal();
+  $('delete-typed').focus();
+}
+function syncDeleteButton() { $('delete-go').disabled = $('delete-typed').value.trim() !== 'DELETE' || (deleteMoney && !$('delete-paid').checked); }
+$('delete-typed').oninput = syncDeleteButton;
+$('delete-paid').onchange = syncDeleteButton;
+$('delete-cancel').onclick = () => $('delete-dialog').close();
+$('delete-go').onclick = async () => {
+  $('delete-go').disabled = true;
+  try {
+    const result = await api('/api/owner/accounts/delete', 'POST', {ids: deleteIds, confirm: $('delete-typed').value.trim(), paid_confirmed: $('delete-paid').checked});
+    $('delete-dialog').close();
+    deleteIds.forEach(id => selectedAccounts.delete(id));
+    const parts = [];
+    if (result.deleted.length) parts.push('Deleted ' + result.deleted.join(', ') + '.');
+    if (result.anonymized.length) parts.push('Anonymized (orders kept) ' + result.anonymized.join(', ') + '.');
+    if (result.supabase_failed.length) parts.push('Their Supabase copy could not be removed for ' + result.supabase_failed.join(', ') + ': delete those rows in Supabase › avara_store.storefront_accounts.');
+    notice(parts.join(' '));
+    await loadAccounts();
+  } catch (error) { notice(error.message); syncDeleteButton(); }
+};
 $('account-refresh').onclick = loadAccounts;
 $('account-search').oninput = renderAccounts;
 $('account-active-only').onchange = renderAccounts;

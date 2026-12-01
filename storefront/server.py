@@ -908,7 +908,7 @@ def account(data: Account, background_tasks: BackgroundTasks, request: Request):
     rate_limit(f'account-ip:{client_ip(request)}', 10, 3600)
     email = data.email.strip().lower()
     name = data.name.strip()
-    if not name or email.count('@') != 1 or any(c in email for c in '\r\n '):
+    if not name or email.count('@') != 1 or any(c in email for c in '\r\n ') or deleted_placeholder(email):
         raise HTTPException(400, 'Enter a valid name and email address.')
     salt = secrets.token_bytes(16)
     hashed = hashlib.scrypt(data.password.encode(), salt=salt, n=16384, r=8, p=1)
@@ -1176,7 +1176,8 @@ def approve_order(order_id: int, request: Request, background_tasks: BackgroundT
             return {'message': f'Order #{order_id} is already approved.', 'status': 'approved'}
         audit(con, actor, 'legacy_order_approved', f'order:{order_id}', {'plan': plan}, client_ip(request))
     public_url = os.getenv('AVARA_STORE_PUBLIC_URL', '').strip().rstrip('/') or str(request.base_url).rstrip('/')
-    background_tasks.add_task(_deliver_ready_email, order_id, name, email, plan, public_url, transport)
+    if not deleted_placeholder(email):  # the customer deleted their account: approve, but there is no one to email
+        background_tasks.add_task(_deliver_ready_email, order_id, name, email, plan, public_url, transport)
     background_tasks.add_task(_update_supabase_order_status, order_id, 'approved', approved_at)
     return {'message': f'Order #{order_id} approved. The customer email is being sent.', 'status': 'approved'}
 
@@ -1210,6 +1211,18 @@ def order(data: Order, request: Request, background_tasks: BackgroundTasks):
     return {'message': f'Cash order #{order_id} saved.', 'order_id': order_id, 'notification': status}
 
 
+REWARD_TABLES_SQL = '''
+      CREATE TABLE IF NOT EXISTS reward_locks (
+        id TEXT PRIMARY KEY, pin_hash TEXT NOT NULL UNIQUE, clues TEXT NOT NULL,
+        consumed INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS reward_claims (
+        code TEXT PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+        lock_id TEXT NOT NULL UNIQUE REFERENCES reward_locks(id), created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS reward_attempts (
+        user_id INTEGER NOT NULL REFERENCES users(id), created INTEGER NOT NULL);
+    '''
+
+
 # Rewards live on the storefront server so refreshing or changing browsers cannot
 # reuse a winning PIN. Keep this database on persistent storage in production.
 @contextmanager
@@ -1219,16 +1232,7 @@ def reward_db():
         with con:
             yield con
         return
-    con.executescript('''
-      CREATE TABLE IF NOT EXISTS reward_locks (
-        id TEXT PRIMARY KEY, pin_hash TEXT NOT NULL UNIQUE, clues TEXT NOT NULL,
-        consumed INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE IF NOT EXISTS reward_claims (
-        code TEXT PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
-        lock_id TEXT NOT NULL UNIQUE REFERENCES reward_locks(id), created INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS reward_attempts (
-        user_id INTEGER NOT NULL REFERENCES users(id), created INTEGER NOT NULL);
-    ''')
+    con.executescript(REWARD_TABLES_SQL)
     try:
         with con:
             yield con
@@ -1796,7 +1800,9 @@ def _send_text_email(to_email: str, subject: str, body: str, transport: str):
 
 def _deliver_customer_email(user_id, to_email, kind, subject, body, ref):
     transport, status, error = email_transport(), 'sent', None
-    if not transport:
+    if deleted_placeholder(to_email):
+        status, error = 'skipped', 'The account was deleted.'
+    elif not transport:
         status, error = 'not_configured', 'Set BREVO_API_KEY (free, no domain needed) or RESEND_API_KEY on Render to send emails.'
     else:
         try:
@@ -2000,7 +2006,7 @@ def installation_sign_in(mode: str, data: InstallationAccount, request: Request,
     response.headers['Cache-Control'] = 'no-store'
     signing_key()
     email, ip = data.email.strip().lower(), client_ip(request)
-    if email.count('@') != 1 or any(c in email for c in '\r\n <>,;'):
+    if email.count('@') != 1 or any(c in email for c in '\r\n <>,;') or deleted_placeholder(email):
         raise HTTPException(400, 'Enter a valid email address.')
     rate_limit(f'app-account-ip:{ip}', 20, 900)
     rate_limit(f'app-account-email:{email}', 10, 900)
@@ -2699,7 +2705,8 @@ def owner_accounts(request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
     now = int(time.time())
     with db() as con:
-        users = con.execute('SELECT id, name, email FROM users ORDER BY id DESC LIMIT 1000').fetchall()
+        users = con.execute('SELECT id, name, email FROM users WHERE email NOT LIKE ? ORDER BY id DESC LIMIT 1000',
+                            ('%@' + DELETED_EMAIL_DOMAIN,)).fetchall()
         # a session lasts SESSION_SECONDS from sign-in, so the latest expiry tells the last website sign-in
         signins = dict(con.execute('SELECT user_id, MAX(expires) FROM sessions GROUP BY user_id').fetchall())
         pcs = con.execute('SELECT user_id, platform, app_version, created, last_seen FROM app_installations '
@@ -2739,6 +2746,139 @@ def owner_accounts(request: Request, response: Response):
                'no_pc_linked': sum(not a['pcs'] for a in accounts), 'active_days': ACTIVE_DAYS,
                'signup_dates': signups is not None}
     return {'accounts': accounts, 'summary': summary, 'server_time': now}
+
+
+# ------------------------------------------------------------- account deletion (owner)
+# An account with website orders is ANONYMIZED, not deleted: its personal data goes, but the users row stays as a
+# "Deleted user" placeholder so the order rows (plan, dates, status) keep their user_id. Accounts without orders are
+# deleted fully. Linked PCs are always unlinked (a PC left on a placeholder would block its owner signing in again).
+DELETED_EMAIL_DOMAIN = 'deleted.invalid'
+MAX_DELETE_AT_ONCE = 50
+SUPABASE_DELETE_BUDGET = 20  # seconds for all Supabase copy deletes in one request (Render/browser time out later)
+
+
+def deleted_placeholder(email) -> bool:
+    return str(email or '').strip().lower().endswith('@' + DELETED_EMAIL_DOMAIN)
+
+
+class AccountDeletion(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=MAX_DELETE_AT_ONCE)
+    confirm: str = ''
+    paid_confirmed: bool = False
+
+
+def account_footprint(con, user_id: int, now: int) -> dict | None:
+    """Everything deleting this account touches, for the confirmation dialog, the checks and the audit log."""
+    user = con.execute('SELECT id, name, email FROM users WHERE id=?', (user_id,)).fetchone()
+    if not user or str(user[2]).endswith('@' + DELETED_EMAIL_DOMAIN):
+        return None
+    count = lambda sql: con.execute(sql, (user_id,)).fetchone()[0]  # noqa: E731
+    pcs = [{'id': r[0], 'platform': r[1], 'app_version': r[2]} for r in con.execute(
+        'SELECT id, platform, app_version FROM app_installations WHERE user_id=? ORDER BY created', (user_id,))]
+    web_orders = [{'id': r[0], 'plan': r[1], 'status': r[2], 'created': r[3], 'approved_at': r[4]} for r in con.execute(
+        'SELECT id, plan, status, created, approved_at FROM orders WHERE user_id=? ORDER BY id', (user_id,))]
+    app_orders, paid_plan = [], None
+    for pc in pcs:
+        app_orders += [{'id': r[0], 'plan': r[1], 'price_inr': r[2], 'status': r[3], 'created': r[4], 'pc': pc['id']}
+                       for r in con.execute('SELECT o.id, p.name, o.price_inr, o.status, o.created FROM license_orders o '
+                                            'JOIN plans p ON p.id=o.plan_id WHERE o.installation_id=? ORDER BY o.id', (pc['id'],))]
+        plan = con.execute("SELECT p.name, e.expires_at FROM entitlements e JOIN plans p ON p.id=e.plan_id WHERE e.installation_id=? "
+                           "AND e.state='active' AND e.expires_at>? AND p.price_inr>0", (pc['id'], now)).fetchone()
+        if plan and (not paid_plan or plan[1] > paid_plan['expires_at']):
+            paid_plan = {'name': plan[0], 'expires_at': plan[1]}
+    return {'id': user[0], 'name': user[1], 'email': user[2],
+            'sessions': count('SELECT COUNT(*) FROM sessions WHERE user_id=?'),
+            'emails': con.execute('SELECT COUNT(*) FROM email_log WHERE user_id=? OR lower(to_email)=?',
+                                  (user_id, str(user[2]).lower())).fetchone()[0],
+            'reviews': count('SELECT COUNT(*) FROM reviews WHERE user_id=?'),
+            'rewards': count('SELECT COUNT(*) FROM reward_claims WHERE user_id=?') + count('SELECT COUNT(*) FROM reward_attempts WHERE user_id=?'),
+            'pcs': pcs, 'web_orders': web_orders, 'app_orders': app_orders, 'paid_plan': paid_plan,
+            'has_money': bool(web_orders or app_orders or paid_plan),
+            'outcome': 'anonymized' if web_orders else 'deleted'}
+
+
+def _reward_tables_ready(con) -> None:
+    """SQLite creates the reward tables on first use of the number lock (Postgres has them from the SQL setup)."""
+    if isinstance(con, sqlite3.Connection):
+        con.executescript(REWARD_TABLES_SQL)
+
+
+def _delete_supabase_account(email: str, timeout: float = 8) -> bool | None:
+    """Remove the account's copy in Supabase (storefront_accounts). None when Supabase isn't configured."""
+    url = os.getenv('SUPABASE_URL', '').strip().rstrip('/')
+    key = os.getenv('SUPABASE_SERVICE_ROLE_KEY', '').strip()
+    if not url or not key:
+        return None
+    headers = {'apikey': key, 'Prefer': 'return=minimal'}
+    if not key.startswith('sb_secret_'):
+        headers['Authorization'] = 'Bearer ' + key
+    try:
+        request = urllib.request.Request(url + '/rest/v1/storefront_accounts?email=eq.' + quote(email, safe=''),
+                                         headers=headers, method='DELETE')
+        with urllib.request.urlopen(request, timeout=timeout):
+            return True
+    except (HTTPError, OSError, ValueError) as exc:
+        logger.warning('Supabase account copy delete failed (%s)', type(exc).__name__)
+        return False
+
+
+@app.post('/api/owner/accounts/delete-preview')
+def owner_account_delete_preview(data: AccountDeletion, request: Request, response: Response):
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    now = int(time.time())
+    with db() as con:
+        require_licensing(con)
+        _reward_tables_ready(con)
+        accounts = [f for f in (account_footprint(con, uid, now) for uid in dict.fromkeys(data.ids)) if f]
+    if not accounts:
+        raise HTTPException(404, 'Those accounts no longer exist.')
+    return {'accounts': accounts, 'has_money': any(a['has_money'] for a in accounts)}
+
+
+@app.post('/api/owner/accounts/delete')
+def owner_account_delete(data: AccountDeletion, request: Request):
+    """No undo. Re-checks everything the dialog showed: the typed DELETE, and the extra confirmation for money."""
+    actor = owner_session(request)
+    if data.confirm.strip() != 'DELETE':
+        raise HTTPException(400, 'Type DELETE to confirm.')
+    now, ip = int(time.time()), client_ip(request)
+    done = []
+    with db() as con:
+        require_licensing(con)
+        _reward_tables_ready(con)
+        con.execute('BEGIN IMMEDIATE')
+        for user_id in dict.fromkeys(data.ids):
+            found = account_footprint(con, user_id, now)
+            if not found:
+                continue
+            if found['has_money'] and not data.paid_confirmed:
+                raise HTTPException(409, f"{found['email']} has a paid plan or orders. Tick the second confirmation to delete it.")
+            for sql in ('DELETE FROM sessions WHERE user_id=?', 'DELETE FROM reviews WHERE user_id=?',
+                        'DELETE FROM reward_claims WHERE user_id=?', 'DELETE FROM reward_attempts WHERE user_id=?',
+                        'UPDATE app_installations SET user_id=NULL WHERE user_id=?'):
+                con.execute(sql, (user_id,))
+            con.execute('DELETE FROM email_log WHERE user_id=? OR lower(to_email)=?', (user_id, found['email'].lower()))
+            if found['outcome'] == 'anonymized':
+                salt = secrets.token_bytes(16)  # random password hash: the placeholder can never sign in
+                con.execute('UPDATE users SET name=?, email=?, salt=?, password=? WHERE id=?',
+                            ('Deleted user', f'deleted-{user_id}@{DELETED_EMAIL_DOMAIN}', salt, secrets.token_bytes(32), user_id))
+            else:
+                con.execute('DELETE FROM users WHERE id=?', (user_id,))
+            audit(con, actor, 'account_' + found['outcome'], found['email'],
+                  {'user_id': user_id, 'name': found['name'], 'pcs_unlinked': [p['id'] for p in found['pcs']],
+                   'website_orders': [[o['id'], o['plan'], o['status'], o['created']] for o in found['web_orders']],
+                   'app_orders': [[o['id'], o['plan'], o['price_inr'], o['status'], o['created']] for o in found['app_orders']],
+                   'paid_plan': found['paid_plan'], 'sessions': found['sessions'], 'emails': found['emails']}, ip)
+            done.append(found)
+    supabase, deadline = {}, time.monotonic() + SUPABASE_DELETE_BUDGET
+    for a in done:  # what doesn't fit in the budget is reported for manual removal in Supabase
+        left = deadline - time.monotonic()
+        supabase[a['email']] = _delete_supabase_account(a['email'], timeout=min(8, left)) if left > 1 else False
+    failed = [email for email, ok in supabase.items() if ok is False]
+    return {'deleted': [a['email'] for a in done if a['outcome'] == 'deleted'],
+            'anonymized': [a['email'] for a in done if a['outcome'] == 'anonymized'],
+            'supabase_failed': failed, 'supabase_configured': any(ok is not None for ok in supabase.values())}
 
 
 @app.post('/api/owner/entitlements/{entitlement_id}')
@@ -3403,7 +3543,7 @@ def send_update_announcements(now=None, sleep=time.sleep) -> dict:
             "SELECT to_email FROM email_log WHERE kind='update_released' AND ref=? AND status='sent'", (ref,))}
         sent_today = con.execute("SELECT COUNT(*) FROM email_log WHERE kind='update_released' AND status='sent' AND at>?",
                                  (now - 86400,)).fetchone()[0]
-        customers = [tuple(row) for row in con.execute('SELECT id, name, email FROM users ORDER BY id')]
+        customers = [tuple(row) for row in con.execute('SELECT id, name, email FROM users WHERE email NOT LIKE ? ORDER BY id', ('%@' + DELETED_EMAIL_DOMAIN,))]
         joined_on_this_version = {str(row[0]) for row in con.execute(
             "SELECT target FROM audit_log WHERE action='account_created' AND detail=?",
             (json.dumps({'release': version}, sort_keys=True),))}
@@ -3450,7 +3590,7 @@ def owner_update_emails(request: Request):
         require_licensing(con)
         sent = con.execute("SELECT COUNT(*) FROM email_log WHERE kind='update_released' AND ref=? AND status='sent'",
                            (f'version:{version}',)).fetchone()[0]
-        customers = con.execute('SELECT COUNT(*) FROM users').fetchone()[0]
+        customers = con.execute('SELECT COUNT(*) FROM users WHERE email NOT LIKE ?', ('%@' + DELETED_EMAIL_DOMAIN,)).fetchone()[0]
     return {'version': version, 'emailed': sent, 'customers': customers,
             'announces_versions_after': UPDATE_EMAILS_AFTER}
 
