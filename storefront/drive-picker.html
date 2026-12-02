@@ -35,6 +35,7 @@
   <section class="panel">
     <p id="status" role="status" aria-live="polite">Loading…</p>
     <button class="btn" id="pick" type="button" hidden>Choose files from Drive</button>
+    <button class="btn" id="switch" type="button" hidden style="background:transparent;border:1px solid currentColor;margin-left:8px">Use a different Google account</button>
     <ul id="files"></ul>
   </section>
 </main>
@@ -45,7 +46,36 @@
   var statusEl = document.getElementById('status');
   var pickBtn = document.getElementById('pick');
   var listEl = document.getElementById('files');
+  var switchBtn = document.getElementById('switch');
   var config = null, accessToken = null, finished = false;
+  // Remembered in THIS browser only (never sent to AVARA's server): the Google account used last time, and the
+  // short-lived Drive token until it expires, so reopening the picker goes straight to the files.
+  var HINT = 'avara.picker.account', TOKEN = 'avara.picker.token';
+  function remembered() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(TOKEN) || 'null');
+      return saved && saved.token && saved.expires > Date.now() + 60000 ? saved.token : null;
+    } catch (e) { return null; }
+  }
+  function remember(resp) {
+    try { localStorage.setItem(TOKEN, JSON.stringify({ token: resp.access_token, expires: Date.now() + (Number(resp.expires_in) || 3600) * 1000 })); } catch (e) { /* private mode: just ask next time */ }
+    // The account's email, so next time Google picks it without the account chooser (drive.file allows about.user).
+    fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', { headers: { Authorization: 'Bearer ' + resp.access_token } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (about) { var email = about && about.user && about.user.emailAddress; if (email) localStorage.setItem(HINT, email); })
+      .catch(function () { /* the chooser shows again next time; nothing else breaks */ });
+  }
+  async function usableToken() {  // a remembered token Google still accepts (revoked/expired ones are dropped)
+    var token = remembered();
+    if (!token) return null;
+    try {
+      var r = await fetch('https://oauth2.googleapis.com/tokeninfo?access_token=' + encodeURIComponent(token));
+      if (r.ok) return token;
+    } catch (e) { /* offline: fall through and ask Google again */ }
+    try { localStorage.removeItem(TOKEN); } catch (e) { /* nothing stored */ }
+    return null;
+  }
+  function forget() { try { localStorage.removeItem(TOKEN); localStorage.removeItem(HINT); } catch (e) { /* nothing stored */ } }
 
   function show(text, kind) { statusEl.textContent = text; statusEl.className = kind || ''; }
 
@@ -122,21 +152,35 @@
     } catch (e) { show(e.message, 'bad'); return; }
 
     // The access token stays in this browser; only the chosen file ids/names go to AVARA's server.
+    var hint = '';
+    try { hint = localStorage.getItem(HINT) || ''; } catch (e) { hint = ''; }
     var tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: config.client_id,
       scope: 'https://www.googleapis.com/auth/drive.file',
+      hint: hint || undefined,
       callback: function (resp) {
         if (resp.error) { show('Google sign-in did not finish. Try again.', 'bad'); return; }
         accessToken = resp.access_token;
+        remember(resp);
         openPicker();
       }
     });
     pickBtn.hidden = false;
+    switchBtn.hidden = !hint;
     pickBtn.addEventListener('click', function () {
       if (finished) return;
-      if (accessToken) openPicker(); else tokenClient.requestAccessToken({ prompt: '' });
+      // Already allowed: prompt '' + the remembered account = no account chooser and no consent screen again.
+      if (accessToken) openPicker(); else tokenClient.requestAccessToken({ prompt: '', hint: hint || undefined });
     });
-    show('Choose the Drive files you want AVARA to use (up to 20).');
+    switchBtn.addEventListener('click', function () {
+      if (finished) return;
+      forget(); accessToken = null; hint = '';
+      tokenClient.requestAccessToken({ prompt: 'select_account' });
+    });
+    accessToken = await usableToken();  // checked before any click, so the click can open Google's pop-up at once
+    if (accessToken) { show('Opening your Drive…'); openPicker(); return; }  // straight to the files
+    show(hint ? 'Choose the Drive files you want AVARA to use (up to 20). Using ' + hint + '.'
+              : 'Choose the Drive files you want AVARA to use (up to 20).');
   }
 
   start();
