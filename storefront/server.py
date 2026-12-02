@@ -1740,6 +1740,33 @@ def link_legacy_entitlement(con, inst_id: str, token: str):
     if legacy_entitlement_available(con, token):
         con.execute('UPDATE entitlements SET installation_id=? WHERE legacy_code=? AND installation_id IS NULL',
                     (inst_id, licensing.legacy_code(token)))
+    auto_link_installations(con, inst_id)
+
+
+def auto_link_installations(con, inst_id: str | None = None, ip=None) -> list[tuple[str, int]]:
+    """A PC that runs a plan bought on the website, but isn't linked to any account yet (an old activation code, never
+    signed in inside the app), is linked to the account that placed that order: the order's account email IS the
+    plan's email. Only PCs with NO account are touched; a PC that belongs to someone else keeps the manual Link
+    button (and its refusal). inst_id=None checks every PC (the owner page). Returns [(installation, account)]."""
+    if not licensing_ready(con):
+        return []
+    rows = con.execute(
+        'SELECT i.id, o.user_id FROM app_installations i JOIN entitlements e ON e.installation_id=i.id '
+        'JOIN orders o ON o.id=COALESCE(e.legacy_order_id, e.source_order_id) JOIN users u ON u.id=o.user_id '
+        'WHERE i.user_id IS NULL AND u.email NOT LIKE ?' + (' AND i.id=?' if inst_id else ''),
+        ('%@' + DELETED_EMAIL_DOMAIN, inst_id) if inst_id else ('%@' + DELETED_EMAIL_DOMAIN,)).fetchall()
+    buyers: dict[str, set] = {}
+    for installation, buyer in rows:
+        buyers.setdefault(installation, set()).add(buyer)
+    linked = []
+    for installation, accounts in buyers.items():
+        if len(accounts) != 1:
+            continue  # plans from two different accounts on one PC: the owner decides (manual Link)
+        buyer = next(iter(accounts))
+        if con.execute('UPDATE app_installations SET user_id=? WHERE id=? AND user_id IS NULL', (buyer, installation)).rowcount:
+            audit(con, 'system', 'installation_auto_linked', installation, {'user_id': buyer}, ip)
+            linked.append((installation, buyer))
+    return linked
 
 
 def installation_status(con, inst_id, token: str, now: int):
@@ -2893,30 +2920,44 @@ def owner_accounts(request: Request, response: Response):
     owner_session(request)
     response.headers['Cache-Control'] = 'no-store'
     now = int(time.time())
+    with db() as con:  # first link any PC whose plan was bought by an account but isn't linked to it yet
+        if licensing_ready(con):
+            auto_link_installations(con, None, client_ip(request))
     with db() as con:
         users = con.execute('SELECT id, name, email FROM users WHERE email NOT LIKE ? ORDER BY id DESC LIMIT 1000',
                             ('%@' + DELETED_EMAIL_DOMAIN,)).fetchall()
         # a session lasts SESSION_SECONDS from sign-in, so the latest expiry tells the last website sign-in
         signins = dict(con.execute('SELECT user_id, MAX(expires) FROM sessions GROUP BY user_id').fetchall())
-        pcs = con.execute('SELECT user_id, platform, app_version, created, last_seen FROM app_installations '
+        pcs = con.execute('SELECT user_id, platform, app_version, created, last_seen, id FROM app_installations '
                           'WHERE user_id IS NOT NULL').fetchall() if licensing_ready(con) else []
         # A plan belongs to an account through its PC, or through the website order it came from (an old activation
         # code used on a PC that never signed in to the account: the PC isn't linked, the order still says who paid).
         plans = con.execute(
             'SELECT COALESCE(i.user_id, o.user_id), p.name, e.state, e.expires_at, e.id, e.installation_id, i.platform, '
-            'i.user_id, o.user_id, lu.name FROM entitlements e JOIN plans p ON p.id=e.plan_id '
+            'i.user_id, o.user_id, lu.name, i.app_version, i.created, i.last_seen FROM entitlements e JOIN plans p ON p.id=e.plan_id '
             'LEFT JOIN app_installations i ON i.id=e.installation_id LEFT JOIN orders o ON o.id=e.legacy_order_id '
             'LEFT JOIN users lu ON lu.id=i.user_id '
             'WHERE COALESCE(i.user_id, o.user_id) IS NOT NULL').fetchall() if licensing_ready(con) else []
     by_user: dict[int, dict] = {}
-    for user_id, platform, version, created, last_seen in pcs:
+    seen_pcs: set[tuple[int, str]] = set()
+
+    def add_pc(user_id, inst_id, platform, version, created, last_seen):
+        """A computer on an account card: linked to the account, or running a plan the account bought."""
+        if (user_id, inst_id) in seen_pcs or created is None:
+            return
+        seen_pcs.add((user_id, inst_id))
         entry = by_user.setdefault(user_id, {'pcs': [], 'first_pc_at': created, 'app_last_seen': last_seen})
         entry['pcs'].append({'platform': platform, 'app_version': version, 'last_seen': last_seen})
         entry['first_pc_at'] = min(entry['first_pc_at'], created)
-        entry['app_last_seen'] = max(entry['app_last_seen'], last_seen)
+        entry['app_last_seen'] = max(entry['app_last_seen'] or 0, last_seen or 0) or None
+    for user_id, platform, version, created, last_seen, inst_id in pcs:
+        add_pc(user_id, inst_id, platform, version, created, last_seen)
     best: dict[int, tuple] = {}
     unlinked: dict[int, list] = {}
-    for user_id, plan_name, state, expires_at, ent_id, inst_id, platform, pc_user, buyer, pc_user_name in plans:
+    for (user_id, plan_name, state, expires_at, ent_id, inst_id, platform, pc_user, buyer, pc_user_name,
+         version, pc_created, pc_last_seen) in plans:
+        if buyer and inst_id and pc_user is None:  # the buyer's PC, not linked yet: still shown on the buyer's card
+            add_pc(buyer, inst_id, platform, version, pc_created, pc_last_seen)
         if buyer and inst_id and pc_user != buyer:
             unlinked.setdefault(buyer, []).append({'entitlement_id': ent_id, 'installation_id': inst_id,
                                                    'platform': platform, 'plan_name': plan_name,

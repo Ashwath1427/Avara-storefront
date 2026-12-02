@@ -526,7 +526,14 @@ class AccountAndDownloadTests(StoreTestCase):
         self.assertEqual(self.client.get('/download/windows').status_code, 503)
         self.assertEqual(self.client.get('/download/linux').status_code, 404)
 
-    def test_public_download_streams_verified_parts(self):
+    BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
+
+    def web_sign_in(self, n=1):
+        self.account(n)
+        response = self.client.post('/api/login', json={'email': f'user{n}@example.test', 'password': 'a-long-password-1'})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_supabase_switch_still_streams_verified_parts_to_signed_in_customers(self):
         import io
         data = b'universal-installer-bytes' * 1000
         parts = [data[:10000], data[10000:]]
@@ -535,15 +542,142 @@ class AccountAndDownloadTests(StoreTestCase):
                    'parts': [{'name': f'p{i}', 'size': len(p), 'sha256': hashlib.sha256(p).hexdigest()} for i, p in enumerate(parts)]}
         manifest = {'enabled': True, 'version': '1.1.0', 'platforms': {'windows': release}}
         opened = iter(io.BytesIO(p) for p in parts)
+        self.web_sign_in()
         with patch.object(server, 'UNIVERSAL_RELEASE', manifest), patch.object(server, 'storage_parts_ready', return_value=True), \
              patch.object(server, 'storage_object_request', side_effect=lambda name, method='GET': name), \
              patch.object(server.urllib.request, 'urlopen', side_effect=lambda request, timeout: next(opened)), \
-             patch.dict('os.environ', {'AVARA_PUBLIC_DOWNLOADS': 'true'}):
+             patch.dict('os.environ', {'AVARA_PUBLIC_DOWNLOADS': 'true', 'AVARA_DOWNLOAD_SOURCE': 'supabase'}):
             self.assertTrue(self.client.get('/api/downloads').json()['platforms']['windows']['available'])
-            response = self.client.get('/download/windows')
+            response = self.client.get('/download/windows', headers={'User-Agent': self.BROWSER})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, data)
         self.assertIn('AVARA-1.1.0-windows-setup.exe', response.headers['content-disposition'])
+
+    def test_bots_and_link_scanners_never_pull_the_installer(self):
+        release = {'enabled': True, 'filename': 'x.exe', 'size': 1, 'sha256': '0', 'parts': [{'name': 'p0'}],
+                   'github': {'tag': 'v1', 'asset': 'x.exe'}}
+        manifest = {'enabled': True, 'version': '1.1.0', 'platforms': {'windows': release}}
+        with patch.object(server, 'UNIVERSAL_RELEASE', manifest), \
+             patch.object(server._github_opener, 'open', side_effect=AssertionError('GitHub asked')), \
+             patch.object(server.urllib.request, 'urlopen', side_effect=AssertionError('installer fetched')), \
+             patch.dict('os.environ', {'AVARA_PUBLIC_DOWNLOADS': 'true'}):
+            for agent in ('', 'Mozilla/5.0 (compatible; Googlebot/2.1)', 'WhatsApp/2.23', 'curl/8.4.0',
+                          'Microsoft Office SafeLinks', 'python-requests/2.31', 'Mozilla/5.0 HeadlessChrome/120'):
+                self.assertEqual(self.client.get('/download/windows', headers={'User-Agent': agent}).status_code, 403, agent)
+
+
+class GitHubDownloadTests(StoreTestCase):
+    """Signed-in customers are sent to GitHub's short-lived signed link; the bytes never pass through Render."""
+    TOKEN = 'github_pat_test_SECRET_123'
+    BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
+    SIGNED = 'https://release-assets.githubusercontent.com/github-production-release-asset/1?X-Amz-Expires=300&sig=abc'
+
+    def setUp(self):
+        super().setUp()
+        server._asset_cache.clear()
+        self.release = {'enabled': True, 'filename': 'AVARA-1.2.6-windows-setup.exe', 'size': 151071848, 'sha256': 'ab' * 32,
+                        'parts': [{'name': 'p0'}], 'github': {'tag': 'v1.2.6', 'asset': 'AVARA-1.2.6-windows-setup.exe'}}
+        self.calls = []
+        for item in (patch.object(server, 'UNIVERSAL_RELEASE', {'enabled': True, 'version': '1.2.6', 'platforms': {'windows': self.release}}),
+                     patch.dict('os.environ', {'AVARA_PUBLIC_DOWNLOADS': 'true', 'AVARA_RELEASES_TOKEN': self.TOKEN,
+                                               'AVARA_RELEASES_REPO': 'Ashwath1427/avara-releases'})):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def github(self, asset_reply):
+        """Fake GitHub: the release lookup lists the asset; the asset request answers with asset_reply (302/200/401)."""
+        import io
+        from http.client import HTTPMessage
+        from urllib.error import HTTPError as UrlHTTPError
+        test = self
+
+        class Streaming(io.BytesIO):
+            read_anything = False
+
+            def read(self, *args):
+                Streaming.read_anything = True
+                return super().read(*args)
+
+        def open_(request, timeout=None):
+            test.calls.append((request.full_url, request.get_header('Accept'), request.get_header('Authorization')))
+            if '/releases/tags/' in request.full_url:
+                return io.BytesIO(json.dumps({'assets': [{'id': 77, 'name': test.release['filename'],
+                                                          'size': test.release['size']}]}).encode())
+            if asset_reply == 302:
+                headers = HTTPMessage()
+                headers['Location'] = test.SIGNED
+                raise UrlHTTPError(request.full_url, 302, 'Found', headers, None)
+            if asset_reply == 200:
+                test.streaming = Streaming(b'x' * 1000)
+                return test.streaming
+            raise UrlHTTPError(request.full_url, asset_reply, 'nope', HTTPMessage(), None)
+        return patch.object(server._github_opener, 'open', side_effect=open_)
+
+    def sign_in(self):
+        self.account(1)
+        response = self.client.post('/api/login', json={'email': 'user1@example.test', 'password': 'a-long-password-1'})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def download(self):
+        return self.client.get('/download/windows', headers={'User-Agent': self.BROWSER}, follow_redirects=False)
+
+    def test_signed_out_visitors_are_sent_to_sign_in_and_github_is_never_asked(self):
+        with self.github(302):
+            response = self.download()
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers['location'], '/?download=windows#account')
+        self.assertEqual(self.calls, [])
+
+    def test_signed_in_customer_is_redirected_to_githubs_signed_link(self):
+        self.sign_in()
+        with self.github(302), self.assertLogs('uvicorn.error', level='INFO') as logs:
+            response = self.download()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers['location'], self.SIGNED)
+        self.assertEqual(response.headers['cache-control'], 'no-store')
+        self.assertEqual(response.headers['referrer-policy'], 'no-referrer')
+        asset_call = [c for c in self.calls if c[0].endswith('/releases/assets/77')][0]
+        self.assertEqual(asset_call[1], 'application/octet-stream')
+        self.assertEqual(asset_call[2], 'Bearer ' + self.TOKEN)  # the token goes to GitHub only
+        everything = response.text + str(dict(response.headers)) + '\n'.join(logs.output)
+        self.assertNotIn(self.TOKEN, everything)
+        self.assertNotIn('sig=abc', '\n'.join(logs.output))  # the signed link itself is never logged
+
+    def test_github_streaming_the_file_is_never_proxied(self):
+        self.sign_in()
+        with self.github(200):
+            response = self.download()
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('Try again in a minute', response.text)
+        self.assertTrue(self.streaming.closed)  # closed at once ...
+        self.assertFalse(type(self.streaming).read_anything)  # ... without reading any of the file
+
+    def test_an_expired_token_shows_unavailable(self):
+        self.sign_in()
+        with self.github(401):
+            response = self.download()
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('unavailable right now', response.text)
+        self.assertNotIn(self.TOKEN, response.text)
+
+    def test_availability_needs_the_token_and_the_asset(self):
+        with self.github(302):
+            status = self.client.get('/api/downloads').json()
+        self.assertTrue(status['platforms']['windows']['available'])
+        self.assertTrue(status['signin_required'])
+        self.assertEqual(status['platforms']['windows']['sha256'], 'ab' * 32)
+        server._asset_cache.clear()
+        with patch.dict('os.environ', {'AVARA_RELEASES_TOKEN': ''}), self.github(302):
+            self.assertFalse(self.client.get('/api/downloads').json()['platforms']['windows']['available'])
+
+    def test_each_account_is_limited_to_ten_downloads_a_day(self):
+        self.sign_in()
+        buckets = []
+        with self.github(302), patch.object(server, 'rate_limit',
+                                            side_effect=lambda b, limit, window: buckets.append((b.split(':')[0], limit, window))):
+            self.download()
+        self.assertIn(('download-account', 10, 86400), buckets)
+        self.assertIn(('download-day', 10, 86400), buckets)
 
 
 class AppAccountAndEmailTests(StoreTestCase):
@@ -574,8 +708,8 @@ class AppAccountAndEmailTests(StoreTestCase):
         self.assertEqual(subject, 'Your AVARA Pro is approved ✅')
         self.assertTrue(body.startswith('Hi Buyer,\n\nThanks for your payment! Your order ' + code + ' is now approved.'))
         for line in ('Keep AVARA open and online, and it will unlock in a few seconds.', 'Plan: Pro', 'Active until: ',
-                     "If it doesn't unlock, just reply to this email and I'll sort it out.", 'Welcome to AVARA!',
-                     'AVARA · Your desktop. Your AI.'):
+                     "If it doesn't unlock, just reply to this email and we'll sort it out.", 'Welcome to AVARA!',
+                     'Team AVARA', 'Your desktop. Your AI.'):
             self.assertIn(line, body)
 
     def test_hold_and_cancel_send_the_owners_templates(self):
@@ -607,7 +741,7 @@ class AppAccountAndEmailTests(StoreTestCase):
         self.assertEqual(cancel_subject, f'Your AVARA order {hint} has been cancelled')
         self.assertIn(f"Your AVARA order {hint} for the Pro plan has been cancelled because payment wasn't received.", cancel_body)
         self.assertIn('Your payment of ₹200 will be refunded to your UPI ID by 25 November.', cancel_body)
-        self.assertIn("If you think this was a mistake, reply to this email and I'll help.", cancel_body)
+        self.assertIn("If you think this was a mistake, reply to this email and we'll help.", cancel_body)
 
     def test_owner_list_mixes_website_and_app_orders_newest_first(self):
         self.sign('create')
@@ -817,3 +951,148 @@ class PassphraseSigningKeyTests(unittest.TestCase):
             body = client.post('/api/v2/activation/status', json={'token': token(1)}).json()
             self.assertEqual(licensing.verify_ticket(body['ticket'], [public])['state'], 'none')
             server._signing_cache.clear()
+
+
+class OwnerAccountsTests(StoreTestCase):
+    def test_owner_sees_every_account_with_its_pcs_and_activity(self):
+        self.account(1)                      # an account with a linked PC
+        with server.db() as con:            # a website-only sign-up, no PC yet
+            con.execute('INSERT INTO users(name,email,salt,password) VALUES (?,?,?,?)',
+                        ('Web Only', 'web@example.test', b'0123456789abcdef', server._hash_password('a-long-password-1', b'0123456789abcdef')))
+        self.assertEqual(self.client.get('/api/owner/accounts').status_code, 401)  # owners only
+        self.login()
+        result = self.client.get('/api/owner/accounts').json()
+        by_email = {a['email']: a for a in result['accounts']}
+        linked, web_only = by_email['user1@example.test'], by_email['web@example.test']
+        self.assertEqual(len(linked['pcs']), 1)
+        self.assertTrue(linked['active'])    # the app was just seen
+        self.assertEqual(web_only['pcs'], [])
+        self.assertFalse(web_only['active'])
+        self.assertEqual(result['summary']['accounts'], 2)
+        self.assertEqual(result['summary']['no_pc_linked'], 1)
+        self.assertNotIn('password', str(result).lower())  # no password data leaves the server
+        self.assertEqual((result['summary']['google_connected'], result['summary']['google_limit']), (0, 100))
+
+    def _website_plan(self, buyer_n, pc_n, state='active', link_pc_to=None):
+        """A plan from an old website order (activation code) on PC pc_n, bought by account buyer_n."""
+        buyer = self.account(buyer_n)
+        now = int(time.time())
+        with server.db() as con:
+            server.upsert_installation(con, token(pc_n), 'mac', '1.2.4', now)
+            inst = licensing.installation_id(token(pc_n))
+            con.execute('UPDATE app_installations SET user_id=? WHERE id=?', (link_pc_to, inst))
+            order = con.execute("INSERT INTO orders(user_id,plan,addon,terms_version,created) VALUES (?,?,?,?,?) RETURNING id",
+                                (buyer, 'six_month_pro', 'none', 'v1', now)).fetchone()[0]
+            ent = con.execute("INSERT INTO entitlements(installation_id,plan_id,tier,six_month,state,starts_at,expires_at,"
+                              "legacy_order_id,updated_at,paused_at) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id",
+                              (inst, 'six_month_pro', 'pro', 1, state, now, now + 180 * 86400, order, now,
+                               now if state == 'paused' else None)).fetchone()[0]
+        return buyer, inst, ent
+
+    def _account(self, email):
+        return {a['email']: a for a in self.client.get('/api/owner/accounts').json()['accounts']}[email]
+
+    def test_the_owner_page_links_a_pc_to_the_account_that_bought_its_plan(self):
+        """Plan #3's case: an old activation code on a Mac that never signed in inside the app."""
+        _, inst, ent = self._website_plan(1, 50)
+        with server.db() as con:
+            self.assertIsNone(con.execute('SELECT user_id FROM app_installations WHERE id=?', (inst,)).fetchone()[0])
+        csrf = self.login()
+        account = self._account('user1@example.test')                         # the page load links it
+        self.assertEqual((account['plan']['name'], account['plan']['state']), ('6-Month Pro', 'active'))
+        self.assertEqual(account['unlinked_plans'], [])                         # no badge any more
+        self.assertIn(('mac', '1.2.4'), [(pc['platform'], pc['app_version']) for pc in account['pcs']])  # plan #3's Mac
+        self.assertIn('installation_auto_linked', self.audit_actions())
+        again = self.owner_post('/api/owner/accounts/link-plan', {'entitlement_id': ent}, csrf)
+        self.assertEqual(again.json()['message'], 'Already linked.')            # the manual button still answers
+
+    def test_an_app_check_in_links_the_pc_to_the_buyers_account(self):
+        buyer, inst, _ = self._website_plan(1, 53)
+        with server.db() as con:
+            server.link_legacy_entitlement(con, inst, token(53))               # what every app check-in runs
+            self.assertEqual(con.execute('SELECT user_id FROM app_installations WHERE id=?', (inst,)).fetchone()[0], buyer)
+
+    def test_a_pc_of_another_account_is_never_auto_linked(self):
+        other = self.account(2)
+        _, inst, _ = self._website_plan(1, 54, link_pc_to=other)
+        self.login()
+        buyer_card = self._account('user1@example.test')
+        self.assertEqual(buyer_card['unlinked_plans'][0]['linked_to'], 'User 2')   # badge + manual Link stay
+        self.assertNotIn('mac', [pc['platform'] for pc in buyer_card['pcs']])        # not counted as the buyer's
+        with server.db() as con:
+            self.assertEqual(con.execute('SELECT user_id FROM app_installations WHERE id=?', (inst,)).fetchone()[0], other)
+        self.assertNotIn('installation_auto_linked', self.audit_actions())
+
+    def test_the_account_card_counts_computers_and_last_active(self):
+        buyer, inst, _ = self._website_plan(1, 55)
+        now = int(time.time())
+        with server.db() as con:
+            con.execute('UPDATE app_installations SET last_seen=? WHERE id=?', (now - 60, inst))   # the Mac, just now
+            before = con.execute('SELECT COUNT(*) FROM app_installations WHERE user_id=?', (buyer,)).fetchone()[0]
+        self.login()
+        card = self._account('user1@example.test')
+        self.assertEqual(len(card['pcs']), before + 1)                          # its own PC(s) + the plan's Mac
+        self.assertEqual(card['app_last_seen'], max(pc['last_seen'] for pc in card['pcs']))
+        self.assertEqual(card['last_active'], max(card['app_last_seen'], card['last_web_sign_in'] or 0))
+        self.assertTrue(card['active'])
+
+    def test_link_never_moves_a_pc_that_belongs_to_someone_else(self):
+        other = self.account(2)
+        _, inst, ent = self._website_plan(1, 51, link_pc_to=other)
+        csrf = self.login()
+        self.assertEqual(self._account('user1@example.test')['unlinked_plans'][0]['linked_to'], 'User 2')
+        refused = self.owner_post('/api/owner/accounts/link-plan', {'entitlement_id': ent}, csrf)
+        self.assertEqual(refused.status_code, 409)
+        with server.db() as con:
+            self.assertEqual(con.execute('SELECT user_id FROM app_installations WHERE id=?', (inst,)).fetchone()[0], other)
+
+    def test_a_paused_plan_shows_as_paused_on_the_account(self):
+        self._website_plan(1, 52, state='paused')
+        self.login()
+        self.assertEqual(self._account('user1@example.test')['plan']['state'], 'paused')
+
+    def test_only_a_cancelled_plan_can_be_deleted_and_no_second_free_week(self):
+        self.account(1)
+        self.assertEqual(self.client.post('/api/v2/trial/start', json={'token': token(1)}).status_code, 200)
+        csrf = self.login()
+        item = self.client.get('/api/owner/entitlements').json()['entitlements'][0]
+        self.assertTrue(item['first_seen'])                                   # "first signed in" on the card
+        path = f"/api/owner/entitlements/{item['id']}"
+        self.assertEqual(self.owner_post(path + '/delete', {}, csrf).status_code, 409)   # still running
+        self.assertEqual(self.owner_post(path, {'action': 'cancel'}, csrf).status_code, 200)
+        self.assertEqual(self.owner_post(path + '/delete', {}, csrf).status_code, 200)
+        self.assertEqual(self.client.get('/api/owner/entitlements').json()['entitlements'], [])
+        self.assertIn('entitlement_deleted', self.audit_actions())
+        self.assertNotEqual(self.client.post('/api/v2/trial/start', json={'token': token(1)}).status_code, 200)
+
+    def test_owner_page_counts_accounts_that_connected_google(self):
+        self.account(1)
+        self.account(2)
+        self.client.post('/api/v2/activation/status', json={'token': token(1), 'usage': {'google': 1, 'website': 2}})
+        self.client.post('/api/v2/activation/status', json={'token': token(2), 'usage': {'google': 0}})
+        self.login()
+        result = self.client.get('/api/owner/accounts').json()
+        self.assertEqual(result['summary']['google_connected'], 1)
+        usage = {i['feature'] for a in result['accounts'] for pc in a['pcs'] for i in (pc.get('usage') or {}).get('items', [])}
+        self.assertNotIn('google', usage)   # a yes/no flag, not an allowance bar
+
+    def test_sign_up_dates_come_from_supabase_on_the_server_only(self):
+        import io
+        self.account(1)
+        seen = []
+
+        def fake_urlopen(request, timeout=None):
+            seen.append((request.full_url, request.get_header('Apikey')))
+            return io.BytesIO(json.dumps([{'email': 'user1@example.test', 'first_synced_at': '2026-11-25T10:00:00+00:00'}]).encode())
+        server._signup_cache = (0.0, None)
+        self.addCleanup(setattr, server, '_signup_cache', (0.0, None))
+        self.login()
+        with patch.dict('os.environ', {'SUPABASE_URL': 'https://example.supabase.co', 'SUPABASE_SERVICE_ROLE_KEY': 'sb_secret_TESTKEY'}), \
+             patch.object(server.urllib.request, 'urlopen', side_effect=fake_urlopen):
+            response = self.client.get('/api/owner/accounts')
+        account = {a['email']: a for a in response.json()['accounts']}['user1@example.test']
+        self.assertEqual(account['signed_up_at'], 1795600800)  # 2026-11-25 10:00 UTC
+        self.assertTrue(response.json()['summary']['signup_dates'])
+        self.assertIn('/rest/v1/storefront_accounts', seen[0][0])
+        self.assertEqual(seen[0][1], 'sb_secret_TESTKEY')          # the key goes to Supabase only...
+        self.assertNotIn('sb_secret_TESTKEY', response.text)      # ...never to the browser
