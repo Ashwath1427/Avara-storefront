@@ -116,7 +116,7 @@
 
     <section class="panel" data-panel="accounts" hidden>
       <p class="meta" id="account-summary"></p>
-      <div class="row"><input class="grow" id="account-search" placeholder="Filter by name or email" maxlength="254"><label class="meta"><input type="checkbox" id="account-active-only" style="width:auto;min-height:0;margin-right:6px">Active only</label><button class="btn secondary" id="account-refresh" type="button">Refresh</button></div>
+      <div class="row"><input class="grow" id="account-search" placeholder="Filter by name or email" maxlength="254"><label class="meta"><input type="checkbox" id="account-active-only" style="width:auto;min-height:0;margin-right:6px">Seen recently only</label><button class="btn secondary" id="account-refresh" type="button">Refresh</button></div>
       <div class="filters" id="account-filters"><span class="meta">Find unwanted:</span><button type="button" class="chip" data-filter="nopc" aria-pressed="false">No PC linked</button><button type="button" class="chip" data-filter="noplan" aria-pressed="false">No plan</button><button type="button" class="chip" data-filter="idle" aria-pressed="false">Not active in 30 days</button><button type="button" class="chip" data-filter="clear" aria-pressed="false">Clear filters</button></div>
       <div class="bulk" id="account-bulk" hidden><span><b id="account-selected-count"></b> <span class="meta" id="account-selected-names"></span></span><span class="row"><button class="btn secondary" type="button" id="account-select-all">Select all shown</button><button class="btn secondary" type="button" id="account-select-none">Clear selection</button><button class="btn danger" type="button" id="account-delete-selected">Delete selected</button></span></div>
       <div class="list" id="account-list"></div>
@@ -310,7 +310,7 @@ async function loadAccounts() {
     const result = await api('/api/owner/accounts');
     accountRows = result.accounts; accountNow = result.server_time || accountNow;
     const s = result.summary;
-    $('account-summary').textContent = s.accounts + ' account' + (s.accounts === 1 ? '' : 's') + ' · ' + s.active + ' active in the last '
+    $('account-summary').textContent = s.accounts + ' account' + (s.accounts === 1 ? '' : 's') + ' · ' + s.active + ' seen in the last '
       + s.active_days + ' days · ' + s.with_active_plan + ' with an active plan · ' + s.no_pc_linked + ' without a linked PC'
       + (s.signup_dates ? '' : ' · sign-up dates unavailable (Supabase not reachable)')
       + ' · Google connected: ' + (s.google_connected || 0) + ' / ' + (s.google_limit || 100) + ' (Google’s limit until the app is verified)';
@@ -337,14 +337,27 @@ function renderAccounts() {
     const box = el('input'); box.type = 'checkbox'; box.checked = selectedAccounts.has(a.id); box.setAttribute('aria-label', 'Select ' + a.name);
     box.onchange = () => { box.checked ? selectedAccounts.add(a.id) : selectedAccounts.delete(a.id); renderBulk(rows); };
     const title = el('h2', '', a.name + ' · ' + a.email);
-    title.append(pill(a.active ? 'active' : 'inactive'));
-    const plan = a.plan ? a.plan.name + ' (' + a.plan.state + (a.plan.expires_at ? ', until ' + when(a.plan.expires_at) : '') + ')' : 'No plan';
+    title.append(el('span', 'pill ' + (a.active ? 's-active' : 's-not'), a.active ? 'Seen recently' : 'Not seen in 7 days'));
+    if (a.plan) title.append(pill(a.plan.state));  // the plan's own status: active / paused / expired / cancelled
+    const plan = a.plan ? a.plan.name + (a.plan.expires_at ? ', until ' + when(a.plan.expires_at) : '') : 'No plan';
     const pcs = a.pcs.length ? a.pcs.map(pc => (pc.platform || 'computer') + (pc.app_version ? ' ' + pc.app_version : '') + ' · seen ' + when(pc.last_seen)).join('  |  ')
       : 'No PC linked yet (signed up on the website)';
     info.append(title, el('div', 'meta', 'Plan: ' + plan),
       el('div', 'meta', 'Signed up: ' + (a.signed_up_at ? when(a.signed_up_at) : 'unknown')),
       el('div', 'meta', 'Last active: ' + when(a.last_active) + ' · app ' + when(a.app_last_seen) + ' · website sign-in ' + when(a.last_web_sign_in)),
       el('div', 'meta', 'Computers (' + a.pcs.length + '): ' + pcs + (a.first_pc_at ? ' · first linked ' + when(a.first_pc_at) : '')));
+    for (const u of a.unlinked_plans || []) {  // bought through a website order, but its PC isn't on this account
+      const warn = el('div', 'meta');
+      warn.append(el('span', 'pill s-pending', 'Plan not linked to account'),
+        ' #' + u.entitlement_id + ' ' + u.plan_name + ' on ' + (u.platform || 'a computer') + ' ' + u.installation_id
+        + (u.linked_to ? ' (that PC belongs to ' + u.linked_to + ')' : ' '));
+      if (!u.linked_to) warn.append(button('Link', 'secondary', async () => {
+        if (!confirm('Link the ' + (u.platform || 'computer') + ' running plan #' + u.entitlement_id + ' to ' + a.name + ' (' + a.email + ')?\n\nThe plan doesn’t change. AVARA on that computer will show this account as signed in, and it gets update emails.')) return;
+        try { notice((await api('/api/owner/accounts/link-plan', 'POST', {entitlement_id: u.entitlement_id})).message); loadAccounts(); }
+        catch (error) { notice(error.message); }
+      }));
+      info.append(warn);
+    }
     const actions = el('div', 'actions');
     actions.append(button('Email', 'secondary', () => openEmail(null, a.name, a.email, 'About your AVARA account')),
       button('Delete', 'danger', () => openDelete([a.id])));
@@ -477,26 +490,31 @@ function renderInstall(item) {
   const card = el('article', 'item'), info = el('div');
   const title = el('h2', '', '#' + item.id + ' · ' + item.plan_name); title.append(pill(item.state));
   info.append(title, el('div', 'meta', 'Until ' + when(item.expires_at) + (item.paused_at && item.state !== 'active' ? ' · stopped ' + when(item.paused_at) : '')),
-    el('div', 'meta', (item.installation_id || 'old app (not yet updated)') + (item.platform ? ' · ' + item.platform : '') + (item.last_seen ? ' · last seen ' + when(item.last_seen) : '')),
-    el('div', 'meta', (item.legacy ? 'From website order #' + item.legacy_order_id : 'From app order #' + item.source_order_id) + (item.customer_name ? ' · ' + item.customer_name + ' · ' + item.customer_email : '')),
+    el('div', 'meta', (item.installation_id || 'old app (not yet updated)') + (item.platform ? ' · ' + item.platform : '') + (item.first_seen ? ' · first signed in ' + when(item.first_seen) : '') + (item.last_seen ? ' · last seen ' + when(item.last_seen) : '')),
+    el('div', 'meta', (item.legacy ? 'From website order #' + item.legacy_order_id : item.source_order_id ? 'From app order #' + item.source_order_id : 'Set by you (free week or plan change)') + (item.customer_name ? ' · ' + item.customer_name + ' · ' + item.customer_email : '')),
     usageBars(item));
   const actions = el('div', 'actions');
   if (item.customer_email && item.installation_id) actions.append(button('Email', 'secondary', () => openEmail({installation_id: item.installation_id}, item.customer_name, item.customer_email, 'About your AVARA plan')));
   else actions.append(button('Email', 'secondary', () => openEmail(null, item.customer_name, item.customer_email, 'About your AVARA plan')));
+  const who = '#' + item.id + ' (' + item.plan_name + (item.customer_name ? ', ' + item.customer_name : '') + ')';
   const change = async (action, extra, question) => { if (question && !confirm(question)) return; notice((await api('/api/owner/entitlements/' + item.id, 'POST', {action, ...extra})).message); loadInstalls(); };
   if (item.state === 'cancelled') {
     // Cancellation is final: only a new code from the customer, approved by you, starts a new plan.
     actions.append(el('p', 'meta', 'Cancelled for good. The customer can choose a plan in AVARA and send you a new code.'));
+    actions.append(button('Delete', 'secondary', async () => {
+      if (!confirm('Delete plan #' + item.id + ' (' + item.plan_name + ') for good? It disappears from this list. The PC stays linked to its account and can’t get another free week. This cannot be undone.')) return;
+      notice((await api('/api/owner/entitlements/' + item.id + '/delete', 'POST')).message); loadInstalls();
+    }));
     card.append(info, actions); return card;
   }
-  if (item.state === 'active') actions.append(button('Pause', 'secondary', () => change('pause', {}, 'Pause #' + item.id + '? AVARA locks within about 30 seconds. You can resume it later.')));
-  if (item.state === 'paused') actions.append(button('Resume', '', () => change('resume')));
-  actions.append(button('Cancel', 'danger', () => change('cancel', {}, 'Cancel #' + item.id + ' for good? This cannot be undone: the customer would need a new code and your approval to use AVARA again.')));
+  if (item.state === 'active') actions.append(button('Pause', 'secondary', () => change('pause', {}, 'Pause ' + who + '? AVARA locks within about 30 seconds. You can resume it later.')));
+  if (item.state === 'paused') actions.append(button('Resume', '', () => change('resume', {}, 'Resume ' + who + '? AVARA unlocks within about 30 seconds.')));
+  actions.append(button('Cancel', 'danger', () => change('cancel', {}, 'Cancel ' + who + ' for good? This cannot be undone: the customer would need a new code and your approval to use AVARA again.')));
   const select = el('select'); select.setAttribute('aria-label', 'Plan');
   for (const plan of plans) { const option = el('option', '', plan.name + ' (' + inr(plan.price_inr) + ')'); option.value = plan.id; option.selected = plan.id === item.plan_id; select.append(option); }
-  actions.append(select, button('Change plan', 'secondary', () => change('change_plan', {plan_id: select.value}, 'Change #' + item.id + ' to ' + select.selectedOptions[0].textContent + '?')));
+  actions.append(select, button('Change plan', 'secondary', () => change('change_plan', {plan_id: select.value}, 'Change ' + who + ' to ' + select.selectedOptions[0].textContent + '?')));
   const days = el('input'); days.type = 'number'; days.min = '1'; days.max = '400'; days.value = '30'; days.style.width = '80px'; days.setAttribute('aria-label', 'Days');
-  actions.append(days, button('Extend', 'secondary', () => change('extend', {days: Number(days.value)}, 'Extend #' + item.id + ' by ' + days.value + ' days?')));
+  actions.append(days, button('Extend', 'secondary', () => change('extend', {days: Number(days.value)}, 'Extend ' + who + ' by ' + days.value + ' days?')));
   card.append(info, actions); return card;
 }
 $('install-refresh').onclick = loadInstalls;

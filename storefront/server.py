@@ -2782,7 +2782,7 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
         rows = con.execute(
             f'''SELECT e.id, e.installation_id, e.legacy_code IS NOT NULL, e.plan_id, p.name, e.tier, e.six_month, e.state,
                        e.starts_at, e.expires_at, e.paused_at, e.source_order_id, e.legacy_order_id, e.updated_at,
-                       i.platform, i.last_seen, u.name, u.email, {usage_cols}
+                       i.platform, i.last_seen, u.name, u.email, {usage_cols}, i.created
                 FROM entitlements e JOIN plans p ON p.id=e.plan_id
                 LEFT JOIN app_installations i ON i.id=e.installation_id
                 LEFT JOIN orders lo ON lo.id=e.legacy_order_id
@@ -2797,7 +2797,57 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
         'starts_at': r[8], 'expires_at': r[9], 'paused_at': r[10], 'source_order_id': r[11],
         'legacy_order_id': r[12], 'updated_at': r[13], 'platform': r[14], 'last_seen': r[15],
         'customer_name': r[16], 'customer_email': r[17], 'usage': plan_usage(r[5], r[6], r[18], r[19]),
+        'first_seen': r[20],
     } for r in rows], 'plans': plans, 'server_time': now}
+
+
+class LinkPlanPayload(BaseModel):
+    entitlement_id: int = Field(ge=1)
+
+
+@app.post('/api/owner/accounts/link-plan')
+def owner_link_plan(data: LinkPlanPayload, request: Request):
+    """Link the PC a plan runs on to the account whose website order bought it. Never moves a PC that already belongs
+    to another account. The app then shows that account as signed in; the plan itself doesn't change."""
+    actor = owner_session(request)
+    with db() as con:
+        require_licensing(con)
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('SELECT e.installation_id, o.user_id, i.user_id, u.name FROM entitlements e '
+                          'JOIN orders o ON o.id=e.legacy_order_id JOIN app_installations i ON i.id=e.installation_id '
+                          'LEFT JOIN users u ON u.id=i.user_id WHERE e.id=?', (data.entitlement_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'That plan has no website order and PC to link.')
+        inst_id, buyer, pc_user, pc_user_name = row
+        if pc_user == buyer:
+            return {'ok': True, 'message': 'Already linked.'}
+        if pc_user is not None:
+            raise HTTPException(409, f'This PC belongs to another account ({pc_user_name}). Nothing was changed.')
+        con.execute('UPDATE app_installations SET user_id=? WHERE id=? AND user_id IS NULL', (buyer, inst_id))
+        audit(con, actor, 'installation_linked_by_owner', f'entitlement:{data.entitlement_id}',
+              {'installation_id': inst_id, 'user_id': buyer}, client_ip(request))
+    return {'ok': True, 'message': 'Linked. The plan now shows on the account, and AVARA on that PC shows it as signed in.'}
+
+
+@app.post('/api/owner/entitlements/{entitlement_id}/delete')
+def owner_delete_entitlement(entitlement_id: int, request: Request):
+    """Remove a cancelled plan from the list for good. Only cancelled ones: a running or paused plan must be cancelled
+    first. The PC keeps its link to the account and its free-week record (kept in the audit log), so deleting never
+    gives a PC another free week."""
+    actor = owner_session(request)
+    with db() as con:
+        require_licensing(con)
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('SELECT e.state, e.installation_id, p.name, e.expires_at FROM entitlements e '
+                          'JOIN plans p ON p.id=e.plan_id WHERE e.id=?', (entitlement_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Installation plan not found.')
+        if row[0] != 'cancelled':
+            raise HTTPException(409, 'Only a cancelled plan can be deleted. Cancel it first.')
+        con.execute('DELETE FROM entitlements WHERE id=?', (entitlement_id,))
+        audit(con, actor, 'entitlement_deleted', f'entitlement:{entitlement_id}',
+              {'installation_id': row[1], 'plan_name': row[2], 'expires_at': row[3]}, client_ip(request))
+    return {'ok': True, 'message': f'Plan #{entitlement_id} deleted.'}
 
 
 ACTIVE_DAYS = 7  # "active": used AVARA or signed in on the website within this many days
@@ -2850,10 +2900,14 @@ def owner_accounts(request: Request, response: Response):
         signins = dict(con.execute('SELECT user_id, MAX(expires) FROM sessions GROUP BY user_id').fetchall())
         pcs = con.execute('SELECT user_id, platform, app_version, created, last_seen FROM app_installations '
                           'WHERE user_id IS NOT NULL').fetchall() if licensing_ready(con) else []
+        # A plan belongs to an account through its PC, or through the website order it came from (an old activation
+        # code used on a PC that never signed in to the account: the PC isn't linked, the order still says who paid).
         plans = con.execute(
-            'SELECT i.user_id, p.name, e.state, e.expires_at FROM entitlements e JOIN plans p ON p.id=e.plan_id '
-            'JOIN app_installations i ON i.id=e.installation_id WHERE i.user_id IS NOT NULL').fetchall() \
-            if licensing_ready(con) else []
+            'SELECT COALESCE(i.user_id, o.user_id), p.name, e.state, e.expires_at, e.id, e.installation_id, i.platform, '
+            'i.user_id, o.user_id, lu.name FROM entitlements e JOIN plans p ON p.id=e.plan_id '
+            'LEFT JOIN app_installations i ON i.id=e.installation_id LEFT JOIN orders o ON o.id=e.legacy_order_id '
+            'LEFT JOIN users lu ON lu.id=i.user_id '
+            'WHERE COALESCE(i.user_id, o.user_id) IS NOT NULL').fetchall() if licensing_ready(con) else []
     by_user: dict[int, dict] = {}
     for user_id, platform, version, created, last_seen in pcs:
         entry = by_user.setdefault(user_id, {'pcs': [], 'first_pc_at': created, 'app_last_seen': last_seen})
@@ -2861,7 +2915,12 @@ def owner_accounts(request: Request, response: Response):
         entry['first_pc_at'] = min(entry['first_pc_at'], created)
         entry['app_last_seen'] = max(entry['app_last_seen'], last_seen)
     best: dict[int, tuple] = {}
-    for user_id, plan_name, state, expires_at in plans:
+    unlinked: dict[int, list] = {}
+    for user_id, plan_name, state, expires_at, ent_id, inst_id, platform, pc_user, buyer, pc_user_name in plans:
+        if buyer and inst_id and pc_user != buyer:
+            unlinked.setdefault(buyer, []).append({'entitlement_id': ent_id, 'installation_id': inst_id,
+                                                   'platform': platform, 'plan_name': plan_name,
+                                                   'linked_to': pc_user_name if pc_user else None})
         live = state == 'active' and expires_at > now
         rank = (live, expires_at)
         if user_id not in best or rank > best[user_id][0]:
@@ -2879,7 +2938,8 @@ def owner_accounts(request: Request, response: Response):
                          'first_pc_at': extra['first_pc_at'], 'app_last_seen': extra['app_last_seen'],
                          'last_web_sign_in': last_web, 'last_active': last_active,
                          'active': bool(last_active and now - last_active <= ACTIVE_DAYS * 86400),
-                         'plan': {'name': plan[1], 'state': plan[2], 'expires_at': plan[3]} if plan else None})
+                         'plan': {'name': plan[1], 'state': plan[2], 'expires_at': plan[3]} if plan else None,
+                         'unlinked_plans': unlinked.get(user_id, [])})
     with db() as con:  # Google's limit for an unverified app: 100 users (counted from the apps' own reports)
         google_pcs = con.execute("SELECT COUNT(DISTINCT user_id) FROM app_installations WHERE usage_json LIKE ?",
                                  ('%"google":1%',)).fetchone()[0] if licensing_ready(con) and usage_columns_ready(con) else 0
