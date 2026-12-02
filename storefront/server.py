@@ -2113,7 +2113,8 @@ def public_plans(response: Response):
     response.headers['Cache-Control'] = 'public, max-age=300'
     with db() as con:
         plans = plan_catalog(con)
-    return {'currency': 'INR', 'payment': 'manual', 'plans': plans, 'owner_emails': OWNER_EMAILS}
+    # No owner emails here: this is public. The apps keep their built-in contact list; owner checks stay server-side.
+    return {'currency': 'INR', 'payment': 'manual', 'plans': plans}
 
 
 class InstallationAccount(BaseModel):

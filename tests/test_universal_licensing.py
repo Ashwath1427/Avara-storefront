@@ -815,7 +815,9 @@ class AppAccountAndEmailTests(StoreTestCase):
         owner_mail = next(body for to, subject, body in sent if to == 'owner.one@example.test')
         for detail in ('Customer name:', 'buyer@example.test', 'Pro', 'Placed at:', 'India time', 'Computer:', 'Order code:'):
             self.assertIn(detail, owner_mail)
-        self.assertEqual(self.client.get('/api/plans').json()['owner_emails'], ['kasula.ashwath3180076@gmail.com', 'saitheonepiece@gmail.com'])
+        public = self.client.get('/api/plans')
+        self.assertNotIn('owner_emails', public.json())                    # the public plan list shows no emails
+        self.assertNotIn('@', public.text)
 
     def test_a_one_letter_typo_does_not_silently_make_a_second_account(self):
         self.assertEqual(self.sign('create', email='kasula.santhosh@example.test').status_code, 200)
