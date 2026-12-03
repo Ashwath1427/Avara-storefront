@@ -4081,15 +4081,27 @@ def _would_send(con, kind: str, now: int) -> int:
                        ('owner_new_order' if kind == 'legacy_order' else kind, month)).fetchone()[0]
 
 
-def _email_log_summary(con, now: int) -> list:
-    """What went out in the last 30 days, per day and email: how many sent / not sent. No addresses, no bodies."""
+def _email_log_summary(con, now: int, days: int = 30, limit: int = 80) -> list:
+    """What went out in the last `days` days, per day and email: how many sent / not sent. No addresses, no bodies."""
     groups = {}
     for at, kind, subject, status in con.execute(
-            'SELECT at, kind, subject, status FROM email_log WHERE at>? ORDER BY id DESC LIMIT 5000', (now - 30 * 86400,)):
+            'SELECT at, kind, subject, status FROM email_log WHERE at>? ORDER BY at DESC LIMIT 20000', (now - days * 86400,)):
         key = (time.strftime('%Y-%m-%d', time.gmtime(int(at) + 19800)), kind, subject)  # India time
         group = groups.setdefault(key, {'day': key[0], 'kind': kind, 'subject': subject, 'sent': 0, 'not_sent': 0, 'last': at})
         group['sent' if status == 'sent' else 'not_sent'] += 1
-    return list(groups.values())[:80]
+    return list(groups.values())[:limit]
+
+
+@app.get('/api/owner/email-log')
+def owner_email_log_summary(request: Request, response: Response, days: int = 30):
+    """Owner page › Emails › Email log: counts per day and email for the last 7, 30 or 90 days."""
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    if days not in (7, 30, 90):
+        raise HTTPException(422, 'Choose 7, 30 or 90 days.')
+    with db() as con:
+        require_licensing(con)
+        return {'days': days, 'log': _email_log_summary(con, int(time.time()), days, limit=2000)}
 
 
 @app.get('/api/owner/email-switches')

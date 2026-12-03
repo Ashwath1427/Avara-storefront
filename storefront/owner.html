@@ -45,12 +45,52 @@
     .item .actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:560px}
     .pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;border:1px solid currentColor;margin-left:6px}
     .s-pending,.s-not_configured{color:var(--warn)}.s-approved,.s-active,.s-sent{color:var(--ok)}.s-rejected,.s-cancelled,.s-expired,.s-failed{color:var(--bad)}.s-superseded,.s-paused,.s-deleted,.s-off{color:var(--muted)}
-    .switch-group{margin:14px 0 4px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
-    .switch-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid var(--line)}
-    .sw{position:relative;width:46px;height:26px;border-radius:999px;border:1px solid var(--line-strong);background:var(--panel2);cursor:pointer;flex:none}
+    /* Owner › Emails */
+    .ehead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}.ehead h2{font-size:1.2rem}
+    .subtabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:18px 0 20px;overflow-x:auto}
+    .subtabs button{display:inline-flex;align-items:center;gap:8px;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;color:var(--muted);padding:10px 14px;min-height:44px;font:600 14px Manrope,"Segoe UI",sans-serif;cursor:pointer;white-space:nowrap;transition:color .15s,border-color .15s}
+    .subtabs button:hover{color:var(--text)}.subtabs button[aria-selected=true]{color:var(--text);border-bottom-color:var(--cyan)}
+    .badge{font:600 11px/1 Manrope,"Segoe UI",sans-serif;color:var(--muted);background:#ffffff12;border-radius:999px;padding:4px 8px}.badge:empty{display:none}
+    .ecards{columns:2 440px;column-gap:16px}
+    .ecard{break-inside:avoid;border:1px solid var(--line);border-radius:14px;background:var(--panel2);margin:0 0 16px;overflow:hidden}
+    .ecard-head{padding:14px 18px 12px;border-bottom:1px solid var(--line)}.ecard-head h3{margin:0;font-size:14px;letter-spacing:-.005em}.ecard-head p{margin:2px 0 0}
+    .erow{display:flex;align-items:center;gap:14px;padding:12px 18px}.erow+.erow{border-top:1px solid var(--line)}
+    .erow-text{flex:1;min-width:0}.erow-name{font-weight:600;font-size:14px}.erow-text .meta{font-size:12.5px;line-height:1.45}
+    .st{position:relative;display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font:600 12px/1.3 Manrope,"Segoe UI",sans-serif;white-space:nowrap;flex:none}
+    .st::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+    .st.on{color:var(--ok);background:#8ff0c814}.st.off{color:var(--muted);background:#ffffff0d}.st.held{color:var(--warn);background:#ffd48614;cursor:help}
+    .st[data-tip]:hover::after,.st[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;right:0;bottom:calc(100% + 8px);width:260px;white-space:normal;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:#0d1117;color:var(--text);font-weight:500;font-size:12.5px;line-height:1.45;box-shadow:0 10px 30px #0008;z-index:5}
+    .sw{position:relative;width:44px;height:26px;border-radius:999px;border:1px solid var(--line-strong);background:#ffffff14;cursor:pointer;flex:none;transition:background-color .18s,border-color .18s}
     .sw::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:transform .18s,background-color .18s}
-    .sw[aria-checked=true]{background:#8ff0c833;border-color:var(--ok)}.sw[aria-checked=true]::after{transform:translateX(20px);background:var(--ok)}
-    .sw:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+    .sw[aria-checked=true]{background:#8be9ff33;border-color:var(--cyan)}.sw[aria-checked=true]::after{transform:translateX(18px);background:var(--cyan)}
+    .sw:hover{border-color:var(--cyan)}
+    .send-grid{display:grid;grid-template-columns:300px minmax(0,1fr);gap:24px;align-items:start}
+    .send-side{display:grid;gap:12px;align-content:start;justify-items:start}.send-side .btn{width:100%}.send-side p{margin:0}
+    .fld{display:grid;gap:6px;width:100%;color:var(--muted);font-size:13px;font-weight:600}.fld select{width:100%}
+    .stat{display:flex;align-items:baseline;gap:8px}.stat-n{font:700 32px/1 Manrope,"Segoe UI",sans-serif;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+    .mail{border:1px solid var(--line-strong);border-radius:14px;background:#f6f7f9;color:#1b2029;overflow:hidden;box-shadow:0 12px 40px #0006}
+    .mail-head{display:flex;align-items:center;gap:12px;padding:16px 22px;border-bottom:1px solid #dfe3e8;background:#fff}
+    .mail-avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:#06131a;color:var(--cyan);font-weight:700;flex:none}
+    .mail-from{display:grid;font-size:13.5px}.mail-from span{color:#5b6472;font-size:12.5px}
+    .mail-subject{margin:0;padding:18px 22px 4px;font-size:17px;letter-spacing:-.01em;color:#11151b;background:#fff}
+    .mail-body{padding:10px 22px 24px;background:#fff;white-space:pre-wrap;overflow-wrap:anywhere;font:14.5px/1.65 "Segoe UI",system-ui,sans-serif;max-height:440px;overflow-y:auto}
+    .log-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}.log-tools input{flex:1;min-width:180px;width:auto}
+    .seg{display:inline-flex;gap:4px;padding:3px;border:1px solid var(--line);border-radius:999px}.seg .chip{border-color:transparent;min-height:36px}
+    .logt{table-layout:fixed;width:100%;border-collapse:separate;border-spacing:0;font-size:13.5px}
+    .logt .c-day{width:130px}.logt .c-num{width:84px}.logt .c-num2{width:96px}
+    .logt th{position:sticky;top:0;z-index:1;background:var(--panel);font-size:12px;text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--line-strong);padding:10px 12px}
+    .logt td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+    .logt tr.day-start td{border-top:1px solid var(--line-strong)}.logt tbody tr:first-child td{border-top:0}
+    .logt tbody tr:hover td{background:#ffffff05}
+    .logt .num{text-align:right;font-variant-numeric:tabular-nums}.logt td.zero{color:var(--muted)}.logt td.warn{color:var(--warn)}
+    .eday{color:var(--muted);font-size:12.5px;white-space:nowrap}
+    .ename{overflow:hidden}.ename-s,.ename-k{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ename-k{font-size:12px}
+    .logt td.empty{text-align:center;color:var(--muted);padding:36px 12px}
+    .log-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px;min-height:42px}
+    .every{margin-top:20px;border-top:1px solid var(--line);padding-top:14px}.every summary{cursor:pointer;color:var(--muted);font-weight:600;font-size:13.5px}.every[open] summary{margin-bottom:10px}
+    #confirm-dialog .reach{font:700 20px/1.3 Manrope,"Segoe UI",sans-serif;letter-spacing:-.01em;padding:12px 14px;border:1px solid var(--line-strong);border-radius:12px;background:var(--panel2)}
+    #confirm-dialog .row{justify-content:flex-end}
+    @media(max-width:860px){.send-grid{grid-template-columns:1fr}.logt .c-day{width:88px}.logt .c-num,.logt .c-num2{width:64px}.logt th,.logt td{padding:9px 8px}}
     .code{font:500 16px "DM Mono",monospace;letter-spacing:.06em;color:var(--cyan)}
     .who{color:var(--text);font-weight:600}
     .notice{min-height:22px;margin-top:12px;color:var(--warn)}
@@ -142,16 +182,59 @@
     <section class="panel" data-panel="reviews" hidden><div class="list" id="review-list"></div></section>
 
     <section class="panel" data-panel="emails" hidden>
-      <h2>Automatic emails</h2>
-      <p class="meta" id="switch-master"></p>
-      <div id="switch-list"></div>
-      <div class="row" style="margin:14px 0"><button class="btn" id="update-send-open" type="button">Send update email now</button><span class="meta">Shows the email and how many people get it. Nothing is sent until you press Confirm.</span></div>
-      <h2>Email log (last 30 days)</h2>
-      <div class="scroll"><table><thead><tr><th>Day</th><th>Email</th><th>Sent</th><th>Not sent</th></tr></thead><tbody id="email-summary"></tbody></table></div>
-      <h2>Every email</h2>
-      <div class="row" style="justify-content:space-between"><p class="meta" id="email-config"></p><div class="row"><button class="btn" id="email-new" type="button">Write an email</button><button class="btn secondary" id="emails-refresh" type="button">Refresh</button></div></div>
-      <div class="row" id="email-tools"><button class="btn secondary" id="emails-view" type="button">Show bin</button><button class="btn secondary" id="emails-move" type="button">Move selected to bin</button><button class="btn secondary" id="emails-failed" type="button">Bin all failed</button><button class="btn secondary" id="emails-restore" type="button" hidden>Restore selected</button><button class="btn danger" id="emails-empty" type="button" hidden>Empty bin</button></div>
-      <div class="scroll"><table><thead><tr><th><input type="checkbox" id="email-all" aria-label="Select all emails" style="width:auto;min-height:0"></th><th>Time</th><th>To</th><th>Type</th><th>Subject</th><th>Status</th></tr></thead><tbody id="email-body"></tbody></table></div>
+      <div class="ehead"><div><h2>Emails</h2><p class="meta" id="email-config"></p></div><button class="btn secondary" id="email-new" type="button">Write an email</button></div>
+      <div class="subtabs" role="tablist" aria-label="Emails">
+        <button type="button" role="tab" id="etab-switches" data-etab="switches" aria-controls="epanel-switches" aria-selected="true">Switches <span class="badge" id="etab-switches-count"></span></button>
+        <button type="button" role="tab" id="etab-send" data-etab="send" aria-controls="epanel-send" aria-selected="false" tabindex="-1">Send update</button>
+        <button type="button" role="tab" id="etab-log" data-etab="log" aria-controls="epanel-log" aria-selected="false" tabindex="-1">Email log</button>
+      </div>
+
+      <div id="epanel-switches" role="tabpanel" aria-labelledby="etab-switches" data-epanel="switches">
+        <p class="warnbox" id="switch-master" hidden></p>
+        <div class="ecards" id="switch-list"></div>
+      </div>
+
+      <div id="epanel-send" role="tabpanel" aria-labelledby="etab-send" data-epanel="send" hidden>
+        <div class="send-grid">
+          <div class="send-side">
+            <label class="fld">Version<select id="send-version"></select></label>
+            <p class="meta">Only the release that is out now can be announced.</p>
+            <div class="stat"><span class="stat-n" id="send-count">&mdash;</span><span class="meta">people would get it now</span></div>
+            <span class="st off" id="send-state"></span>
+            <button class="btn" id="send-open" type="button" disabled>Send&hellip;</button>
+            <p class="meta">Each customer gets it once per version. Nothing is sent until you confirm.</p>
+            <p class="meta" id="send-master" hidden>Sending by hand works even while Render holds the automatic update email off.</p>
+          </div>
+          <article class="mail" aria-labelledby="send-subject">
+            <header class="mail-head">
+              <span class="mail-avatar" aria-hidden="true">&Lambda;</span>
+              <div class="mail-from"><b>Team AVARA</b><span>to each customer, greeted by name</span></div>
+            </header>
+            <h3 class="mail-subject" id="send-subject"></h3>
+            <div class="mail-body" id="send-body"></div>
+          </article>
+        </div>
+      </div>
+
+      <div id="epanel-log" role="tabpanel" aria-labelledby="etab-log" data-epanel="log" hidden>
+        <div class="log-tools">
+          <div class="seg" role="group" aria-label="Period"><button type="button" class="chip" data-days="7" aria-pressed="false">7 days</button><button type="button" class="chip" data-days="30" aria-pressed="true">30 days</button><button type="button" class="chip" data-days="90" aria-pressed="false">90 days</button></div>
+          <input type="search" id="log-search" placeholder="Search by email name" aria-label="Search by email name" autocomplete="off">
+          <button class="btn secondary" id="emails-refresh" type="button">Refresh</button>
+        </div>
+        <table class="logt">
+          <colgroup><col class="c-day"><col><col class="c-num"><col class="c-num2"></colgroup>
+          <thead><tr><th scope="col">Day</th><th scope="col">Email</th><th scope="col" class="num">Sent</th><th scope="col" class="num">Not sent</th></tr></thead>
+          <tbody id="email-summary"></tbody>
+        </table>
+        <div class="log-foot"><span class="meta" id="log-count"></span><button class="btn secondary" id="log-more" type="button" hidden>Show more</button></div>
+        <details class="every" id="every-emails">
+          <summary>Every email, with addresses</summary>
+          <p class="meta" id="every-config"></p>
+          <div class="row" id="email-tools"><button class="btn secondary" id="emails-view" type="button">Show bin</button><button class="btn secondary" id="emails-move" type="button">Move selected to bin</button><button class="btn secondary" id="emails-failed" type="button">Bin all failed</button><button class="btn secondary" id="emails-restore" type="button" hidden>Restore selected</button><button class="btn danger" id="emails-empty" type="button" hidden>Empty bin</button></div>
+          <div class="scroll"><table><thead><tr><th><input type="checkbox" id="email-all" aria-label="Select all emails" style="width:auto;min-height:0"></th><th>Time</th><th>To</th><th>Type</th><th>Subject</th><th>Status</th></tr></thead><tbody id="email-body"></tbody></table></div>
+        </details>
+      </div>
     </section>
 
     <section class="panel" data-panel="lock" hidden>
@@ -177,13 +260,12 @@
       <div class="row"><button class="btn" id="email-send" value="send" type="submit">Send email</button><button class="btn secondary" value="cancel" type="button" id="email-cancel">Cancel</button></div>
     </form>
   </dialog>
-  <dialog id="update-dialog" aria-labelledby="update-title">
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
     <form method="dialog" style="gap:14px">
-      <h2 id="update-title">Send the update email</h2>
-      <p class="meta" id="update-count"></p>
-      <label>Subject<input id="update-subject" readonly></label>
-      <label>Text<textarea id="update-body" readonly rows="12"></textarea></label>
-      <div class="row"><button class="btn" id="update-confirm" type="button">Confirm: send it</button><button class="btn secondary" type="button" id="update-cancel">Cancel</button></div>
+      <h2 id="confirm-title"></h2>
+      <p class="meta" id="confirm-text" style="margin:0"></p>
+      <div class="reach" id="confirm-reach"></div>
+      <div class="row"><button class="btn secondary" value="cancel" id="confirm-cancel">Cancel</button><button class="btn" value="ok" id="confirm-ok">OK</button></div>
     </form>
   </dialog>
   <dialog id="delete-dialog" aria-labelledby="delete-title">
@@ -260,12 +342,12 @@ $('logout').onclick = async () => { try { await api('/api/owner/logout', 'POST')
 
 function selectTab(tab) {
   activeTab = tab;
-  document.querySelectorAll('[role=tab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
+  document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
   document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== tab);
   notice('');
-  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmails, lock: loadLock, audit: loadAudit})[tab]();
+  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmailsTab, lock: loadLock, audit: loadAudit})[tab]();
 }
-document.querySelectorAll('[role=tab]').forEach(t => t.onclick = () => selectTab(t.dataset.tab));
+document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.onclick = () => selectTab(t.dataset.tab));
 
 // ---------------------------------------------------------------- codes & orders
 async function loadCodes(quiet) {
@@ -700,58 +782,185 @@ $('email-form').addEventListener('submit', async event => {
 });
 let emailBin = false;
 const people = n => n + (n === 1 ? ' person' : ' people');
-async function loadSwitches() {
+// Owner › Emails: three inner tabs (Switches · Send update · Email log). All sending rules live on the server.
+const EMAIL_WHEN = {
+  update_released: 'When a new AVARA version is published',
+  setup_guide: 'Right after someone starts a download',
+  setup_followup: 'A day after the setup guide, if no PC is linked yet',
+  trial_welcome: 'When a free week starts',
+  trial_reminder: 'About a day before a free week ends',
+  order_received: 'When a customer places an order, with their order code',
+  approved: 'When you approve an order',
+  on_hold: 'When you put an order on hold',
+  rejected: 'When you cancel an order',
+  paused: 'When you pause a plan',
+  resumed: 'When you resume a paused plan',
+  cancelled: 'When you cancel a plan',
+  plan_changed: 'When you change someone’s plan',
+  extended: 'When you extend a plan',
+  owner_new_order: 'To the owners, for every new order',
+  crash_report: 'To the owners, when a customer sends a crash report',
+  legacy_order: 'Only from the old order form, no longer linked on the site',
+};
+const EMAIL_GROUPS = {
+  'Updates': 'Telling customers a new version is out.',
+  'Setup': 'Helping people install AVARA.',
+  'Free week': 'The 7-day free trial.',
+  'Orders and plans': 'Sent when an order or a plan changes.',
+  'To the owners': 'Alerts for you, not for customers.',
+  'Old website checkout': 'The retired order form.',
+};
+const HELD_TIP = 'AVARA_UPDATE_EMAILS=off on Render holds this email off, whatever this switch says. Remove that setting on Render to let the switch decide.';
+const BATCH_KINDS = ['update_released', 'trial_reminder', 'setup_followup'];  // the ones AVARA_UPDATE_EMAILS=off holds
+let masterOff = false;
+const kindLabels = {};
+const kindLabel = kind => kindLabels[kind] || kind.replace(/_/g, ' ');
+let emailTab = localStorage.getItem('owner-emails-tab') || 'switches';
+if (!['switches', 'send', 'log'].includes(emailTab)) emailTab = 'switches';
+
+function confirmBox({title, text, reach, ok}) {
+  const box = $('confirm-dialog');
+  $('confirm-title').textContent = title; $('confirm-text').textContent = text;
+  $('confirm-reach').textContent = reach || ''; $('confirm-reach').hidden = !reach;
+  $('confirm-ok').textContent = ok;
+  box.returnValue = '';
+  box.showModal(); $('confirm-cancel').focus();
+  return new Promise(resolve => box.addEventListener('close', () => resolve(box.returnValue === 'ok'), {once: true}));
+}
+
+function selectEmailTab(tab, focus) {
+  emailTab = tab; localStorage.setItem('owner-emails-tab', tab);
+  document.querySelectorAll('[data-etab]').forEach(b => {
+    const on = b.dataset.etab === tab;
+    b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
+    if (on && focus) b.focus();
+  });
+  document.querySelectorAll('[data-epanel]').forEach(p => p.hidden = p.dataset.epanel !== tab);
+  const load = {switches: loadSwitches, send: loadSend, log: loadLog}[tab];
+  load().catch(error => notice(error.message));
+}
+document.querySelectorAll('[data-etab]').forEach(b => {
+  b.onclick = () => selectEmailTab(b.dataset.etab);
+  b.onkeydown = event => {
+    const tabs = [...document.querySelectorAll('[data-etab]')], at = tabs.indexOf(b);
+    const next = {ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectEmailTab(tabs[(next + tabs.length) % tabs.length].dataset.etab, true);
+  };
+});
+function loadEmailsTab() { selectEmailTab(emailTab); if (emailTab !== 'switches') loadSwitches(true).catch(() => {}); }
+
+async function loadSwitches(quiet) {
   const r = await api('/api/owner/email-switches');
-  $('switch-master').textContent = (r.master_off ? 'AVARA_UPDATE_EMAILS=off on Render: update emails, free-week reminders and "stuck installing?" follow-ups stay off whatever their switch says. ' : '')
-    + (r.configured ? '' : 'Email sending is not set up on Render, so nothing is delivered. ')
-    + 'Turning an email on never sends old ones: only new events from that moment.';
+  $('email-config').textContent = r.configured ? 'Automatic emails, the update announcement, and a log of what went out.'
+    : 'Email sending is not set up on Render, so nothing is delivered. Add BREVO_API_KEY there to send.';
+  for (const s of r.switches) kindLabels[s.kind] = s.label;
+  $('etab-switches-count').textContent = r.switches.filter(s => s.sending).length + ' on';
+  masterOff = r.master_off;
+  if (quiet === true) return;
+  $('switch-master').hidden = !r.master_off;
+  $('switch-master').textContent = 'AVARA_UPDATE_EMAILS=off on Render holds the update email, free-week reminders and “stuck installing?” follow-ups off, whatever their switch says.';
   const list = $('switch-list'); list.textContent = '';
-  let group = '';
+  const cards = {};
   for (const s of r.switches) {
-    if (s.group !== group) { group = s.group; list.append(el('div', 'meta switch-group', group)); }
-    const row = el('div', 'switch-row'), sw = el('button', 'sw');
-    sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(s.on)); sw.setAttribute('aria-label', s.label);
-    sw.onclick = () => flipSwitch(s);
-    const state = el('span', 'pill ' + (s.sending ? 's-sent' : 's-off'), s.sending ? 'on' : s.held_by_master ? 'on, but held off by Render' : 'off');
+    if (!cards[s.group]) {
+      const card = el('section', 'ecard'), head = el('header', 'ecard-head');
+      const id = 'eg-' + Object.keys(cards).length;
+      const title = el('h3', '', s.group === 'Old website checkout' ? 'Old checkout' : s.group); title.id = id;
+      head.append(title, el('p', 'meta', EMAIL_GROUPS[s.group] || ''));
+      card.setAttribute('aria-labelledby', id); card.append(head); list.append(card); cards[s.group] = card;
+    }
+    const row = el('div', 'erow'), text = el('div', 'erow-text');
     const reach = s.kind === 'update_released' ? people(s.would_send) + ' per new version' : 'about ' + people(s.would_send) + ' a month';
-    row.append(sw, el('span', 'grow', s.label), state, el('span', 'meta', reach + (s.since ? ' · changed ' + when(s.since) : ' · default')));
-    list.append(row);
+    text.append(el('div', 'erow-name', s.label), el('div', 'meta', (EMAIL_WHEN[s.kind] || '') + ' · ' + reach));
+    const state = s.sending ? ['on', 'On'] : s.held_by_master ? ['held', 'Held off by Render'] : ['off', 'Off'];
+    const pill = el('span', 'st ' + state[0], state[1]);
+    if (state[0] === 'held') { pill.dataset.tip = HELD_TIP; pill.tabIndex = 0; pill.setAttribute('aria-label', 'Held off by Render. ' + HELD_TIP); }
+    const sw = el('button', 'sw'); sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(s.on));
+    sw.setAttribute('aria-label', s.label + (s.on ? ': on' : ': off'));
+    sw.onclick = () => flipSwitch(s);
+    row.append(text, pill, sw); cards[s.group].append(row);
   }
-  const summary = $('email-summary'); summary.textContent = '';
-  for (const g of r.log) { const row = el('tr'); row.append(el('td', '', g.day), el('td', '', g.subject), el('td', '', String(g.sent)), el('td', '', String(g.not_sent))); summary.append(row); }
-  if (!r.log.length) { const row = el('tr'), cell = el('td', 'meta', 'No emails in the last 30 days.'); cell.colSpan = 4; row.append(cell); summary.append(row); }
 }
 async function flipSwitch(s) {
-  const on = !s.on;
-  const reach = s.kind === 'update_released' ? 'about ' + people(s.would_send) + ' for each new version, starting with the version AFTER the one out now'
-    : 'about ' + people(s.would_send) + ' a month (based on the last 30 days)';
-  if (!confirm(on ? 'Turn on "' + s.label + '"?\n\nNothing old is sent: it starts with new events from now on.\nIt would send to ' + reach + '.' : 'Turn off "' + s.label + '"?')) return;
+  const on = !s.on, update = s.kind === 'update_released';
+  const ok = await confirmBox({
+    title: (on ? 'Turn on ' : 'Turn off ') + '“' + s.label + '”?',
+    text: on ? 'Nothing old is sent: it starts with new events from now on' + (update ? ', from the version after the one out now.' : '.')
+      + (masterOff && BATCH_KINDS.includes(s.kind) ? ' Render’s AVARA_UPDATE_EMAILS=off still holds it off until that setting is removed.' : '')
+      : 'No more of these emails go out until you turn it back on.',
+    reach: on ? 'Would reach about ' + people(s.would_send) + (update ? ' per new version' : ' a month') : '',
+    ok: on ? 'Turn on' : 'Turn off'});
+  if (!ok) return;
   try { notice((await api('/api/owner/email-switches', 'POST', {kind: s.kind, on})).message); } catch (error) { notice(error.message); }
   loadSwitches().catch(error => notice(error.message));
 }
+
 let updatePreview = null;
-$('update-send-open').onclick = async () => {
-  try { updatePreview = await api('/api/owner/update-emails/preview'); } catch (error) { return notice(error.message); }
-  $('update-count').textContent = 'AVARA ' + (updatePreview.version || '?') + ': ' + people(updatePreview.would_send) + ' would get it now (already emailed: '
-    + updatePreview.emailed + '). Nobody gets it twice.' + (updatePreview.would_send ? '' : ' There is nobody left to send it to.');
-  $('update-subject').value = updatePreview.subject; $('update-body').value = updatePreview.body;
-  $('update-confirm').disabled = !updatePreview.would_send;
-  $('update-dialog').showModal();
-};
-$('update-confirm').onclick = async () => {
-  $('update-confirm').disabled = true;
+async function loadSend() {
+  const p = updatePreview = await api('/api/owner/update-emails/preview');
+  const pick = $('send-version'); pick.textContent = '';
+  const option = el('option', '', p.version ? 'AVARA ' + p.version + ' — the current release' : 'No release'); option.value = p.version; pick.append(option);
+  $('send-subject').textContent = p.subject || '—';
+  $('send-body').textContent = p.body || '';
+  $('send-count').textContent = String(p.would_send);
+  const already = !p.would_send && p.emailed > 0;
+  $('send-state').className = 'st ' + (already ? 'on' : p.emailed ? 'held' : 'off');
+  $('send-state').textContent = already ? 'Already sent for this version' : p.emailed ? people(p.emailed) + ' already emailed' : 'Not sent yet';
+  $('send-open').textContent = p.would_send ? 'Send to ' + people(p.would_send) + '…' : already ? 'Already sent' : 'Nobody to send to';
+  $('send-open').disabled = !p.would_send;
+  $('send-master').hidden = !p.master_off;
+}
+$('send-open').onclick = async () => {
+  const p = updatePreview; if (!p || !p.would_send) return;
+  const ok = await confirmBox({title: 'Send the update email?',
+    text: '“' + p.subject + '” goes out now. Each customer gets it once for AVARA ' + p.version + '.',
+    reach: 'Goes to ' + people(p.would_send), ok: 'Send to ' + people(p.would_send)});
+  if (!ok) return;
+  $('send-open').disabled = true;
   try {
-    await api('/api/owner/update-emails/send', 'POST', {version: updatePreview.version, confirm: updatePreview.confirm});
-    notice('Sending the update email to ' + people(updatePreview.would_send) + '. Refresh the Email log to watch it.');
+    await api('/api/owner/update-emails/send', 'POST', {version: p.version, confirm: p.confirm});
+    notice('Sending the update email to ' + people(p.would_send) + '. The Email log shows it as it goes.');
   } catch (error) { notice(error.message); }
-  $('update-dialog').close();
+  setTimeout(() => loadSend().catch(() => {}), 2500);
 };
-$('update-cancel').onclick = () => $('update-dialog').close();
+
+const LOG_PAGE = 25;
+let logDays = 30, logRows = [], logShown = LOG_PAGE;
+async function loadLog() {
+  document.querySelectorAll('[data-days]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.days) === logDays)));
+  logRows = (await api('/api/owner/email-log?days=' + logDays)).log;
+  logShown = LOG_PAGE; renderLog();
+}
+function renderLog() {
+  const query = $('log-search').value.trim().toLowerCase();
+  const rows = logRows.filter(g => !query || g.subject.toLowerCase().includes(query) || kindLabel(g.kind).toLowerCase().includes(query));
+  const body = $('email-summary'); body.textContent = '';
+  let day = '';
+  for (const g of rows.slice(0, logShown)) {
+    const row = el('tr', g.day !== day ? 'day-start' : '');
+    const date = new Date(g.day + 'T00:00:00').toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short'});
+    const name = el('td', 'ename'); name.title = g.subject;
+    name.append(el('span', 'ename-s', g.subject), el('span', 'meta ename-k', kindLabel(g.kind)));
+    row.append(el('td', 'eday', g.day !== day ? date : ''), name, el('td', 'num' + (g.sent ? '' : ' zero'), String(g.sent)), el('td', 'num' + (g.not_sent ? ' warn' : ' zero'), String(g.not_sent)));
+    day = g.day; body.append(row);
+  }
+  if (!rows.length) {
+    const row = el('tr'), cell = el('td', 'empty', query ? 'No emails match “' + $('log-search').value.trim() + '” in this period.' : 'No emails sent in this period.');
+    cell.colSpan = 4; row.append(cell); body.append(row);
+  }
+  $('log-more').hidden = rows.length <= logShown;
+  $('log-count').textContent = rows.length ? 'Showing ' + Math.min(logShown, rows.length) + ' of ' + rows.length : '';
+}
+document.querySelectorAll('[data-days]').forEach(b => b.onclick = () => { logDays = Number(b.dataset.days); loadLog().catch(error => notice(error.message)); });
+$('log-search').oninput = () => { logShown = LOG_PAGE; renderLog(); };
+$('log-more').onclick = () => { logShown += LOG_PAGE; renderLog(); };
+$('every-emails').addEventListener('toggle', () => { if ($('every-emails').open) loadEmails(); });
 async function loadEmails() {
-  if (!emailBin) loadSwitches().catch(error => notice(error.message));
   try {
     const result = await api('/api/owner/emails?bin=' + emailBin);
-    $('email-config').textContent = emailBin ? 'Bin: emails you removed. Restore them, or empty the bin to delete failed ones for good.'
+    $('every-config').textContent = emailBin ? 'Bin: emails you removed. Restore them, or empty the bin to delete failed ones for good.'
       : result.configured ? 'Customer emails are sent automatically for orders, approvals and plan changes.'
       : 'Email sending is not set up yet: add RESEND_API_KEY (and a verified sender in AVARA_STORE_EMAIL_FROM) on Render. Emails below were not delivered.';
     $('emails-view').textContent = emailBin ? 'Back to emails' : 'Show bin' + (result.in_bin ? ' (' + result.in_bin + ')' : '');
@@ -779,7 +988,7 @@ $('emails-move').onclick = () => { const ids = pickedEmails(); if (!ids.length) 
 $('emails-failed').onclick = () => { if (confirm('Move every failed or unsent email to the bin?')) emailAction('/api/owner/emails/bin', {failed: true}); };
 $('emails-restore').onclick = () => { const ids = pickedEmails(); if (!ids.length) return notice('Tick the emails to restore first.'); emailAction('/api/owner/emails/restore', {ids}); };
 $('emails-empty').onclick = () => { if (confirm('Empty the bin? Failed and unsent emails are deleted for good. Sent ones stay hidden here, so no customer gets the same email twice.')) emailAction('/api/owner/emails/bin/empty'); };
-$('emails-refresh').onclick = loadEmails;
+$('emails-refresh').onclick = () => { loadLog().catch(error => notice(error.message)); if ($('every-emails').open) loadEmails(); };
 
 api('/api/owner/session').then(showDashboard).catch(showLogin);
 </script></body></html>
