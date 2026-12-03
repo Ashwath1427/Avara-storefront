@@ -44,7 +44,13 @@
     .item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;border:1px solid var(--line);border-radius:14px;background:var(--panel2);padding:14px 16px}
     .item .actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:560px}
     .pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;border:1px solid currentColor;margin-left:6px}
-    .s-pending,.s-not_configured{color:var(--warn)}.s-approved,.s-active,.s-sent{color:var(--ok)}.s-rejected,.s-cancelled,.s-expired,.s-failed{color:var(--bad)}.s-superseded,.s-paused,.s-deleted{color:var(--muted)}
+    .s-pending,.s-not_configured{color:var(--warn)}.s-approved,.s-active,.s-sent{color:var(--ok)}.s-rejected,.s-cancelled,.s-expired,.s-failed{color:var(--bad)}.s-superseded,.s-paused,.s-deleted,.s-off{color:var(--muted)}
+    .switch-group{margin:14px 0 4px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+    .switch-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:7px 0;border-bottom:1px solid var(--line)}
+    .sw{position:relative;width:46px;height:26px;border-radius:999px;border:1px solid var(--line-strong);background:var(--panel2);cursor:pointer;flex:none}
+    .sw::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:transform .18s,background-color .18s}
+    .sw[aria-checked=true]{background:#8ff0c833;border-color:var(--ok)}.sw[aria-checked=true]::after{transform:translateX(20px);background:var(--ok)}
+    .sw:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
     .code{font:500 16px "DM Mono",monospace;letter-spacing:.06em;color:var(--cyan)}
     .who{color:var(--text);font-weight:600}
     .notice{min-height:22px;margin-top:12px;color:var(--warn)}
@@ -136,6 +142,13 @@
     <section class="panel" data-panel="reviews" hidden><div class="list" id="review-list"></div></section>
 
     <section class="panel" data-panel="emails" hidden>
+      <h2>Automatic emails</h2>
+      <p class="meta" id="switch-master"></p>
+      <div id="switch-list"></div>
+      <div class="row" style="margin:14px 0"><button class="btn" id="update-send-open" type="button">Send update email now</button><span class="meta">Shows the email and how many people get it. Nothing is sent until you press Confirm.</span></div>
+      <h2>Email log (last 30 days)</h2>
+      <div class="scroll"><table><thead><tr><th>Day</th><th>Email</th><th>Sent</th><th>Not sent</th></tr></thead><tbody id="email-summary"></tbody></table></div>
+      <h2>Every email</h2>
       <div class="row" style="justify-content:space-between"><p class="meta" id="email-config"></p><div class="row"><button class="btn" id="email-new" type="button">Write an email</button><button class="btn secondary" id="emails-refresh" type="button">Refresh</button></div></div>
       <div class="row" id="email-tools"><button class="btn secondary" id="emails-view" type="button">Show bin</button><button class="btn secondary" id="emails-move" type="button">Move selected to bin</button><button class="btn secondary" id="emails-failed" type="button">Bin all failed</button><button class="btn secondary" id="emails-restore" type="button" hidden>Restore selected</button><button class="btn danger" id="emails-empty" type="button" hidden>Empty bin</button></div>
       <div class="scroll"><table><thead><tr><th><input type="checkbox" id="email-all" aria-label="Select all emails" style="width:auto;min-height:0"></th><th>Time</th><th>To</th><th>Type</th><th>Subject</th><th>Status</th></tr></thead><tbody id="email-body"></tbody></table></div>
@@ -162,6 +175,15 @@
       <label>Subject<input id="email-subject" maxlength="150" required></label>
       <label>Message<textarea id="email-message" maxlength="5000" required></textarea></label>
       <div class="row"><button class="btn" id="email-send" value="send" type="submit">Send email</button><button class="btn secondary" value="cancel" type="button" id="email-cancel">Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="update-dialog" aria-labelledby="update-title">
+    <form method="dialog" style="gap:14px">
+      <h2 id="update-title">Send the update email</h2>
+      <p class="meta" id="update-count"></p>
+      <label>Subject<input id="update-subject" readonly></label>
+      <label>Text<textarea id="update-body" readonly rows="12"></textarea></label>
+      <div class="row"><button class="btn" id="update-confirm" type="button">Confirm: send it</button><button class="btn secondary" type="button" id="update-cancel">Cancel</button></div>
     </form>
   </dialog>
   <dialog id="delete-dialog" aria-labelledby="delete-title">
@@ -677,7 +699,56 @@ $('email-form').addEventListener('submit', async event => {
   finally { $('email-send').disabled = false; }
 });
 let emailBin = false;
+const people = n => n + (n === 1 ? ' person' : ' people');
+async function loadSwitches() {
+  const r = await api('/api/owner/email-switches');
+  $('switch-master').textContent = (r.master_off ? 'AVARA_UPDATE_EMAILS=off on Render: update emails, free-week reminders and "stuck installing?" follow-ups stay off whatever their switch says. ' : '')
+    + (r.configured ? '' : 'Email sending is not set up on Render, so nothing is delivered. ')
+    + 'Turning an email on never sends old ones: only new events from that moment.';
+  const list = $('switch-list'); list.textContent = '';
+  let group = '';
+  for (const s of r.switches) {
+    if (s.group !== group) { group = s.group; list.append(el('div', 'meta switch-group', group)); }
+    const row = el('div', 'switch-row'), sw = el('button', 'sw');
+    sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(s.on)); sw.setAttribute('aria-label', s.label);
+    sw.onclick = () => flipSwitch(s);
+    const state = el('span', 'pill ' + (s.sending ? 's-sent' : 's-off'), s.sending ? 'on' : s.held_by_master ? 'on, but held off by Render' : 'off');
+    const reach = s.kind === 'update_released' ? people(s.would_send) + ' per new version' : 'about ' + people(s.would_send) + ' a month';
+    row.append(sw, el('span', 'grow', s.label), state, el('span', 'meta', reach + (s.since ? ' · changed ' + when(s.since) : ' · default')));
+    list.append(row);
+  }
+  const summary = $('email-summary'); summary.textContent = '';
+  for (const g of r.log) { const row = el('tr'); row.append(el('td', '', g.day), el('td', '', g.subject), el('td', '', String(g.sent)), el('td', '', String(g.not_sent))); summary.append(row); }
+  if (!r.log.length) { const row = el('tr'), cell = el('td', 'meta', 'No emails in the last 30 days.'); cell.colSpan = 4; row.append(cell); summary.append(row); }
+}
+async function flipSwitch(s) {
+  const on = !s.on;
+  const reach = s.kind === 'update_released' ? 'about ' + people(s.would_send) + ' for each new version, starting with the version AFTER the one out now'
+    : 'about ' + people(s.would_send) + ' a month (based on the last 30 days)';
+  if (!confirm(on ? 'Turn on "' + s.label + '"?\n\nNothing old is sent: it starts with new events from now on.\nIt would send to ' + reach + '.' : 'Turn off "' + s.label + '"?')) return;
+  try { notice((await api('/api/owner/email-switches', 'POST', {kind: s.kind, on})).message); } catch (error) { notice(error.message); }
+  loadSwitches().catch(error => notice(error.message));
+}
+let updatePreview = null;
+$('update-send-open').onclick = async () => {
+  try { updatePreview = await api('/api/owner/update-emails/preview'); } catch (error) { return notice(error.message); }
+  $('update-count').textContent = 'AVARA ' + (updatePreview.version || '?') + ': ' + people(updatePreview.would_send) + ' would get it now (already emailed: '
+    + updatePreview.emailed + '). Nobody gets it twice.' + (updatePreview.would_send ? '' : ' There is nobody left to send it to.');
+  $('update-subject').value = updatePreview.subject; $('update-body').value = updatePreview.body;
+  $('update-confirm').disabled = !updatePreview.would_send;
+  $('update-dialog').showModal();
+};
+$('update-confirm').onclick = async () => {
+  $('update-confirm').disabled = true;
+  try {
+    await api('/api/owner/update-emails/send', 'POST', {version: updatePreview.version, confirm: updatePreview.confirm});
+    notice('Sending the update email to ' + people(updatePreview.would_send) + '. Refresh the Email log to watch it.');
+  } catch (error) { notice(error.message); }
+  $('update-dialog').close();
+};
+$('update-cancel').onclick = () => $('update-dialog').close();
 async function loadEmails() {
+  if (!emailBin) loadSwitches().catch(error => notice(error.message));
   try {
     const result = await api('/api/owner/emails?bin=' + emailBin);
     $('email-config').textContent = emailBin ? 'Bin: emails you removed. Restore them, or empty the bin to delete failed ones for good.'

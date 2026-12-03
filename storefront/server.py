@@ -1138,14 +1138,22 @@ def _send_order_email(order_id, name, email, plan, addon, transport, platform='w
         smtp.login(str(msg['From']), ''.join(os.environ['AVARA_STORE_SMTP_PASSWORD'].split()))
         smtp.send_message(msg)
 
+class _SwitchedOff(Exception):
+    """The owner switched this email off (owner page › Emails)."""
+
+
 def _deliver_order_email(order_id, name, email, plan, addon, transport, platform='windows'):
     status = 'unconfirmed'
     try:
+        if not switch_state('legacy_order')['on']:
+            raise _SwitchedOff
         _send_order_email(order_id, name, email, plan, addon, transport, platform)
         status = 'accepted'
     except HTTPError as exc:
         status = 'failed' if 400 <= exc.code < 500 else 'unconfirmed'
         logger.warning('Order %s email provider HTTP %s', order_id, exc.code)
+    except _SwitchedOff:
+        status = 'off'
     except (OSError, ValueError) as exc:
         logger.warning('Order %s email unconfirmed (%s)', order_id, type(exc).__name__)
     with db() as con:
@@ -1192,11 +1200,15 @@ def _send_ready_email(order_id, name, email, plan, public_url, transport):
 def _deliver_ready_email(order_id, name, email, plan, public_url, transport):
     status = 'unconfirmed'
     try:
+        if not switch_state('legacy_order')['on']:
+            raise _SwitchedOff
         _send_ready_email(order_id, name, email, plan, public_url, transport)
         status = 'accepted'
     except HTTPError as exc:
         status = 'failed' if 400 <= exc.code < 500 else 'unconfirmed'
         logger.warning('Order %s delivery email provider HTTP %s', order_id, exc.code)
+    except _SwitchedOff:
+        status = 'off'
     except (OSError, ValueError) as exc:
         logger.warning('Order %s delivery email unconfirmed (%s)', order_id, type(exc).__name__)
     with db() as con:
@@ -1909,6 +1921,64 @@ def customer_email_body(kind: str, name: str, details: dict) -> str:
     return f'Hello {name},\n\n{body}\n\nAVARA'
 
 
+# Owner page › Emails: one switch per automatic email. Stored as audit_log rows (action 'email_switch', newest row per
+# email wins), so every change is audited and no new table is needed. No row = the default, which is how the website
+# behaved before switches existed (with AVARA_UPDATE_EMAILS=off on Render). Emails the owner writes are not switched.
+EMAIL_SWITCHES = {  # kind: (group, label, on by default, held back by AVARA_UPDATE_EMAILS=off)
+    'update_released': ('Updates', 'New AVARA version is out', False, True),
+    'setup_guide': ('Setup', 'Setup guide, right after a download', True, False),
+    'setup_followup': ('Setup', '"Stuck installing?" follow-up, a day after the guide', False, True),
+    'trial_welcome': ('Free week', 'Free week started', True, False),
+    'trial_reminder': ('Free week', 'Free week ends tomorrow', False, True),
+    'order_received': ('Orders and plans', 'Order received (with the order code)', True, False),
+    'approved': ('Orders and plans', 'Order approved', True, False),
+    'on_hold': ('Orders and plans', 'Order on hold', True, False),
+    'rejected': ('Orders and plans', 'Order cancelled', True, False),
+    'paused': ('Orders and plans', 'Plan paused', True, False),
+    'resumed': ('Orders and plans', 'Plan active again', True, False),
+    'cancelled': ('Orders and plans', 'Plan cancelled', True, False),
+    'plan_changed': ('Orders and plans', 'Plan changed', True, False),
+    'extended': ('Orders and plans', 'Plan extended', True, False),
+    'owner_new_order': ('To the owners', 'New order alert', True, False),
+    'crash_report': ('To the owners', 'Crash report a customer sent', True, False),
+    'legacy_order': ('Old website checkout', 'Old cash-order emails (the old order form, no longer linked)', True, False),
+}
+
+
+def master_emails_off() -> bool:
+    """AVARA_UPDATE_EMAILS=off on Render: the automatic batch emails stay off whatever the switches say."""
+    return os.getenv('AVARA_UPDATE_EMAILS', 'on').strip().lower() == 'off'
+
+
+def email_switches(con) -> dict:
+    """{kind: {'on', 'since', 'baseline', 'default'}} for every switch."""
+    found = {}
+    for target, detail, at in con.execute(
+            "SELECT target, detail, at FROM audit_log WHERE action='email_switch' ORDER BY id DESC").fetchall():
+        kind = str(target or '').removeprefix('email:')
+        if kind in EMAIL_SWITCHES and kind not in found:
+            try:
+                info = detail if isinstance(detail, dict) else json.loads(detail or '{}')
+            except (TypeError, ValueError):
+                continue
+            found[kind] = {'on': bool(info.get('on')), 'since': int(at), 'baseline': info.get('baseline'), 'default': False}
+    return {kind: found.get(kind) or {'on': spec[2], 'since': 0, 'baseline': None, 'default': True}
+            for kind, spec in EMAIL_SWITCHES.items()}
+
+
+def switch_state(kind: str) -> dict:
+    """One switch, with 'on' already False when the master override holds it back. If the switches can't be read,
+    the email does what it did before switches existed (its default); batch emails then stay off."""
+    default = {'on': EMAIL_SWITCHES[kind][2], 'since': 0, 'baseline': None}
+    try:
+        with db() as con:
+            state = email_switches(con)[kind] if licensing_ready(con) else default
+    except Exception as exc:
+        logger.warning('Email switches unreadable (%s): %s uses its default', type(exc).__name__, kind)
+        state = default  # batch emails default to off
+    return {**state, 'on': state['on'] and not (EMAIL_SWITCHES[kind][3] and master_emails_off())}
+
+
 def queue_customer_email(background_tasks, contact, kind: str, details: dict | None = None, subject=None, body=None, ref=None):
     """Send an email to the customer after the response, and record the result in email_log."""
     if not contact or background_tasks is None:
@@ -1965,7 +2035,9 @@ def _send_text_email(to_email: str, subject: str, body: str, transport: str):
 
 def _deliver_customer_email(user_id, to_email, kind, subject, body, ref):
     transport, status, error = email_transport(), 'sent', None
-    if deleted_placeholder(to_email):
+    if kind in EMAIL_SWITCHES and kind != 'update_released' and not switch_state(kind)['on']:
+        status, error = 'off', 'Switched off on the owner page (Emails).'  # update emails check their switch themselves
+    elif deleted_placeholder(to_email):
         status, error = 'skipped', 'The account was deleted.'
     elif not transport:
         status, error = 'not_configured', 'Set BREVO_API_KEY (free, no domain needed) or RESEND_API_KEY on Render to send emails.'
@@ -2437,15 +2509,18 @@ def free_week_reminder_body(name: str, expires: int) -> str:
 def send_free_week_reminders(now=None) -> int:
     """One reminder per free week, about a day before it ends (the loop runs every 6 hours)."""
     now = int(now or time.time())
+    switch = switch_state('trial_reminder')
+    if not switch['on']:
+        return 0
     with db() as con:
         if not licensing_ready(con):
             return 0
         due = con.execute(
             "SELECT e.installation_id, e.expires_at, u.id, u.name, u.email FROM entitlements e "
             "JOIN app_installations a ON a.id=e.installation_id JOIN users u ON u.id=a.user_id "
-            "WHERE e.plan_id='free_week' AND e.state='active' AND e.expires_at>? AND e.expires_at<=? "
+            "WHERE e.plan_id='free_week' AND e.state='active' AND e.expires_at>? AND e.expires_at<=? AND e.starts_at>=? "
             "AND NOT EXISTS (SELECT 1 FROM email_log l WHERE l.kind='trial_reminder' AND l.ref='trial:' || e.installation_id)",
-            (now, now + 30 * 3600)).fetchall()
+            (now, now + 30 * 3600, switch['since'])).fetchall()  # no backlog: only weeks started after switch-on
     for inst_id, expires, user_id, name, email in due:
         _deliver_customer_email(user_id, email, 'trial_reminder', 'Your free week of AVARA ends tomorrow',
                                 free_week_reminder_body(name, expires), f'trial:{inst_id}')
@@ -3584,6 +3659,77 @@ def public_download(platform: str, request: Request, background_tasks: Backgroun
     )
 
 
+# ------------------------------------------------------------------ in-app updates (1.2.8)
+# The app asks for the newest version of ITS edition and platform; only installations signed in to an account get an
+# answer. Everything comes from the same release list (universal-installers.json): customer releases are its
+# "platforms", AVARA Test releases its optional "test" block. Each platform entry carries the owner's offline
+# signature (packaging/sign_release.py); this server only passes it along and can't make one. Owner editions update
+# by hand and never ask. The file itself comes straight from GitHub's short-lived signed link, as on the website.
+class UpdateRequest(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+    edition: str = Field(pattern=r'^(customer|test)$')
+    platform: str = Field(pattern=r'^(windows|mac-arm64)$')
+    app_version: str = Field(default='', max_length=40, pattern=r'^[0-9A-Za-z.+_-]*$')
+
+
+def update_release(edition: str, platform: str):
+    """(release entry, notes) for an edition + platform, or (None, []) when there is nothing signed to offer."""
+    feed = UNIVERSAL_RELEASE if edition == 'customer' else UNIVERSAL_RELEASE.get('test') or {}
+    if not (public_downloads_enabled() if edition == 'customer' else feed.get('enabled')):
+        return None, []
+    entry = (feed.get('platforms') or {}).get(platform) or {}
+    if not entry.get('enabled', True) or not entry.get('signature') or entry.get('edition', 'customer') != edition:
+        return None, []
+    notes = entry.get('notes') or feed.get('notes') or []
+    return entry, [str(line)[:300] for line in notes if str(line).strip()][:12]
+
+
+def _update_account(data: UpdateRequest, request: Request):
+    """The signed-in account of this installation (None if it isn't signed in), with per-installation limits."""
+    inst_id = licensing.installation_id(data.token)
+    rate_limit(f'update-ip:{client_ip(request)}', 240, 3600)
+    rate_limit(f'update-installation:{inst_id}', 60, 3600)
+    with db() as con:
+        require_licensing(con)
+        return installation_account(con, inst_id)
+
+
+@app.post('/api/v2/update/check')
+def update_check(data: UpdateRequest, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    if not _update_account(data, request):
+        return {'status': 'signin'}
+    entry, notes = update_release(data.edition, data.platform)
+    if not entry:
+        return {'status': 'none'}
+    return {'status': 'ok', 'edition': data.edition, 'platform': data.platform,
+            'version': str(entry.get('version') or UNIVERSAL_RELEASE.get('version') or ''), 'notes': notes,
+            **{key: entry.get(key) for key in ('filename', 'size', 'sha256', 'signature')}}
+
+
+class UpdateLinkRequest(UpdateRequest):
+    version: str = Field(pattern=r'^\d{1,4}\.\d{1,4}\.\d{1,4}$')
+
+
+@app.post('/api/v2/update/link')
+def update_link(data: UpdateLinkRequest, request: Request, response: Response):
+    """A fresh GitHub signed link for the update file (asked again on every resume: the links expire)."""
+    response.headers['Cache-Control'] = 'no-store'
+    if not _update_account(data, request):
+        raise HTTPException(401, 'Sign in to AVARA to get updates.')
+    rate_limit(f'update-link:{licensing.installation_id(data.token)}', 30, 86400)
+    entry, _ = update_release(data.edition, data.platform)
+    if not entry or str(entry.get('version')) != data.version:
+        raise HTTPException(404, 'That update is no longer offered.')
+    if download_source() != 'github':  # the Supabase fallback streams through Render: website downloads only
+        raise HTTPException(503, 'Updates are paused right now. Try again later.')
+    asset_id = github_asset_id(entry)
+    outcome, link = github_download_link(asset_id) if asset_id else ('unavailable', None)
+    if outcome != 'redirect':
+        raise HTTPException(503, 'The update download is busy. AVARA will try again.')
+    return {'url': link}
+
+
 # ------------------------------------------------------------------ "a new AVARA is out" emails
 # When the website starts with a newer released version than the last one announced, every customer account gets ONE
 # email about it. email_log (kind 'update_released', ref 'version:<v>') remembers who already got it, so restarts never
@@ -3747,16 +3893,19 @@ def send_setup_guide(user_id: int, platform: str, filename: str) -> str:
 def send_setup_followups(now=None, limit: int = 100) -> dict:
     """One "Stuck installing?" email for accounts that got a setup guide 24 h+ ago but still have no linked PC."""
     now = int(now or time.time())
+    switch = switch_state('setup_followup')
+    if not switch['on']:
+        return {'sent': 0, 'reason': 'switched off'}
     with db() as con:
         if not licensing_ready(con):
             return {'sent': 0, 'reason': 'database not ready'}
         rows = con.execute(
             "SELECT u.id, u.name, u.email FROM users u WHERE "
-            "EXISTS (SELECT 1 FROM email_log g WHERE g.user_id=u.id AND g.kind=? AND g.status='sent' AND g.at<=?) "
+            "EXISTS (SELECT 1 FROM email_log g WHERE g.user_id=u.id AND g.kind=? AND g.status='sent' AND g.at<=? AND g.at>=?) "
             "AND NOT EXISTS (SELECT 1 FROM app_installations i WHERE i.user_id=u.id) "
             "AND NOT EXISTS (SELECT 1 FROM email_log f WHERE f.user_id=u.id AND f.kind=? AND f.status='sent') "
             "ORDER BY u.id LIMIT ?",
-            (SETUP_GUIDE_KIND, now - SETUP_FOLLOWUP_AFTER, SETUP_FOLLOWUP_KIND, limit)).fetchall()
+            (SETUP_GUIDE_KIND, now - SETUP_FOLLOWUP_AFTER, switch['since'], SETUP_FOLLOWUP_KIND, limit)).fetchall()  # no backlog
     for user_id, name, email in rows:
         subject, body = setup_followup_email(name)
         _deliver_customer_email(user_id, email, SETUP_FOLLOWUP_KIND, subject, body, 'account')
@@ -3770,11 +3919,31 @@ def record_new_account(con, user_id: int, ip=None) -> None:
           {'release': str(UNIVERSAL_RELEASE.get('version') or '')}, ip)
 
 
-def send_update_announcements(now=None, sleep=time.sleep) -> dict:
-    """Email every customer once about the current release. Safe to call any number of times."""
+def _update_pending(con, version: str) -> list:
+    """(user_id, name, email) of customers still to get the email for this version: not yet sent, not deleted, and
+    not people who signed up on this version (they already have it)."""
+    done = {row[0].lower() for row in con.execute(
+        "SELECT to_email FROM email_log WHERE kind='update_released' AND ref=? AND status='sent'", (f'version:{version}',))}
+    customers = [tuple(row) for row in con.execute('SELECT id, name, email FROM users WHERE email NOT LIKE ? ORDER BY id',
+                                                   ('%@' + DELETED_EMAIL_DOMAIN,))]
+    joined_on_this_version = {str(row[0]) for row in con.execute(
+        "SELECT target FROM audit_log WHERE action='account_created' AND detail=?",
+        (json.dumps({'release': version}, sort_keys=True),))}
+    return [c for c in customers if c[2] and c[2].lower() not in done and f'user:{c[0]}' not in joined_on_this_version]
+
+
+def send_update_announcements(now=None, sleep=time.sleep, force=False) -> dict:
+    """Email every customer once about the current release. Safe to call any number of times.
+    Automatic only when the owner page's "New version" switch is on (since 1.2.8 the app's own banner tells users), and
+    then only for versions released after the switch went on; AVARA_UPDATE_EMAILS=off always wins. The owner sends it
+    by hand with force=True (owner page "Send update email now", packaging/update_email.py)."""
     version = str(UNIVERSAL_RELEASE.get('version') or '')
-    if os.getenv('AVARA_UPDATE_EMAILS', 'on').strip().lower() == 'off':
-        return {'sent': 0, 'reason': 'switched off'}
+    if not force:
+        switch = switch_state('update_released')
+        if master_emails_off() or not switch['on']:
+            return {'sent': 0, 'reason': 'switched off'}
+        if _version_key(version) <= _version_key(switch.get('baseline')):
+            return {'sent': 0, 'reason': 'released before the switch went on', 'version': version}
     if not version or not public_downloads_enabled() or _version_key(version) <= _version_key(UPDATE_EMAILS_AFTER):
         return {'sent': 0, 'reason': 'nothing new to announce', 'version': version}
     if not email_transport():
@@ -3784,15 +3953,9 @@ def send_update_announcements(now=None, sleep=time.sleep) -> dict:
     with db() as con:
         if not licensing_ready(con):
             return {'sent': 0, 'reason': 'database not ready'}
-        done = {row[0].lower() for row in con.execute(
-            "SELECT to_email FROM email_log WHERE kind='update_released' AND ref=? AND status='sent'", (ref,))}
         sent_today = con.execute("SELECT COUNT(*) FROM email_log WHERE kind='update_released' AND status='sent' AND at>?",
                                  (now - 86400,)).fetchone()[0]
-        customers = [tuple(row) for row in con.execute('SELECT id, name, email FROM users WHERE email NOT LIKE ? ORDER BY id', ('%@' + DELETED_EMAIL_DOMAIN,))]
-        joined_on_this_version = {str(row[0]) for row in con.execute(
-            "SELECT target FROM audit_log WHERE action='account_created' AND detail=?",
-            (json.dumps({'release': version}, sort_keys=True),))}
-    pending = [c for c in customers if c[2] and c[2].lower() not in done and f'user:{c[0]}' not in joined_on_this_version]
+        pending = _update_pending(con, version)
     budget = max(0, UPDATE_EMAIL_DAILY_LIMIT - int(sent_today))
     notes = UNIVERSAL_RELEASE.get('notes') or []
     email_info = UNIVERSAL_RELEASE.get('email') if isinstance(UNIVERSAL_RELEASE.get('email'), dict) else None
@@ -3838,6 +4001,136 @@ def owner_update_emails(request: Request):
         customers = con.execute('SELECT COUNT(*) FROM users WHERE email NOT LIKE ?', ('%@' + DELETED_EMAIL_DOMAIN,)).fetchone()[0]
     return {'version': version, 'emailed': sent, 'customers': customers,
             'announces_versions_after': UPDATE_EMAILS_AFTER}
+
+
+def _update_email_now() -> tuple[str, str, str]:
+    """(version, subject, body) of the update email for the current release, as customers would get it."""
+    version = str(UNIVERSAL_RELEASE.get('version') or '')
+    notes = UNIVERSAL_RELEASE.get('notes') or []
+    email_info = UNIVERSAL_RELEASE.get('email') if isinstance(UNIVERSAL_RELEASE.get('email'), dict) else None
+    return version, update_email_parts(version, notes, email_info)[0], update_email_body('', version, notes, email_info)
+
+
+def _update_email_confirm(version: str, subject: str, body: str) -> str:
+    """Proof the owner saw exactly this email: Send needs it, and it changes if the email changes."""
+    return hmac.new(owner_key().encode(), f'{version}\n{subject}\n{body}'.encode(), hashlib.sha256).hexdigest()[:24]
+
+
+@app.get('/api/owner/update-emails/preview')
+def owner_update_email_preview(request: Request):
+    """The "new AVARA is out" email exactly as customers would get it (name shown as "there"), before sending, with
+    how many people would get it now (nobody gets it twice)."""
+    owner_session(request)
+    version, subject, body = _update_email_now()
+    with db() as con:
+        require_licensing(con)
+        waiting = len(_update_pending(con, version)) if version else 0
+    return {**owner_update_emails(request), 'subject': subject, 'body': body, 'would_send': waiting,
+            'confirm': _update_email_confirm(version, subject, body), 'master_off': master_emails_off()}
+
+
+class UpdateEmailSend(BaseModel):
+    version: str = Field(pattern=r'^\d{1,4}\.\d{1,4}\.\d{1,4}$')
+    confirm: str = Field(default='', max_length=64)
+
+
+@app.post('/api/owner/update-emails/send')
+def owner_update_email_send(data: UpdateEmailSend, request: Request):
+    """Send the release email now (the owner pressed Confirm). Needs the preview's confirm code, so only the exact email
+    the owner looked at goes out; nobody gets it twice (email_log), and the daily limit still applies. A manual send
+    is the owner's own decision: the automatic switch and AVARA_UPDATE_EMAILS don't stop it."""
+    actor = owner_session(request)
+    version, subject, body = _update_email_now()
+    if data.version != version:
+        raise HTTPException(409, f'The website is on {version or "no version"}, not {data.version}. Nothing was sent.')
+    if not data.confirm:
+        raise HTTPException(400, 'Look at the email first, then press Confirm. Nothing was sent.')
+    if not hmac.compare_digest(data.confirm, _update_email_confirm(version, subject, body)):
+        raise HTTPException(409, 'The email changed since you looked at it. Look again, then confirm. Nothing was sent.')
+    if not _update_send_lock.acquire(blocking=False):  # a second click while the first send runs would email twice
+        raise HTTPException(409, 'The update email is already being sent. Nothing extra was sent.')
+    record(actor, 'update_emails_sent_by_owner', f'version:{version}', None, client_ip(request))
+    threading.Thread(target=_send_update_now, name='avara-update-emails-now', daemon=True).start()
+    return {'ok': True, 'version': version}
+
+
+_update_send_lock = threading.Lock()
+
+
+def _send_update_now():
+    try:
+        send_update_announcements(force=True)
+    except Exception as exc:
+        logger.warning('Update emails (sent by the owner) failed (%s)', type(exc).__name__)
+    finally:
+        _update_send_lock.release()
+
+
+def _would_send(con, kind: str, now: int) -> int:
+    """Roughly how many people this email reaches: per new version for update emails, else per 30 days."""
+    month = now - 30 * 86400
+    if kind == 'update_released':
+        return con.execute('SELECT COUNT(*) FROM users WHERE email NOT LIKE ?', ('%@' + DELETED_EMAIL_DOMAIN,)).fetchone()[0]
+    if kind == 'trial_reminder':
+        return con.execute("SELECT COUNT(*) FROM entitlements WHERE plan_id='free_week' AND starts_at>?", (month,)).fetchone()[0]
+    if kind == 'setup_followup':
+        return con.execute("SELECT COUNT(DISTINCT g.user_id) FROM email_log g WHERE g.kind=? AND g.status='sent' AND g.at>? "
+                           'AND NOT EXISTS (SELECT 1 FROM app_installations i WHERE i.user_id=g.user_id)',
+                           (SETUP_GUIDE_KIND, month)).fetchone()[0]
+    return con.execute('SELECT COUNT(DISTINCT to_email) FROM email_log WHERE kind=? AND at>?',
+                       ('owner_new_order' if kind == 'legacy_order' else kind, month)).fetchone()[0]
+
+
+def _email_log_summary(con, now: int) -> list:
+    """What went out in the last 30 days, per day and email: how many sent / not sent. No addresses, no bodies."""
+    groups = {}
+    for at, kind, subject, status in con.execute(
+            'SELECT at, kind, subject, status FROM email_log WHERE at>? ORDER BY id DESC LIMIT 5000', (now - 30 * 86400,)):
+        key = (time.strftime('%Y-%m-%d', time.gmtime(int(at) + 19800)), kind, subject)  # India time
+        group = groups.setdefault(key, {'day': key[0], 'kind': kind, 'subject': subject, 'sent': 0, 'not_sent': 0, 'last': at})
+        group['sent' if status == 'sent' else 'not_sent'] += 1
+    return list(groups.values())[:80]
+
+
+@app.get('/api/owner/email-switches')
+def owner_email_switches(request: Request, response: Response):
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    now, master = int(time.time()), master_emails_off()
+    with db() as con:
+        require_licensing(con)
+        states = email_switches(con)
+        switches = [{'kind': kind, 'group': spec[0], 'label': spec[1], 'on': states[kind]['on'],
+                     'held_by_master': bool(spec[3] and master and states[kind]['on']),
+                     'sending': states[kind]['on'] and not (spec[3] and master), 'default': states[kind]['default'],
+                     'since': states[kind]['since'] or None, 'would_send': _would_send(con, kind, now)}
+                    for kind, spec in EMAIL_SWITCHES.items()]
+        log = _email_log_summary(con, now)
+    return {'master_off': master, 'switches': switches, 'log': log, 'configured': bool(email_transport()),
+            'version': str(UNIVERSAL_RELEASE.get('version') or '')}
+
+
+class EmailSwitch(BaseModel):
+    kind: str = Field(min_length=1, max_length=40)
+    on: bool
+
+
+@app.post('/api/owner/email-switches')
+def owner_set_email_switch(data: EmailSwitch, request: Request):
+    """Turn one automatic email on or off. On = only for new events from now on (never old ones). Audited."""
+    actor = owner_session(request)
+    if data.kind not in EMAIL_SWITCHES:
+        raise HTTPException(404, 'There is no such email.')
+    with db() as con:
+        require_licensing(con)
+        if email_switches(con)[data.kind]['on'] != data.on:
+            # Update emails remember the version that was out at switch-on: only LATER versions are announced.
+            detail = {'on': data.on, **({'baseline': str(UNIVERSAL_RELEASE.get('version') or '')}
+                                       if data.on and data.kind == 'update_released' else {})}
+            audit(con, actor, 'email_switch', f'email:{data.kind}', detail, client_ip(request))
+    label = EMAIL_SWITCHES[data.kind][1]
+    return {'ok': True, 'kind': data.kind, 'on': data.on,
+            'message': f'"{label}" is now {"on: only for new events from now on" if data.on else "off"}.'}
 
 
 # ------------------------------------------------------------------ crash reports from the app (user pressed "Send report")

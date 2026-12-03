@@ -140,7 +140,10 @@ def normalise_passphrase(text: str) -> str:
     return ' '.join((text or '').split())
 
 
-def seed_from_passphrase(text: str) -> bytes:
+RELEASE_PASSPHRASE_SALT = b'avara-release-signing-passphrase-v1'   # updates: never the same key as tickets
+
+
+def seed_from_passphrase(text: str, salt: bytes = _PASSPHRASE_SALT) -> bytes:
     """Turn the owner's own secret passphrase into the 32-byte Ed25519 seed.
 
     scrypt with a high cost makes every guess slow, because the matching public key ships
@@ -150,7 +153,7 @@ def seed_from_passphrase(text: str) -> bytes:
     if len(phrase) < PASSPHRASE_MIN_CHARS or len(phrase.split(' ')) < PASSPHRASE_MIN_WORDS:
         raise ValueError(f'The signing passphrase must be at least {PASSPHRASE_MIN_CHARS} characters '
                          f'and {PASSPHRASE_MIN_WORDS} words.')
-    return hashlib.scrypt(phrase.encode('utf-8'), salt=_PASSPHRASE_SALT, n=2 ** 17, r=8, p=1,
+    return hashlib.scrypt(phrase.encode('utf-8'), salt=salt, n=2 ** 17, r=8, p=1,
                           maxmem=256 * 1024 * 1024, dklen=32)
 
 
