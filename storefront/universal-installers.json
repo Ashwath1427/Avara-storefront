@@ -1,138 +1,97 @@
 {
   "enabled": true,
-  "version": "1.2.7",
+  "version": "1.2.8",
   "platforms": {
     "windows": {
       "enabled": true,
-      "version": "1.2.7",
-      "filename": "AVARA-1.2.7-windows-setup.exe",
-      "size": 152203912,
-      "sha256": "51d3773be5c62306ca86acec3b187ca42d84c03b5f6abccc7ffa51cfee205c2a",
+      "version": "1.2.8",
+      "filename": "AVARA-1.2.8-windows-setup.exe",
+      "size": 160030079,
+      "sha256": "7320d5a562310e8a72d78cedea396506d2cbb7fe420b5b23f4d09a59ca03f543",
       "parts": [
         {
-          "name": "AVARA-1.2.7-windows-setup.exe.part01",
+          "name": "AVARA-1.2.8-windows-setup.exe.part01",
           "size": 41943040,
-          "sha256": "54c53649387f123085125077fd419f551fe3db9859ecde7e281cf4efe0a36f94"
+          "sha256": "f371bbbb5475e677a05c0e67fa6ddcdb7985c2ac3b2a8407266236ee4ad9a3a0"
         },
         {
-          "name": "AVARA-1.2.7-windows-setup.exe.part02",
+          "name": "AVARA-1.2.8-windows-setup.exe.part02",
           "size": 41943040,
-          "sha256": "b62f8a7eaa494fc3123215df173f7e385022532e28bd5d86c34e5e927ba80a2e"
+          "sha256": "5c19231f9e209cc8768c1e044a11205b7dc92c6b7b6fd66c11e509b3117357ed"
         },
         {
-          "name": "AVARA-1.2.7-windows-setup.exe.part03",
+          "name": "AVARA-1.2.8-windows-setup.exe.part03",
           "size": 41943040,
-          "sha256": "de921f5d7191db9b32612436cce7d2e152db61a7d1ab3d7dff5300e5c960f8e2"
+          "sha256": "d177e3bad5448b1f716ba89412ce103545b38bafe8a92f310534ea9f77704722"
         },
         {
-          "name": "AVARA-1.2.7-windows-setup.exe.part04",
-          "size": 26374792,
-          "sha256": "9affb7d7d75ba644039d7e5e66a971e9d34be42f4411eedef108d0ad1407ee59"
+          "name": "AVARA-1.2.8-windows-setup.exe.part04",
+          "size": 34200959,
+          "sha256": "5921a3cc13d4e4df80efb1366f2a153b21f4549ab525e9185f9583908fbfd254"
         }
       ],
       "github": {
-        "tag": "v1.2.7",
-        "asset": "AVARA-1.2.7-windows-setup.exe"
+        "tag": "v1.2.8",
+        "asset": "AVARA-1.2.8-windows-setup.exe"
       },
-      "requirement": "Windows 10 or 11 (64-bit)"
+      "requirement": "Windows 10 or 11 (64-bit)",
+      "edition": "customer",
+      "signature": "AYovdHVhW-juLm73HCMtcFQnsmpGMeRGLOvYgvDfdxDqnG_abnUufhNF0TcSVAyuqxzRe_WTbLdj4uesJuE8Cw"
     },
     "mac-arm64": {
       "enabled": true,
-      "version": "1.2.7",
-      "filename": "AVARA-1.2.7-mac-arm64.dmg",
-      "size": 227779513,
-      "sha256": "2b292be74ab3ee2760a0c1022e8b7ac13c81426c68e1e55548ac98a7e9939709",
+      "version": "1.2.8",
+      "filename": "AVARA-1.2.8-mac-arm64.dmg",
+      "size": 233368091,
+      "sha256": "09e36142565f2bb617f5493e1dd66f96976b77e1b2595ab9e0b0397291e2c9c8",
       "parts": [
         {
-          "name": "AVARA-1.2.7-mac-arm64.dmg.part01",
+          "name": "AVARA-1.2.8-mac-arm64.dmg.part01",
           "size": 41943040,
-          "sha256": "d0e3a4ac4eac4c78af5032a1aa5e32330a7bfb8c8fe12b502d6c20a49eb6ce82"
+          "sha256": "788f27f81f10416d44aba8d0b9f252d1a04571ca043b14f8639c49ff01434ccd"
         },
         {
-          "name": "AVARA-1.2.7-mac-arm64.dmg.part02",
+          "name": "AVARA-1.2.8-mac-arm64.dmg.part02",
           "size": 41943040,
-          "sha256": "a397075304a496c64a9aa7ab1b799abace21588167a78907a118399e3823f477"
+          "sha256": "0df1dffd2566bed506546ab7472de21d4b26caede2486ea3802e2620dfedcc58"
         },
         {
-          "name": "AVARA-1.2.7-mac-arm64.dmg.part03",
+          "name": "AVARA-1.2.8-mac-arm64.dmg.part03",
           "size": 41943040,
-          "sha256": "006f7cd4fb6ee66374014fd4bb33e29ed3badc56d4aa6d8b4a6f12acc9a0c65b"
+          "sha256": "9a5265b5e4f04d7422a61a5f165b6bb3cc04119fef9fc9d45a3f62b2b5040d0d"
         },
         {
-          "name": "AVARA-1.2.7-mac-arm64.dmg.part04",
+          "name": "AVARA-1.2.8-mac-arm64.dmg.part04",
           "size": 41943040,
-          "sha256": "d97bda1826d355ad4a648479073320130b3b8fb41496c784caa1d2e0cd09b543"
+          "sha256": "a96cc2639f275f0526c63eb9990d29f84c55ec761a9ab2fc4370148b535201a8"
         },
         {
-          "name": "AVARA-1.2.7-mac-arm64.dmg.part05",
+          "name": "AVARA-1.2.8-mac-arm64.dmg.part05",
           "size": 41943040,
-          "sha256": "b1ede31f8c14eb1d3372a9a2b6d90560a7a25ae586c4200e381ebbafd855ba21"
+          "sha256": "134878867c3a47f2fb318deabe0232cab069f0a8ff56b02b07f53af0f35d4eb9"
         },
         {
-          "name": "AVARA-1.2.7-mac-arm64.dmg.part06",
-          "size": 18064313,
-          "sha256": "2a9c6149555444fc99dcb4429277392c98899dc16cab0d8009be3b5192d933be"
+          "name": "AVARA-1.2.8-mac-arm64.dmg.part06",
+          "size": 23652891,
+          "sha256": "b2b7749b880a8b4f165f25de9c5759498d3a5b6a00a895584dc3942a62c0b560"
         }
       ],
       "github": {
-        "tag": "v1.2.7",
-        "asset": "AVARA-1.2.7-mac-arm64.dmg"
+        "tag": "v1.2.8",
+        "asset": "AVARA-1.2.8-mac-arm64.dmg"
       },
-      "requirement": "Apple Silicon, macOS 14 or later"
+      "requirement": "Apple Silicon, macOS 14 or later",
+      "edition": "customer",
+      "signature": "qeESW3CnEBpn5ZoEI6aHk3GwlAnkc2Ita1ftj-DAsP49B43zd0deyfJlzkzGddAKeus7pdKWCUVwnNzj_GpABg"
     }
   },
   "notes": [
-    "Study, upgraded: a Study page for every file, with a 30-second overview and clear notes",
-    "Reminders that help you start: a heads-up before plan blocks and calendar events",
-    "Google Calendar, Drive and Gmail in one click",
-    "Focus sessions always start; \"type …\" types exactly your words",
-    "Try AVARA Basic free for one week"
-  ],
-  "email": {
-    "subject": "AVARA 1.2.7 is here: smarter Study, reminders that help you start, and Google in one click",
-    "intro": "AVARA 1.2.7 is out for Windows and Mac. Download it from your account page; your settings, notes and reminders stay just as they are.",
-    "urgent": false,
-    "sections": [
-      {
-        "title": "Study, upgraded",
-        "items": [
-          "Click any file in Saved materials for its own Study page: a 30-second overview and clear notes, with a Normal / Simpler switch",
-          "Save your notes in AVARA, or to your computer as PDF, Word or Markdown",
-          "Maths shows as real maths (x², 2/3, √), and Read aloud says it in words",
-          "Study plans always start from today"
-        ]
-      },
-      {
-        "title": "Reminders that help you start",
-        "items": [
-          "A heads-up a few minutes before each block of your day plan and each calendar event (AVARA and Google Calendar)",
-          "Then a card with Start now, Snooze 10 min or Skip, and a soft chime",
-          "\"Remind me at 5 to call mom\" is saved straight away, with an Undo",
-          "Tasks › Reminders shows Today, Upcoming and Done, and lets you edit, pause or delete"
-        ]
-      },
-      {
-        "title": "Google in one click",
-        "items": [
-          "Connect Google Calendar, Drive and Gmail in Settings, or just start using the feature; AVARA asks Google only for what you use",
-          "While AVARA is new, Google may show a \"Google hasn't verified this app\" screen. Click Advanced → Continue to AVARA — it's safe."
-        ]
-      },
-      {
-        "title": "Easier and steadier",
-        "items": [
-          "A shorter welcome that suggests the best free AI for your computer, including one that runs on your own PC",
-          "Focus sessions always start, and \"Block distracting sites\" just asks your permission",
-          "\"type …\" types exactly your words; voice keeps working after you stop a reply",
-          "Many smaller fixes to presentations, the calendar, timers and news"
-        ]
-      },
-      {
-        "title": "New here?",
-        "items": [
-          "Get one free week of AVARA Basic: install AVARA, sign in with your email and press Start my free week"
-        ]
-      }
-    ]
-  }
+    "Updates inside the app: AVARA tells you about new versions and installs them in one click, signed and checked",
+    "Study › Quiz: quiz yourself on any saved file, with shuffled answers and a maths check",
+    "Say it, it opens: \"make a quiz on my maths file\" opens Study on that file at once",
+    "Dynamic Island on or off: Settings › Appearance, or say \"turn off the island\"",
+    "\"Stop\" is always safe: it stops AVARA's task and never closes your apps",
+    "Websites: real content on every page, no duplicates, proper names",
+    "Websites, presentations and documents are also saved to Desktop › AVARA"
+  ]
 }
