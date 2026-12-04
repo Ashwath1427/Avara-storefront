@@ -3782,19 +3782,14 @@ def update_email_body(name: str, version: str, notes: list, email: dict | None =
                         for label, key in (("Windows", "windows"), ("Mac (Apple Silicon)", "mac-arm64")))
     return (f"Hi {name or 'there'},\n\n"
             f"{intro}\n\n" + act + body +
-            "How to update (about 2 minutes):\n"
+            "How to update (about 2 minutes). No need to uninstall anything:\n"
             "1. Close AVARA.\n"
-            "2. Delete the old AVARA. Windows: Settings → Apps → Installed apps → AVARA → Uninstall. "
-            "Mac: drag AVARA from Applications to the Bin.\n"
-            "3. Download the new AVARA and install it:\n" + downloads +
-            "4. Open AVARA. Your plan, settings, chats, API keys and connected accounts (Google Calendar, Gmail, "
-            "Spotify…) are all still there: they're saved on your computer, not inside the app, so deleting the old "
-            "AVARA never removes them. If AVARA asks you to sign in, use the same email and your plan comes back by "
-            "itself.\n\n"
-            "Please use the normal Uninstall above. \"Clean-up\" tools (like CCleaner, or Revo Uninstaller's "
-            "\"leftovers\" option) also wipe AVARA's data folder: your plan still comes back when you sign in with the "
-            "same email, but your settings, API keys and connected accounts would be lost unless you made a backup "
-            "first (see below).\n\n"
+            "2. Download the new AVARA:\n" + downloads +
+            "3. Windows: run the new installer. It updates over the old AVARA.\n"
+            "   Mac: open the DMG, drag AVARA to Applications and choose Replace.\n"
+            "4. Open AVARA. Your notes, files, reminders and settings stay, and so do your chats, API keys and "
+            "connected accounts (Google Calendar, Gmail, Spotify…). If AVARA asks you to sign in, use the same email "
+            "and your plan comes back by itself.\n\n"
             "Moving to a new computer? Take everything with you:\n"
             "1. In AVARA, open Settings → Backup, tick \"Also include my API keys and connected accounts\", choose a "
             "password and press Back up now. Copy the backup file to the new computer.\n"

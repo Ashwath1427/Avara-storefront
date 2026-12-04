@@ -93,5 +93,8 @@
     "\"Stop\" is always safe: it stops AVARA's task and never closes your apps",
     "Websites: real content on every page, no duplicates, proper names",
     "Websites, presentations and documents are also saved to Desktop › AVARA"
-  ]
+  ],
+  "email": {
+    "intro": "This is the last time you'll need to update by hand — from 1.2.8 on, AVARA updates itself with one click.\n\nA new version of AVARA is out: AVARA 1.2.8."
+  }
 }
