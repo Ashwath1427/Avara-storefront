@@ -1,42 +1,42 @@
 {
   "enabled": true,
-  "version": "1.2.8",
+  "version": "1.2.9",
   "platforms": {
     "windows": {
       "enabled": true,
-      "version": "1.2.8",
-      "filename": "AVARA-1.2.8-windows-setup.exe",
-      "size": 160030079,
-      "sha256": "7320d5a562310e8a72d78cedea396506d2cbb7fe420b5b23f4d09a59ca03f543",
+      "version": "1.2.9",
+      "filename": "AVARA-1.2.9-windows-setup.exe",
+      "size": 160841783,
+      "sha256": "e258a6bf6cba6cc75f06a7cf89ada9b756a54f8cea47f1de40ab787f204c4aec",
       "parts": [
         {
-          "name": "AVARA-1.2.8-windows-setup.exe.part01",
+          "name": "AVARA-1.2.9-windows-setup.exe.part01",
           "size": 41943040,
-          "sha256": "f371bbbb5475e677a05c0e67fa6ddcdb7985c2ac3b2a8407266236ee4ad9a3a0"
+          "sha256": "874375abb3f986e57462af84823791f30cfc349c4201443732a3316720a542bb"
         },
         {
-          "name": "AVARA-1.2.8-windows-setup.exe.part02",
+          "name": "AVARA-1.2.9-windows-setup.exe.part02",
           "size": 41943040,
-          "sha256": "5c19231f9e209cc8768c1e044a11205b7dc92c6b7b6fd66c11e509b3117357ed"
+          "sha256": "f1d3807bcc4fb56206d047afde04d9b37b3aaa706b8c420fc824c5c4f22b7e93"
         },
         {
-          "name": "AVARA-1.2.8-windows-setup.exe.part03",
+          "name": "AVARA-1.2.9-windows-setup.exe.part03",
           "size": 41943040,
-          "sha256": "d177e3bad5448b1f716ba89412ce103545b38bafe8a92f310534ea9f77704722"
+          "sha256": "f3102e36e3e03520a4a8a501b2fbccbd6a9acbc68d9f3d41fcac9630398ea74b"
         },
         {
-          "name": "AVARA-1.2.8-windows-setup.exe.part04",
-          "size": 34200959,
-          "sha256": "5921a3cc13d4e4df80efb1366f2a153b21f4549ab525e9185f9583908fbfd254"
+          "name": "AVARA-1.2.9-windows-setup.exe.part04",
+          "size": 35012663,
+          "sha256": "bd114a6826c917b99b311edcc5f11fa4c4b195312f8ec22e1938741ad730f56d"
         }
       ],
       "github": {
-        "tag": "v1.2.8",
-        "asset": "AVARA-1.2.8-windows-setup.exe"
+        "tag": "v1.2.9",
+        "asset": "AVARA-1.2.9-windows-setup.exe"
       },
       "requirement": "Windows 10 or 11 (64-bit)",
       "edition": "customer",
-      "signature": "AYovdHVhW-juLm73HCMtcFQnsmpGMeRGLOvYgvDfdxDqnG_abnUufhNF0TcSVAyuqxzRe_WTbLdj4uesJuE8Cw"
+      "signature": "PRJ9u_MO3JE3xUlw1t4t9fadVs7n6SE6C5Hgdg4rtf09g-Yj0--vud-zgkW9He8GcbpVw0P-DraUadgCBy35DA"
     },
     "mac-arm64": {
       "enabled": true,
@@ -86,15 +86,16 @@
     }
   },
   "notes": [
-    "Updates inside the app: AVARA tells you about new versions and installs them in one click, signed and checked",
-    "Study › Quiz: quiz yourself on any saved file, with shuffled answers and a maths check",
-    "Say it, it opens: \"make a quiz on my maths file\" opens Study on that file at once",
-    "Dynamic Island on or off: Settings › Appearance, or say \"turn off the island\"",
-    "\"Stop\" is always safe: it stops AVARA's task and never closes your apps",
-    "Websites: real content on every page, no duplicates, proper names",
-    "Websites, presentations and documents are also saved to Desktop › AVARA"
+    "Flashcards: turn any study file into flashcards that flip, and track what you know. Maths shows as proper formulas.",
+    "Ask about your files: ask a question about your study files and get an answer from them.",
+    "\"Look at my screen\": say it (or press Ctrl+Alt+Space) and AVARA reads what's in front of you and suggests one clear fix you can copy or insert.",
+    "Music for your day: your plan blocks get a mood. Press Start now and AVARA asks \"Play your Focus music?\". It plays only when you say yes, and pauses when the block ends.",
+    "A clearer Day Planner: each block is a card with its time, type and a Start now button, with a countdown.",
+    "Easier voice and typing commands: \"open a new tab\", \"close this tab\", and \"close Discord\" all work, with short answers like \"Closed.\" and clearer messages when something can't be done.",
+    "Safer website photos: pictures now match your business, and AVARA never uses photos of people for a shop site.",
+    "Backups are safer: one-click \"Back up now\" saves to Downloads, AVARA keeps its own automatic backups, and a restore always saves a safety copy first."
   ],
   "email": {
-    "intro": "This is the last time you'll need to update by hand — from 1.2.8 on, AVARA updates itself with one click.\n\nA new version of AVARA is out: AVARA 1.2.8."
+    "intro": "AVARA 1.2.9 is out. The one-click update in 1.2.8 doesn't work on every PC, so please install this one by hand: download it from the website and install it over your old version. From 1.2.9 on, AVARA updates itself with one click."
   }
 }
