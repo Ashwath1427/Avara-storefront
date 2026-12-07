@@ -249,6 +249,10 @@
     <section class="panel" data-panel="ai" hidden>
       <div class="row"><button class="btn secondary" id="ai-refresh" type="button">Refresh</button></div>
       <p id="ai-state" role="status"></p>
+      <h3>My computers (unlimited)</h3>
+      <p>In AVARA open Settings › AI &amp; voice, copy the ID shown under AVARA AI, and add it here once per computer.</p>
+      <div class="row"><input id="ai-computer-id" placeholder="ins_…" aria-label="Computer ID" maxlength="28"><input id="ai-computer-label" placeholder="Name, e.g. My laptop" aria-label="Computer name" maxlength="60"><button class="btn" id="ai-computer-add" type="button">Add my computer</button></div>
+      <div class="scroll"><table><thead><tr><th>Name</th><th>Computer ID</th><th></th></tr></thead><tbody id="ai-computers"></tbody></table></div>
       <h3>AI beta list</h3>
       <p>While the beta is on, only these accounts and unlimited ones can use AVARA AI. They keep their plan's weekly limit.</p>
       <div class="row"><input id="ai-beta-email" type="email" placeholder="Account email" aria-label="Account email for the beta" maxlength="254"><button class="btn" id="ai-beta-add" type="button">Add to beta</button></div>
@@ -701,6 +705,13 @@ async function loadAi() {
       + (result.ready ? '' : ' · database tables not added yet')
       + ' · this week: ' + result.messages + ' messages, ' + result.calls + ' model calls · limits: free week '
       + result.limits.free_week + ', Basic ' + result.limits.basic + ', Pro ' + result.limits.pro;
+    const computers = $('ai-computers'); computers.textContent = '';
+    for (const row of result.computers) {
+      const tr = document.createElement('tr');
+      tr.append(el('td', '', row.label), el('td', '', row.id));
+      const td = el('td', ''); td.append(button('Remove', 'secondary', () => setAiComputer(row.id, '', false))); tr.append(td);
+      computers.append(tr);
+    }
     for (const list of ['beta', 'unlimited']) {
       const rows = $('ai-' + list); rows.textContent = '';
       for (const row of result[list]) {
@@ -728,6 +739,15 @@ async function setAiList(list, email, add) {
 for (const list of ['beta', 'unlimited']) $('ai-' + list + '-add').onclick = async () => {
   const input = $('ai-' + list + '-email');
   try { await setAiList(list, input.value.trim(), true); input.value = ''; } catch (error) { notice(error.message); }
+};
+async function setAiComputer(installation_id, label, add) {
+  const result = await api('/api/owner/ai/computer', 'POST', {installation_id, label, add});
+  await loadAi();
+  notice(result.message);
+}
+$('ai-computer-add').onclick = async () => {
+  try { await setAiComputer($('ai-computer-id').value.trim(), $('ai-computer-label').value.trim(), true); $('ai-computer-id').value = ''; }
+  catch (error) { notice(error.message); }
 };
 $('ai-refresh').onclick = loadAi;
 

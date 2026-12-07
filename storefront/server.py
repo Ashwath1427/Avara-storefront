@@ -263,9 +263,7 @@ CREATE TABLE IF NOT EXISTS ai_turns (
   calls INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY(user_id, week, turn, part));
 CREATE TABLE IF NOT EXISTS ai_unlimited (user_id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_beta (user_id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS ai_verify (
-  user_id INTEGER PRIMARY KEY, code_hash TEXT, expires INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
-  verified_at INTEGER);
+CREATE TABLE IF NOT EXISTS ai_owner_computers (installation_id TEXT PRIMARY KEY, label TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rate_limits (
   bucket TEXT NOT NULL, window_start INTEGER NOT NULL, hits INTEGER NOT NULL, PRIMARY KEY(bucket, window_start));
 CREATE TABLE IF NOT EXISTS email_log (
@@ -4177,6 +4175,7 @@ class AiChatRequest(AiStatusRequest):
     json_reply: bool = False
     image: str = Field(default='', max_length=5_600_000, pattern=r'^[A-Za-z0-9+/=]*$')
     mime: str = Field(default='image/png', pattern=r'^image/(png|jpeg|webp)$')
+    no_backup: bool = False  # the app has read Google user data: Groq only
 
 
 def ai_ready(con) -> bool:
@@ -4184,47 +4183,38 @@ def ai_ready(con) -> bool:
         return True
     return bool(con.execute(
         "SELECT to_regclass('avara_store.ai_turns') IS NOT NULL AND to_regclass('avara_store.ai_unlimited') IS NOT NULL "
-        "AND to_regclass('avara_store.ai_verify') IS NOT NULL AND to_regclass('avara_store.ai_beta') IS NOT NULL"
+        "AND to_regclass('avara_store.ai_owner_computers') IS NOT NULL AND to_regclass('avara_store.ai_beta') IS NOT NULL"
         ).fetchone()[0])
 
 
+def ai_subject(inst_id: str) -> int:
+    """Who messages are counted against when a computer has no account: a negative number made from its id."""
+    return -int(hashlib.sha256(inst_id.encode()).hexdigest()[:15], 16)
+
+
 def ai_account(con, inst_id: str, now: int):
-    """(user_id, plan label, weekly limit or None for unlimited, week) of a signed-in installation, else None.
+    """(who to count, plan label, weekly limit or None for unlimited, week) for this computer's licence.
 
-    Unlimited comes only from the ai_unlimited table, which only the owner page (owner key) or the database can write.
-    Never from an email address: sign-up does not prove who owns one.
+    The caller proved the licence token; there is no other sign-in. Unlimited comes only from the owner page (owner
+    key) or the database: a registered owner computer, or an account listed as unlimited. Never from an email address.
     """
-    contact = customer_contact(con, inst_id)
-    if not contact:
-        return None
-    user_id = contact[0]
     week = ai_chat.week_start(now)
-    if con.execute('SELECT 1 FROM ai_unlimited WHERE user_id=?', (user_id,)).fetchone():
-        return user_id, 'owner', None, week
-    if ai_chat.beta_only() and not con.execute('SELECT 1 FROM ai_beta WHERE user_id=?', (user_id,)).fetchone():
-        return user_id, 'soon', 0, week
-    # the best active plan on any of this account's computers; the messages are shared between them
-    rows = con.execute(
-        "SELECT e.plan_id, e.tier, e.starts_at FROM entitlements e JOIN app_installations i ON i.id=e.installation_id "
-        "WHERE i.user_id=? AND e.state='active' AND e.expires_at>?", (user_id, now)).fetchall()
-    best = (user_id, 'none', 0, week)
-    for plan_id, tier, starts in rows:
-        label = 'free_week' if plan_id == FREE_WEEK['id'] else tier
-        limit = ai_chat.WEEKLY.get(label, 0)
-        if limit > best[2]:  # the free week is one allowance, even when it runs across a Monday
-            best = (user_id, label, limit, int(starts) if label == 'free_week' else week)
-    return best
-
-
-def ai_confirmed(con, account) -> bool:
-    """The account's email was confirmed with a code. Accounts the owner made unlimited need no code."""
-    if account[2] is None:
-        return True
-    return bool(con.execute('SELECT 1 FROM ai_verify WHERE user_id=? AND verified_at IS NOT NULL', (account[0],)).fetchone())
-
-
-def _ai_code_hash(user_id: int, code: str) -> str:
-    return hmac.new(licensing._pepper(), f'ai-email:{user_id}:{code}'.encode(), hashlib.sha256).hexdigest()
+    contact = customer_contact(con, inst_id)
+    user_id = contact[0] if contact else None
+    who = user_id or ai_subject(inst_id)
+    if con.execute('SELECT 1 FROM ai_owner_computers WHERE installation_id=?', (inst_id,)).fetchone():
+        return who, 'owner', None, week
+    if user_id and con.execute('SELECT 1 FROM ai_unlimited WHERE user_id=?', (user_id,)).fetchone():
+        return who, 'owner', None, week
+    if ai_chat.beta_only() and not (user_id and con.execute('SELECT 1 FROM ai_beta WHERE user_id=?', (user_id,)).fetchone()):
+        return who, 'soon', 0, week
+    row = con.execute("SELECT plan_id, tier, starts_at FROM entitlements WHERE installation_id=? AND state='active' "
+                      'AND expires_at>?', (inst_id, now)).fetchone()
+    if not row:
+        return who, 'none', 0, week
+    label = 'free_week' if row[0] == FREE_WEEK['id'] else row[1]
+    # the free week is one allowance, even when it runs across a Monday
+    return who, label, ai_chat.WEEKLY.get(label, 0), int(row[2]) if label == 'free_week' else week
 
 
 def ai_used(con, user_id: int, week: int) -> int:
@@ -4278,75 +4268,8 @@ def ai_status(data: AiStatusRequest, request: Request, response: Response):
         if not ai_chat.enabled() or not ai_ready(con):
             return {'enabled': False}
         account = ai_account(con, inst_id, now)
-        public = not ai_chat.beta_only()
-        if not account:
-            return {'enabled': True, 'signed_in': False, 'public': public}
-        if account[1] == 'soon':
-            return {'enabled': True, 'signed_in': True, 'public': public, 'soon': True}
-        return {'enabled': True, 'public': public, 'signed_in': True, 'confirmed': ai_confirmed(con, account), 'plan': account[1],
+        return {'enabled': True, 'public': not ai_chat.beta_only(), 'soon': account[1] == 'soon', 'plan': account[1],
                 'limit': account[2], 'used': ai_used(con, account[0], account[3])}
-
-
-class AiConfirmRequest(AiStatusRequest):
-    code: str = Field(pattern=r'^\d{6}$')
-
-
-def _ai_signed_in(data: AiStatusRequest, request: Request, now: int):
-    """(user_id, name, email) for the confirmation routes."""
-    if not ai_chat.enabled():
-        raise HTTPException(503, 'AVARA AI is not switched on right now.')
-    rate_limit(f'ai-code-ip:{client_ip(request)}', 20, 3600)
-    with db() as con:
-        require_licensing(con)
-        if not ai_ready(con):
-            raise HTTPException(503, 'AVARA AI is being set up. Try again shortly.')
-        inst_id = licensing.installation_id(data.token)
-        contact = customer_contact(con, inst_id)
-        account = ai_account(con, inst_id, now)
-    if account and account[1] == 'soon':
-        raise HTTPException(403, ai_chat.COMING_SOON)
-    if not contact:
-        raise HTTPException(401, 'Sign in to your AVARA account first.')
-    return contact
-
-
-@app.post('/api/v2/ai/verify/send')
-def ai_verify_send(data: AiStatusRequest, request: Request):
-    now = int(time.time())
-    user_id, name, email = _ai_signed_in(data, request, now)
-    rate_limit(f'ai-code-send:{user_id}', 3, 3600)
-    if not email_transport():
-        raise HTTPException(503, 'Codes cannot be emailed right now. Try again later.')
-    code = f'{secrets.randbelow(1_000_000):06d}'
-    with db() as con:
-        con.execute('INSERT INTO ai_verify(user_id,code_hash,expires,tries) VALUES (?,?,?,0) ON CONFLICT(user_id) '
-                    'DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires, tries=0',
-                    (user_id, _ai_code_hash(user_id, code), now + 900))
-    try:  # sent now, not in the background, so a failure is told to the person waiting for it
-        _send_text_email(email, 'Your AVARA AI code', f'Hi {name},\n\nYour AVARA AI code is {code}. It works for 15 minutes.\n\n'
-                         'If you did not ask for it, you can ignore this email.\n\nAVARA', email_transport())
-    except (OSError, ValueError, KeyError) as error:
-        logger.warning('AVARA AI code email to user %s failed (%s)', user_id, type(error).__name__)
-        raise HTTPException(503, 'The code could not be emailed. Try again in a minute.')
-    return {'message': 'We emailed you a 6-digit code. Check spam too.'}
-
-
-@app.post('/api/v2/ai/verify')
-def ai_verify(data: AiConfirmRequest, request: Request):
-    now = int(time.time())
-    user_id = _ai_signed_in(data, request, now)[0]
-    with db() as con:
-        con.execute('BEGIN IMMEDIATE')
-        row = con.execute('SELECT code_hash,expires,tries FROM ai_verify WHERE user_id=?', (user_id,)).fetchone()
-        good = bool(row and row[0] and row[1] > now and row[2] < 5
-                    and hmac.compare_digest(row[0], _ai_code_hash(user_id, data.code)))
-        if good:
-            con.execute('UPDATE ai_verify SET verified_at=?, code_hash=NULL WHERE user_id=?', (now, user_id))
-        elif row:
-            con.execute('UPDATE ai_verify SET tries=tries+1 WHERE user_id=?', (user_id,))
-    if not good:  # raised after the block, so the wrong try is saved
-        raise HTTPException(400, 'That code is wrong or has expired. Send a new one.')
-    return {'message': 'Email confirmed. AVARA AI is ready.'}
 
 
 @app.post('/api/v2/ai/chat')
@@ -4364,17 +4287,12 @@ def ai_chat_message(data: AiChatRequest, request: Request):
         if not ai_ready(con):
             raise HTTPException(503, 'AVARA AI is being set up. Try again shortly.')
         account = ai_account(con, inst_id, now)
-        confirmed = bool(account) and ai_confirmed(con, account)
-    if not account:
-        raise HTTPException(401, 'Sign in to your AVARA account to use AVARA AI.')
     if account[1] == 'soon':
         raise HTTPException(403, ai_chat.COMING_SOON)
     if account[2] == 0:
         raise HTTPException(402, 'AVARA AI comes with the free week, Basic and Pro. Choose a plan, or use your own key.')
-    if not confirmed:
-        raise HTTPException(403, 'Confirm your email once to use AVARA AI: Settings › AI & voice › Send code.')
     rate_limit(f'ai-account:{account[0]}', 120, 600)
-    job = {'prompt': data.prompt, 'system': data.system, 'json': data.json_reply, 'image': data.image, 'mime': data.mime,
+    job = {'prompt': data.prompt, 'system': data.system, 'json': data.json_reply, 'image': data.image, 'mime': data.mime, 'no_backup': data.no_backup,
            'max_tokens': min(data.max_tokens, ai_chat.WATCH_MAX_TOKENS) if watch else data.max_tokens}
     if ai_chat.too_big(job):
         raise HTTPException(413, 'That is too much for AVARA AI at once. Ask for something shorter, or use your own key.')
@@ -4412,22 +4330,27 @@ def owner_ai(request: Request, response: Response):
     now = int(time.time())
     result = {'enabled': ai_chat.enabled(), 'keys': {name: bool(value) for name, value in ai_chat.keys().items()},
               'beta_only': ai_chat.beta_only(), 'limits': ai_chat.WEEKLY, 'ready': False, 'messages': 0, 'calls': 0,
-              'accounts': [], 'beta': [], 'unlimited': []}
+              'accounts': [], 'beta': [], 'unlimited': [], 'computers': []}
     with db() as con:
         require_licensing(con)
         if not ai_ready(con):
             return result
         rows = con.execute(
-            'SELECT u.name, u.email, COUNT(*), SUM(t.calls), MAX(t.at) FROM ai_turns t JOIN users u ON u.id=t.user_id '
-            'WHERE t.at>=? GROUP BY u.id, u.name, u.email ORDER BY COUNT(*) DESC LIMIT 200',
+            'SELECT u.name, u.email, COUNT(*), SUM(t.calls), MAX(t.at), t.user_id FROM ai_turns t '
+            'LEFT JOIN users u ON u.id=t.user_id WHERE t.at>=? GROUP BY t.user_id, u.name, u.email '
+            'ORDER BY COUNT(*) DESC LIMIT 200',
             (ai_chat.week_start(now),)).fetchall()
         for name in ('beta', 'unlimited'):  # fixed table names, never from the request
             listed = con.execute(
                 'SELECT u.name, u.email, x.at, (SELECT COUNT(*) FROM app_installations i WHERE i.user_id=u.id) '
                 f'FROM ai_{name} x JOIN users u ON u.id=x.user_id ORDER BY x.at').fetchall()
             result[name] = [{'name': r[0], 'email': r[1], 'since': r[2], 'computers': r[3]} for r in listed]
+        computers = con.execute('SELECT installation_id, label, at FROM ai_owner_computers ORDER BY at').fetchall()
+        result['computers'] = [{'id': r[0], 'label': r[1], 'since': r[2]} for r in computers]
+    labels = {ai_subject(item['id']): item['label'] for item in result['computers']}
     result.update(ready=True, messages=sum(row[2] for row in rows), calls=sum(int(row[3]) for row in rows),
-                  accounts=[{'name': r[0], 'email': r[1], 'messages': r[2], 'calls': int(r[3]), 'last': r[4]} for r in rows])
+                  accounts=[{'name': r[0] or labels.get(r[5], 'Computer without an account'), 'email': r[1] or '',
+                             'messages': r[2], 'calls': int(r[3]), 'last': r[4]} for r in rows])
     return result
 
 
@@ -4458,6 +4381,30 @@ def owner_ai_list(data: AiListChange, request: Request):
             con.execute(f'DELETE FROM {table} WHERE user_id=?', (row[0],))
         audit(con, actor, f"ai_{data.list}_{'add' if data.add else 'remove'}", f'user:{row[0]}', None, client_ip(request))
     return {'message': f"{email} {'added to' if data.add else 'removed from'} {label}."}
+
+
+class AiComputerChange(BaseModel):
+    installation_id: str = Field(pattern=r'^ins_[a-f0-9]{24}$')
+    label: str = Field(default='', max_length=60)
+    add: bool
+
+
+@app.post('/api/owner/ai/computer')
+def owner_ai_computer(data: AiComputerChange, request: Request):
+    """The owner licence for AVARA AI: unlimited for one of the owner's own computers, by its installation ID."""
+    actor = owner_session(request)
+    with db() as con:
+        require_licensing(con)
+        if not ai_ready(con):
+            raise HTTPException(503, 'The AVARA AI tables are not in the database yet.')
+        if data.add:
+            con.execute('INSERT INTO ai_owner_computers(installation_id,label,at) VALUES (?,?,?) '
+                        'ON CONFLICT(installation_id) DO UPDATE SET label=excluded.label',
+                        (data.installation_id, data.label.strip() or 'Owner computer', int(time.time())))
+        else:
+            con.execute('DELETE FROM ai_owner_computers WHERE installation_id=?', (data.installation_id,))
+        audit(con, actor, f"ai_computer_{'add' if data.add else 'remove'}", data.installation_id, None, client_ip(request))
+    return {'message': 'Owner computer added: unlimited AVARA AI.' if data.add else 'Owner computer removed.'}
 
 
 @app.post('/api/crash-report')

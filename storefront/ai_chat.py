@@ -47,7 +47,7 @@ def groq_room(job: dict) -> int:
 
 
 def too_big(job: dict) -> bool:
-    return not keys()['gemini'] and groq_room(job) < 500
+    return (job.get('no_backup') or not keys()['gemini']) and groq_room(job) < 500
 
 
 def keys() -> dict:
@@ -136,7 +136,7 @@ def start(job: dict):
     """
     for provider, build in (('groq', _groq), ('gemini', _gemini)):
         key = keys()[provider]
-        if not key:
+        if not key or (provider == 'gemini' and job.get('no_backup')):
             continue
         started = time.monotonic()
         try:
