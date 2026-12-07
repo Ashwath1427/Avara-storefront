@@ -302,12 +302,13 @@
     <div class="wrap">
       <div class="section-head center"><span class="eyebrow">Plans</span><h2 id="plans-title">Choose the access that fits you</h2><p>The download is the same for every plan. Start with a <strong>free week of Basic</strong> (once per account and per computer), then pick your plan inside AVARA.</p></div>
       <div class="plans">
-        <article class="plan"><span class="eyebrow">Basic · launch offer</span><h3>Basic</h3><div class="price"><s>₹299</s>₹150<small>/ month</small></div><ul><li>Desktop assistant and chat</li><li>Tasks, local calendar, reminders and day planner</li><li>Study tools, scripts and workout tracking</li><li>Phone remote on your private Wi-Fi</li><li>Standard AI usage allowance</li></ul><a class="btn" href="#download">Download AVARA</a></article>
-        <article class="plan pro"><span class="eyebrow">Pro · launch offer</span><h3>Pro</h3><div class="price"><s>₹599</s>₹200<small>/ month</small></div><ul><li>Everything in Basic</li><li>Website and presentation creation</li><li>Google Workspace connections when configured</li><li>Higher AI and voice usage allowance</li><li>Priority support, cloud backup coming soon</li></ul><a class="btn" href="#download">Download AVARA</a></article>
-        <article class="plan"><span class="eyebrow">6 months · one payment</span><h3>6-Month Basic</h3><div class="price">₹1,000<small>/ 6 months</small></div><ul><li>AVARA Basic for 180 days</li><li>Double the Basic screen, website and presentation allowances</li><li>Priority support</li><li>Your configured Groq, Gemini or Ollama models</li></ul><a class="btn" href="#download">Download AVARA</a></article>
-        <article class="plan pro"><span class="eyebrow">6 months · one payment</span><h3>6-Month Pro</h3><div class="price">₹1,400<small>/ 6 months</small></div><ul><li>AVARA Pro for 180 days</li><li>No AVARA-imposed screen understanding cap</li><li>Larger supported AI models with your provider</li><li>Priority support</li></ul><a class="btn" href="#download">Download AVARA</a></article>
+        <article class="plan"><span class="eyebrow">Basic · launch offer</span><h3>Basic</h3><div class="price"><s>₹299</s>₹150<small>/ month</small></div><ul><li>Desktop assistant and chat</li><li>Tasks, local calendar, reminders and day planner</li><li>Study tools, scripts and workout tracking</li><li>Phone remote on your private Wi-Fi</li><li>Standard AI usage allowance</li><li data-ai-on hidden>AVARA AI built in: 100 messages a week, no key needed</li></ul><a class="btn" href="#download">Download AVARA</a></article>
+        <article class="plan pro"><span class="eyebrow">Pro · launch offer</span><h3>Pro</h3><div class="price"><s>₹599</s>₹200<small>/ month</small></div><ul><li>Everything in Basic</li><li>Website and presentation creation</li><li>Google Workspace connections when configured</li><li>Higher AI and voice usage allowance</li><li>Priority support, cloud backup coming soon</li><li data-ai-on hidden>AVARA AI built in: 250 messages a week, no key needed</li></ul><a class="btn" href="#download">Download AVARA</a></article>
+        <article class="plan"><span class="eyebrow">6 months · one payment</span><h3>6-Month Basic</h3><div class="price">₹1,000<small>/ 6 months</small></div><ul><li>AVARA Basic for 180 days</li><li>Double the Basic screen, website and presentation allowances</li><li>Priority support</li><li>Your configured Groq, Gemini or Ollama models</li><li data-ai-on hidden>AVARA AI built in: 100 messages a week, no key needed</li></ul><a class="btn" href="#download">Download AVARA</a></article>
+        <article class="plan pro"><span class="eyebrow">6 months · one payment</span><h3>6-Month Pro</h3><div class="price">₹1,400<small>/ 6 months</small></div><ul><li>AVARA Pro for 180 days</li><li>No AVARA-imposed screen understanding cap</li><li>Larger supported AI models with your provider</li><li>Priority support</li><li data-ai-on hidden>AVARA AI built in: 250 messages a week, no key needed</li></ul><a class="btn" href="#download">Download AVARA</a></article>
       </div>
-      <p class="fine plans-note">Payment is by cash or UPI to the AVARA owner. AI features use your own Groq or Gemini keys or a local Ollama model; provider charges are separate.</p>
+      <p class="fine plans-note" data-ai-off>Payment is by cash or UPI to the AVARA owner. AI features use your own Groq or Gemini keys or a local Ollama model; provider charges are separate.</p>
+      <p class="fine plans-note" data-ai-on hidden>Payment is by cash or UPI to the AVARA owner. AVARA AI is built in (free week 20, Basic 100, Pro 250 messages a week; confirm your email once; some screen-control tasks still need your own key). Your own Groq or Gemini keys or a local Ollama model also work; provider charges are separate.</p>
 
       <div class="compare" aria-labelledby="compare-title">
         <h3 id="compare-title">Compare Basic and Pro</h3>
@@ -323,6 +324,7 @@
               <tr><td>Website builder</td><td>Limited projects and exports</td><td>Full builder and priority generation</td></tr>
               <tr><td>Presentations</td><td>Limited exports</td><td>Included</td></tr>
               <tr><td>AI model access</td><td>Standard model and capped usage</td><td>Premium routing and larger usage</td></tr>
+              <tr data-ai-on hidden><td>AVARA AI messages a week</td><td>100</td><td>250</td></tr>
               <tr><td>Google Workspace integration</td><td>Read-only or limited</td><td>Full enabled integrations</td></tr>
               <tr><td>Cloud backup and sync</td><td>Not included</td><td>Included <span class="soon">Coming soon</span></td></tr>
               <tr><td>Priority support</td><td>Not included</td><td class="yes">Yes</td></tr>
@@ -539,6 +541,14 @@ if (location.protocol !== 'file:') {
   api('/api/session').then(result => { if (!field('auth-submit').disabled) showSession(result.name); })
     .catch(() => { if (pendingDownload) askToSignIn(pendingDownload); });
 }
+</script>
+<script>
+// AVARA AI wording appears only when it is on for everyone (not during the beta).
+fetch('/api/v2/ai/wake').then(r => r.json()).then(s => {
+  if (!s.public) return;
+  document.querySelectorAll('[data-ai-on]').forEach(e => { e.hidden = false; });
+  document.querySelectorAll('[data-ai-off]').forEach(e => { e.hidden = true; });
+}).catch(() => {});
 </script>
 <script src="/reward.js?v=1" defer></script>
 </body>

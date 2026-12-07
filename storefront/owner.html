@@ -137,6 +137,7 @@
       <button role="tab" data-tab="installs" aria-selected="false">Installations</button>
       <button role="tab" data-tab="reviews" aria-selected="false">Reviews</button>
       <button role="tab" data-tab="emails" aria-selected="false">Emails</button>
+      <button role="tab" data-tab="ai" aria-selected="false">AI</button>
       <button role="tab" data-tab="lock" aria-selected="false">Number lock</button>
       <button role="tab" data-tab="audit" aria-selected="false">Audit log</button>
     </nav>
@@ -245,6 +246,21 @@
       <div class="row"><span class="meta grow" id="lock-opened"></span><button class="btn secondary" id="lock-refresh" type="button">Refresh</button><button class="btn danger" id="lock-reset" type="button">Reset lock</button></div>
     </section>
 
+    <section class="panel" data-panel="ai" hidden>
+      <div class="row"><button class="btn secondary" id="ai-refresh" type="button">Refresh</button></div>
+      <p id="ai-state" role="status"></p>
+      <h3>AI beta list</h3>
+      <p>While the beta is on, only these accounts and unlimited ones can use AVARA AI. They keep their plan's weekly limit.</p>
+      <div class="row"><input id="ai-beta-email" type="email" placeholder="Account email" aria-label="Account email for the beta" maxlength="254"><button class="btn" id="ai-beta-add" type="button">Add to beta</button></div>
+      <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Computers</th><th></th></tr></thead><tbody id="ai-beta"></tbody></table></div>
+      <h3>Unlimited accounts</h3>
+      <p>Only accounts listed here have no weekly limit. Check the number of computers before adding one.</p>
+      <div class="row"><input id="ai-unlimited-email" type="email" placeholder="Account email" aria-label="Account email for unlimited" maxlength="254"><button class="btn" id="ai-unlimited-add" type="button">Give unlimited</button></div>
+      <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Computers</th><th></th></tr></thead><tbody id="ai-unlimited"></tbody></table></div>
+      <h3>This week</h3>
+      <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Messages</th><th>Model calls</th><th>Last used</th></tr></thead><tbody id="ai-body"></tbody></table></div>
+    </section>
+
     <section class="panel" data-panel="audit" hidden>
       <div class="row"><button class="btn secondary" id="audit-refresh" type="button">Refresh</button></div>
       <div class="scroll"><table><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead><tbody id="audit-body"></tbody></table></div>
@@ -345,7 +361,7 @@ function selectTab(tab) {
   document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
   document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== tab);
   notice('');
-  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmailsTab, lock: loadLock, audit: loadAudit})[tab]();
+  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmailsTab, lock: loadLock, audit: loadAudit, ai: loadAi})[tab]();
 }
 document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.onclick = () => selectTab(t.dataset.tab));
 
@@ -676,6 +692,45 @@ async function loadReviews() {
     }
   } catch (error) { notice(error.message); }
 }
+async function loadAi() {
+  try {
+    const result = await api('/api/owner/ai');
+    $('ai-state').textContent = 'AVARA AI is ' + (result.enabled ? 'ON' : 'OFF (set AVARA_AI_ENABLED=1 on Render)')
+      + (result.beta_only ? ' (beta list only)' : ' (everyone with a plan)')
+      + ' · Groq key ' + (result.keys.groq ? 'set' : 'MISSING') + ' · Gemini backup ' + (result.keys.gemini ? 'on' : 'off')
+      + (result.ready ? '' : ' · database tables not added yet')
+      + ' · this week: ' + result.messages + ' messages, ' + result.calls + ' model calls · limits: free week '
+      + result.limits.free_week + ', Basic ' + result.limits.basic + ', Pro ' + result.limits.pro;
+    for (const list of ['beta', 'unlimited']) {
+      const rows = $('ai-' + list); rows.textContent = '';
+      for (const row of result[list]) {
+        const tr = document.createElement('tr');
+        for (const value of [row.name, row.email, row.computers]) tr.append(el('td', '', String(value)));
+        const td = el('td', ''); td.append(button('Remove', 'secondary', () => setAiList(list, row.email, false))); tr.append(td);
+        rows.append(tr);
+      }
+    }
+    const body = $('ai-body'); body.textContent = '';
+    for (const row of result.accounts) {
+      const tr = document.createElement('tr');
+      for (const value of [row.name, row.email, row.messages, row.calls, new Date(row.last * 1000).toLocaleString()]) {
+        const td = document.createElement('td'); td.textContent = value; tr.append(td);
+      }
+      body.append(tr);
+    }
+  } catch (error) { notice(error.message); }
+}
+async function setAiList(list, email, add) {
+  const result = await api('/api/owner/ai/list', 'POST', {email, list, add});
+  await loadAi();
+  notice(result.message);
+}
+for (const list of ['beta', 'unlimited']) $('ai-' + list + '-add').onclick = async () => {
+  const input = $('ai-' + list + '-email');
+  try { await setAiList(list, input.value.trim(), true); input.value = ''; } catch (error) { notice(error.message); }
+};
+$('ai-refresh').onclick = loadAi;
+
 async function loadAudit() {
   try {
     const result = await api('/api/owner/audit?limit=300');

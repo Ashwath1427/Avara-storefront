@@ -26,8 +26,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from pydantic import BaseModel, Field
 
 try:  # Imported as storefront.server in tests, as server on Render.
-    from . import licensing
+    from . import ai_chat, licensing
 except ImportError:
+    import ai_chat
     import licensing
 
 ROOT = Path(__file__).resolve().parent
@@ -257,6 +258,14 @@ CREATE TABLE IF NOT EXISTS audit_log (
   target TEXT, detail TEXT, ip TEXT);
 CREATE TABLE IF NOT EXISTS owner_sessions (
   token_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, ip TEXT);
+CREATE TABLE IF NOT EXISTS ai_turns (
+  user_id INTEGER NOT NULL, week INTEGER NOT NULL, turn TEXT NOT NULL, part INTEGER NOT NULL DEFAULT 0,
+  calls INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY(user_id, week, turn, part));
+CREATE TABLE IF NOT EXISTS ai_unlimited (user_id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ai_beta (user_id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ai_verify (
+  user_id INTEGER PRIMARY KEY, code_hash TEXT, expires INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
+  verified_at INTEGER);
 CREATE TABLE IF NOT EXISTS rate_limits (
   bucket TEXT NOT NULL, window_start INTEGER NOT NULL, hits INTEGER NOT NULL, PRIMARY KEY(bucket, window_start));
 CREATE TABLE IF NOT EXISTS email_log (
@@ -2186,7 +2195,8 @@ def public_plans(response: Response):
     with db() as con:
         plans = plan_catalog(con)
     # No owner emails here: this is public. The apps keep their built-in contact list; owner checks stay server-side.
-    return {'currency': 'INR', 'payment': 'manual', 'plans': plans}
+    return {'currency': 'INR', 'payment': 'manual', 'plans': plans,
+            'ai_public': ai_chat.enabled() and not ai_chat.beta_only()}
 
 
 class InstallationAccount(BaseModel):
@@ -4149,6 +4159,305 @@ class CrashReport(BaseModel):
 
 _CRASH_SECRETS = re.compile(r"(gsk_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|xkeysib-[A-Za-z0-9\-]{16,}|"
                             r"ya29\.[A-Za-z0-9_\-\.]{20,}|1//[A-Za-z0-9_\-]{20,})")
+
+
+# ------------------------------------------------------------------ AVARA AI (1.3.0)
+# One "message" is one thing the user asked, however many model calls it needs (ai_chat.CALLS_PER_MESSAGE of them);
+# Watch mode's checks are bundled the same way. Only who/when/how many is stored: never what was asked or answered.
+class AiStatusRequest(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+class AiChatRequest(AiStatusRequest):
+    turn: str = Field(pattern=r'^[a-f0-9]{16,64}$')
+    kind: str = Field(default='chat', pattern=r'^(chat|watch|task)$')
+    prompt: str = Field(min_length=1, max_length=60000)
+    system: str = Field(default='', max_length=20000)
+    max_tokens: int = Field(default=1200, ge=1, le=8192)
+    json_reply: bool = False
+    image: str = Field(default='', max_length=5_600_000, pattern=r'^[A-Za-z0-9+/=]*$')
+    mime: str = Field(default='image/png', pattern=r'^image/(png|jpeg|webp)$')
+
+
+def ai_ready(con) -> bool:
+    if isinstance(con, sqlite3.Connection):
+        return True
+    return bool(con.execute(
+        "SELECT to_regclass('avara_store.ai_turns') IS NOT NULL AND to_regclass('avara_store.ai_unlimited') IS NOT NULL "
+        "AND to_regclass('avara_store.ai_verify') IS NOT NULL AND to_regclass('avara_store.ai_beta') IS NOT NULL"
+        ).fetchone()[0])
+
+
+def ai_account(con, inst_id: str, now: int):
+    """(user_id, plan label, weekly limit or None for unlimited, week) of a signed-in installation, else None.
+
+    Unlimited comes only from the ai_unlimited table, which only the owner page (owner key) or the database can write.
+    Never from an email address: sign-up does not prove who owns one.
+    """
+    contact = customer_contact(con, inst_id)
+    if not contact:
+        return None
+    user_id = contact[0]
+    week = ai_chat.week_start(now)
+    if con.execute('SELECT 1 FROM ai_unlimited WHERE user_id=?', (user_id,)).fetchone():
+        return user_id, 'owner', None, week
+    if ai_chat.beta_only() and not con.execute('SELECT 1 FROM ai_beta WHERE user_id=?', (user_id,)).fetchone():
+        return user_id, 'soon', 0, week
+    # the best active plan on any of this account's computers; the messages are shared between them
+    rows = con.execute(
+        "SELECT e.plan_id, e.tier, e.starts_at FROM entitlements e JOIN app_installations i ON i.id=e.installation_id "
+        "WHERE i.user_id=? AND e.state='active' AND e.expires_at>?", (user_id, now)).fetchall()
+    best = (user_id, 'none', 0, week)
+    for plan_id, tier, starts in rows:
+        label = 'free_week' if plan_id == FREE_WEEK['id'] else tier
+        limit = ai_chat.WEEKLY.get(label, 0)
+        if limit > best[2]:  # the free week is one allowance, even when it runs across a Monday
+            best = (user_id, label, limit, int(starts) if label == 'free_week' else week)
+    return best
+
+
+def ai_confirmed(con, account) -> bool:
+    """The account's email was confirmed with a code. Accounts the owner made unlimited need no code."""
+    if account[2] is None:
+        return True
+    return bool(con.execute('SELECT 1 FROM ai_verify WHERE user_id=? AND verified_at IS NOT NULL', (account[0],)).fetchone())
+
+
+def _ai_code_hash(user_id: int, code: str) -> str:
+    return hmac.new(licensing._pepper(), f'ai-email:{user_id}:{code}'.encode(), hashlib.sha256).hexdigest()
+
+
+def ai_used(con, user_id: int, week: int) -> int:
+    return con.execute('SELECT COUNT(*) FROM ai_turns WHERE user_id=? AND week=?', (user_id, week)).fetchone()[0]
+
+
+def ai_take(con, account, turn: str, per_message: int, now: int):
+    """Count one model call. Returns (part, used) or None when the week's messages are used up."""
+    user_id, _plan, limit, week = account
+    con.execute('BEGIN IMMEDIATE')  # two requests at once must not both take the last message
+    row = con.execute('SELECT part, calls FROM ai_turns WHERE user_id=? AND week=? AND turn=? ORDER BY part DESC LIMIT 1',
+                      (user_id, week, turn)).fetchone()
+    used = ai_used(con, user_id, week)
+    if row and row[1] < per_message:
+        part = row[0]
+    else:
+        if limit is not None and used >= limit:
+            return None
+        part, used = (row[0] + 1 if row else 0), used + 1
+    con.execute('INSERT INTO ai_turns(user_id,week,turn,part,calls,at) VALUES (?,?,?,?,1,?) '
+                'ON CONFLICT(user_id,week,turn,part) DO UPDATE SET calls=ai_turns.calls+1',
+                (user_id, week, turn, part, now))
+    return part, used
+
+
+def ai_give_back(account, turn: str, part: int):
+    """No model answered: that call costs nothing."""
+    user_id, _plan, _limit, week = account
+    key = (user_id, week, turn, part)
+    with db() as con:
+        con.execute('UPDATE ai_turns SET calls=calls-1 WHERE user_id=? AND week=? AND turn=? AND part=?', key)
+        con.execute('DELETE FROM ai_turns WHERE user_id=? AND week=? AND turn=? AND part=? AND calls<=0', key)
+
+
+@app.get('/api/v2/ai/wake')
+def ai_wake(response: Response):
+    """The app pings this before it is needed, so a sleeping server is awake by the time a question comes."""
+    response.headers['Cache-Control'] = 'no-store'
+    return {'enabled': ai_chat.enabled(), 'public': ai_chat.enabled() and not ai_chat.beta_only()}
+
+
+@app.post('/api/v2/ai/status')
+def ai_status(data: AiStatusRequest, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    inst_id = licensing.installation_id(data.token)
+    rate_limit(f'ai-status-ip:{client_ip(request)}', 600, 600)
+    rate_limit(f'ai-status:{inst_id}', 120, 600)
+    now = int(time.time())
+    with db() as con:
+        require_licensing(con)
+        if not ai_chat.enabled() or not ai_ready(con):
+            return {'enabled': False}
+        account = ai_account(con, inst_id, now)
+        public = not ai_chat.beta_only()
+        if not account:
+            return {'enabled': True, 'signed_in': False, 'public': public}
+        if account[1] == 'soon':
+            return {'enabled': True, 'signed_in': True, 'public': public, 'soon': True}
+        return {'enabled': True, 'public': public, 'signed_in': True, 'confirmed': ai_confirmed(con, account), 'plan': account[1],
+                'limit': account[2], 'used': ai_used(con, account[0], account[3])}
+
+
+class AiConfirmRequest(AiStatusRequest):
+    code: str = Field(pattern=r'^\d{6}$')
+
+
+def _ai_signed_in(data: AiStatusRequest, request: Request, now: int):
+    """(user_id, name, email) for the confirmation routes."""
+    if not ai_chat.enabled():
+        raise HTTPException(503, 'AVARA AI is not switched on right now.')
+    rate_limit(f'ai-code-ip:{client_ip(request)}', 20, 3600)
+    with db() as con:
+        require_licensing(con)
+        if not ai_ready(con):
+            raise HTTPException(503, 'AVARA AI is being set up. Try again shortly.')
+        inst_id = licensing.installation_id(data.token)
+        contact = customer_contact(con, inst_id)
+        account = ai_account(con, inst_id, now)
+    if account and account[1] == 'soon':
+        raise HTTPException(403, ai_chat.COMING_SOON)
+    if not contact:
+        raise HTTPException(401, 'Sign in to your AVARA account first.')
+    return contact
+
+
+@app.post('/api/v2/ai/verify/send')
+def ai_verify_send(data: AiStatusRequest, request: Request):
+    now = int(time.time())
+    user_id, name, email = _ai_signed_in(data, request, now)
+    rate_limit(f'ai-code-send:{user_id}', 3, 3600)
+    if not email_transport():
+        raise HTTPException(503, 'Codes cannot be emailed right now. Try again later.')
+    code = f'{secrets.randbelow(1_000_000):06d}'
+    with db() as con:
+        con.execute('INSERT INTO ai_verify(user_id,code_hash,expires,tries) VALUES (?,?,?,0) ON CONFLICT(user_id) '
+                    'DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires, tries=0',
+                    (user_id, _ai_code_hash(user_id, code), now + 900))
+    try:  # sent now, not in the background, so a failure is told to the person waiting for it
+        _send_text_email(email, 'Your AVARA AI code', f'Hi {name},\n\nYour AVARA AI code is {code}. It works for 15 minutes.\n\n'
+                         'If you did not ask for it, you can ignore this email.\n\nAVARA', email_transport())
+    except (OSError, ValueError, KeyError) as error:
+        logger.warning('AVARA AI code email to user %s failed (%s)', user_id, type(error).__name__)
+        raise HTTPException(503, 'The code could not be emailed. Try again in a minute.')
+    return {'message': 'We emailed you a 6-digit code. Check spam too.'}
+
+
+@app.post('/api/v2/ai/verify')
+def ai_verify(data: AiConfirmRequest, request: Request):
+    now = int(time.time())
+    user_id = _ai_signed_in(data, request, now)[0]
+    with db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('SELECT code_hash,expires,tries FROM ai_verify WHERE user_id=?', (user_id,)).fetchone()
+        good = bool(row and row[0] and row[1] > now and row[2] < 5
+                    and hmac.compare_digest(row[0], _ai_code_hash(user_id, data.code)))
+        if good:
+            con.execute('UPDATE ai_verify SET verified_at=?, code_hash=NULL WHERE user_id=?', (now, user_id))
+        elif row:
+            con.execute('UPDATE ai_verify SET tries=tries+1 WHERE user_id=?', (user_id,))
+    if not good:  # raised after the block, so the wrong try is saved
+        raise HTTPException(400, 'That code is wrong or has expired. Send a new one.')
+    return {'message': 'Email confirmed. AVARA AI is ready.'}
+
+
+@app.post('/api/v2/ai/chat')
+def ai_chat_message(data: AiChatRequest, request: Request):
+    if not ai_chat.enabled() or not any(ai_chat.keys().values()):
+        raise HTTPException(503, 'AVARA AI is not switched on right now. Use your own key or the offline AI.')
+    watch = data.kind == 'watch'
+    if watch and (data.image or len(data.prompt) + len(data.system) > ai_chat.WATCH_MAX_CHARS):
+        raise HTTPException(422, 'That is too long for a Watch mode check.')
+    inst_id = licensing.installation_id(data.token)
+    rate_limit(f'ai-ip:{client_ip(request)}', 600, 600)
+    now = int(time.time())
+    with db() as con:
+        require_licensing(con)
+        if not ai_ready(con):
+            raise HTTPException(503, 'AVARA AI is being set up. Try again shortly.')
+        account = ai_account(con, inst_id, now)
+        confirmed = bool(account) and ai_confirmed(con, account)
+    if not account:
+        raise HTTPException(401, 'Sign in to your AVARA account to use AVARA AI.')
+    if account[1] == 'soon':
+        raise HTTPException(403, ai_chat.COMING_SOON)
+    if account[2] == 0:
+        raise HTTPException(402, 'AVARA AI comes with the free week, Basic and Pro. Choose a plan, or use your own key.')
+    if not confirmed:
+        raise HTTPException(403, 'Confirm your email once to use AVARA AI: Settings › AI & voice › Send code.')
+    rate_limit(f'ai-account:{account[0]}', 120, 600)
+    job = {'prompt': data.prompt, 'system': data.system, 'json': data.json_reply, 'image': data.image, 'mime': data.mime,
+           'max_tokens': min(data.max_tokens, ai_chat.WATCH_MAX_TOKENS) if watch else data.max_tokens}
+    if ai_chat.too_big(job):
+        raise HTTPException(413, 'That is too much for AVARA AI at once. Ask for something shorter, or use your own key.')
+    with db() as con:
+        taken = ai_take(con, account, data.turn, ai_chat.PER_MESSAGE[data.kind], now)
+    if not taken:
+        raise HTTPException(402, 'You have used this week\'s AVARA AI messages. They refill on Monday. '
+                                 'Your own free key or the offline AI still work.')
+    part, used = taken
+    answer = ai_chat.start(job)
+    if not answer:
+        ai_give_back(account, data.turn, part)
+        raise HTTPException(503, 'AVARA AI is busy right now. Try again later, or use your own free key.')
+    _provider, model, first, rest, notes = answer
+
+    def lines():
+        yield json.dumps({'t': first}) + '\n'
+        try:
+            for piece in rest:
+                yield json.dumps({'t': piece}) + '\n'
+        except (OSError, ValueError, KeyError, TypeError):
+            yield json.dumps({'error': 'The answer was cut off. Please ask again.'}) + '\n'
+            return
+        yield json.dumps({'done': True, 'model': model, 'used': used, 'limit': account[2], 'cut': bool(notes.get('cut'))}) + '\n'
+
+    return StreamingResponse(lines(), media_type='application/x-ndjson',
+                             headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+
+
+@app.get('/api/owner/ai')
+def owner_ai(request: Request, response: Response):
+    """Owner page › AI: is it on, are the keys set (never their values), and who used how much this week."""
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    now = int(time.time())
+    result = {'enabled': ai_chat.enabled(), 'keys': {name: bool(value) for name, value in ai_chat.keys().items()},
+              'beta_only': ai_chat.beta_only(), 'limits': ai_chat.WEEKLY, 'ready': False, 'messages': 0, 'calls': 0,
+              'accounts': [], 'beta': [], 'unlimited': []}
+    with db() as con:
+        require_licensing(con)
+        if not ai_ready(con):
+            return result
+        rows = con.execute(
+            'SELECT u.name, u.email, COUNT(*), SUM(t.calls), MAX(t.at) FROM ai_turns t JOIN users u ON u.id=t.user_id '
+            'WHERE t.at>=? GROUP BY u.id, u.name, u.email ORDER BY COUNT(*) DESC LIMIT 200',
+            (ai_chat.week_start(now),)).fetchall()
+        for name in ('beta', 'unlimited'):  # fixed table names, never from the request
+            listed = con.execute(
+                'SELECT u.name, u.email, x.at, (SELECT COUNT(*) FROM app_installations i WHERE i.user_id=u.id) '
+                f'FROM ai_{name} x JOIN users u ON u.id=x.user_id ORDER BY x.at').fetchall()
+            result[name] = [{'name': r[0], 'email': r[1], 'since': r[2], 'computers': r[3]} for r in listed]
+    result.update(ready=True, messages=sum(row[2] for row in rows), calls=sum(int(row[3]) for row in rows),
+                  accounts=[{'name': r[0], 'email': r[1], 'messages': r[2], 'calls': int(r[3]), 'last': r[4]} for r in rows])
+    return result
+
+
+class AiListChange(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    list: str = Field(pattern=r'^(beta|unlimited)$')
+    add: bool
+
+
+@app.post('/api/owner/ai/list')
+def owner_ai_list(data: AiListChange, request: Request):
+    """The only way (besides the database) onto the AI beta list or to unlimited AVARA AI."""
+    actor = owner_session(request)
+    email = data.email.strip().lower()
+    table = {'beta': 'ai_beta', 'unlimited': 'ai_unlimited'}[data.list]
+    label = {'beta': 'the AI beta list', 'unlimited': 'unlimited AVARA AI'}[data.list]
+    with db() as con:
+        require_licensing(con)
+        if not ai_ready(con):
+            raise HTTPException(503, 'The AVARA AI tables are not in the database yet.')
+        row = con.execute('SELECT id FROM users WHERE lower(email)=?', (email,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'No account uses that email.')
+        if data.add:
+            con.execute(f'INSERT INTO {table}(user_id,at) VALUES (?,?) ON CONFLICT(user_id) DO NOTHING',
+                        (row[0], int(time.time())))
+        else:
+            con.execute(f'DELETE FROM {table} WHERE user_id=?', (row[0],))
+        audit(con, actor, f"ai_{data.list}_{'add' if data.add else 'remove'}", f'user:{row[0]}', None, client_ip(request))
+    return {'message': f"{email} {'added to' if data.add else 'removed from'} {label}."}
 
 
 @app.post('/api/crash-report')
