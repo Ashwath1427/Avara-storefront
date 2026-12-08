@@ -31,6 +31,7 @@ ul{list-style:none;width:100%;margin-top:10px}li{background:rgba(255,255,255,.05
    <p>Enter the code shown in AVARA › Phone, then allow notifications.</p>
    <input id="code" maxlength="9" autocomplete="off" aria-label="Code from AVARA">
    <button class="wide" id="allow">Allow notifications</button>
+   <p><a id="app" hidden>Have the AVARA Calls app? Open this code in the app</a></p>
   </div>
  </section>
  <section id="home" hidden style="width:100%">
@@ -76,6 +77,14 @@ $('allow').onclick = async () => {
   pairing = true; $('allow').disabled = true;
   try {
     note('Connecting…');
+    if (window.AvaraApp) {   // inside the AVARA Calls Android app: it rings through Firebase, not browser notifications
+      const fcm = window.AvaraApp.fcmToken();
+      if (!fcm) throw new Error('The app is still getting ready. Check the internet, wait a few seconds and try again.');
+      store.avaraPhone = (await api('pair', {code: $('code').value, subscription: {fcm}, label: 'Android app'})).token;
+      history.replaceState(null, '', '/phone');
+      note('Connected. AVARA can call this phone now.');
+      return home();
+    }
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('This browser cannot receive calls. Use Chrome on Android, or add this page to your Home Screen on iPhone.');
     const {key} = await api('key');
     await navigator.serviceWorker.register('/phone-sw.js', {scope: '/phone'});
@@ -232,8 +241,15 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !c
   const hash = new URLSearchParams(location.hash.slice(1));
   const ios = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches;
   if (hash.get('call')) { history.replaceState(null, '', '/phone'); return act(Number(hash.get('call')), hash.get('do')); }
+  if (window.AvaraApp) $('allow').textContent = 'Connect';
   if (hash.get('c') && !store.avaraPhone) {
-    $('code').value = hash.get('c'); $('ios').hidden = !ios; return show('pair');
+    $('code').value = hash.get('c'); $('ios').hidden = !ios;
+    if (/Android/.test(navigator.userAgent) && !window.AvaraApp && /^[A-Za-z0-9-]{4,12}$/.test(hash.get('c'))) {
+      $('app').href = 'intent://phone?c=' + hash.get('c') + '#Intent;scheme=avaracalls;package=com.avara.calls;S.browser_fallback_url='
+        + encodeURIComponent(location.href) + ';end';
+      $('app').hidden = false;
+    }
+    return show('pair');
   }
   $('ios').hidden = !ios;
   home();
