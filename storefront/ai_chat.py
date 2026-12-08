@@ -55,6 +55,12 @@ def keys() -> dict:
             'gemini': os.environ.get('AVARA_GEMINI_KEY', '').strip()}
 
 
+def free_daily() -> int:
+    """Model calls a day for all free weeks together (AVARA_AI_FREE_DAILY)."""
+    value = os.environ.get('AVARA_AI_FREE_DAILY', '').strip()
+    return int(value) if value.isdigit() else 600
+
+
 def week_start(now: int) -> int:
     return now - (now - _MONDAY) % WEEK
 

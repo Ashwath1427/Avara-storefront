@@ -272,7 +272,7 @@
       <ol class="steps">
         <li class="step"><h3>Download &amp; install</h3><p>Windows: run the setup. Mac: open the DMG and drag AVARA to Applications.</p></li>
         <li class="step"><h3>Start free, then choose</h3><p>Sign in and press <strong>Start my free week</strong> for 7 days of Basic. When you're ready, pick a plan and AVARA gives you a one-time code like <code>AVR-7F3K-92QD</code>.</p></li>
-        <li class="step"><h3>Email the code</h3><p>Email it to the AVARA owner at <a href="mailto:kasula.ashwath3180076@gmail.com">kasula.ashwath3180076@gmail.com</a> and pay by cash or UPI.</p></li>
+        <li class="step"><h3>Email the code</h3><p>Email it to the AVARA owner at {{CONTACT_LINK}} and pay by cash or UPI.</p></li>
         <li class="step"><h3>You’re in</h3><p>AVARA unlocks automatically after approval and shows your plan and expiry.</p></li>
       </ol>
     </div>
@@ -352,7 +352,7 @@
       <div class="section-head center"><span class="eyebrow">Questions</span><h2 id="faq-title">Good to know</h2></div>
       <div class="faq">
         <details><summary>Is there a free trial?</summary><p>Yes: one free week of AVARA Basic. Install AVARA, sign in with your email and press <strong>Start my free week</strong>. No payment or card needed. It's once per account and once per computer. We email you the day before it ends; choose a plan inside AVARA to keep everything as it is.</p></details>
-        <details><summary>How do I pay?</summary><p>Choose a plan inside AVARA to get a one-time code. Email the code to the AVARA owner at <a href="mailto:kasula.ashwath3180076@gmail.com">kasula.ashwath3180076@gmail.com</a> and pay by cash or UPI. AVARA unlocks as soon as the owner approves.</p></details>
+        <details><summary>How do I pay?</summary><p>Choose a plan inside AVARA to get a one-time code. Email the code to the AVARA owner at {{CONTACT_LINK}} and pay by cash or UPI. AVARA unlocks as soon as the owner approves.</p></details>
         <details><summary>Does AVARA work offline?</summary><p>AVARA checks your plan online and keeps a signed copy of the last answer, so it keeps working offline for up to 7 days (never past your plan’s expiry). Your AI provider may still need internet.</p></details>
         <details><summary>Can I change my plan?</summary><p>Yes. Before approval, choosing another plan gives you a new code. Later, open your plan screen in AVARA and choose Renew or change plan.</p></details>
         <details><summary>What do I need for the AI features?</summary><p>A Groq or Gemini API key, or Ollama installed on your computer for local models. Enter keys only in AVARA’s settings, never on this website.</p></details>
@@ -379,6 +379,11 @@
           </form>
         </div>
         <p id="signed-in" class="signed-in" hidden></p>
+        <form id="confirm-email-form" class="form" hidden>
+          <p>We emailed you a 6-digit code. Enter it to download AVARA and choose a plan. Check spam too.</p>
+          <label>Code<input id="email-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+          <div class="block-head"><button class="btn" type="submit">Confirm email</button><button class="btn ghost" type="button" id="resend-code">Send a new code</button></div>
+        </form>
         <div class="block" id="my-avara" hidden>
           <div class="block-head"><h3>Your plan</h3><button class="btn ghost" type="button" id="refresh-installations">Refresh</button></div>
           <div class="list" id="installations-list"></div>
@@ -446,9 +451,10 @@ async function loadInstallations() {
 }
 let signedInName = null, pendingDownload = null;
 function startDownload(platform) { pendingDownload = null; location.href = '/download/' + platform; }
-function showSession(name) {
+function showSession(name, confirm) {
   signedInName = name || null;
-  if (name && pendingDownload) startDownload(pendingDownload);  // they signed in to download: start it now
+  field('confirm-email-form').hidden = !(name && confirm);
+  if (name && pendingDownload && !confirm) startDownload(pendingDownload);  // they signed in to download: start it now
   field('account-panel').hidden = Boolean(name);
   field('my-avara').hidden = !name;
   field('signed-in').hidden = !name;
@@ -507,10 +513,19 @@ field('account-form').onsubmit = async event => {
   notice(creating ? 'Creating account…' : 'Signing in…');
   try {
     const result = await api(creating ? '/api/account' : '/api/login', data);
-    if (creating) { authMode(false); notice(result.message); } else { showSession(result.name); notice(''); }
+    if (creating) { authMode(false); notice(result.message); } else { showSession(result.name, result.confirm); notice(''); }
   } catch (error) { if (creating && error.status === 409) authMode(false); notice(error.message); }
   finally { button.disabled = field('signup-tab').disabled = field('login-tab').disabled = false; }
 };
+async function confirmEmail(code) {
+  try {
+    const result = await api('/api/email/confirm', {code});
+    field('email-code').value = ''; notice(result.message);
+    if (!result.confirm) showSession(signedInName);
+  } catch (error) { notice(error.message); }
+}
+field('confirm-email-form').onsubmit = event => { event.preventDefault(); confirmEmail(field('email-code').value.trim()); };
+field('resend-code').onclick = () => confirmEmail('');
 field('link-form').onsubmit = async event => {
   event.preventDefault();
   try { const result = await api('/api/account/link-installation', {code: field('link-code').value}); field('link-code').value = ''; notice(result.message); loadInstallations(); }
@@ -538,7 +553,7 @@ if (location.protocol !== 'file:') {
   loadDownloads();
   const wanted = new URLSearchParams(location.search).get('download');
   if (wanted === 'windows' || wanted === 'mac') { pendingDownload = wanted; history.replaceState(null, '', location.pathname + location.hash); }
-  api('/api/session').then(result => { if (!field('auth-submit').disabled) showSession(result.name); })
+  api('/api/session').then(result => { if (!field('auth-submit').disabled) showSession(result.name, result.confirm); })
     .catch(() => { if (pendingDownload) askToSignIn(pendingDownload); });
 }
 </script>

@@ -144,6 +144,54 @@ async def track_requests(request: Request, call_next):
         _in_flight.pop(key, None)
 
 
+SECURITY_HEADERS = {
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "frame-ancestors 'none'",
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+}
+MAX_BODY_BYTES = 8 * 1024 * 1024  # the biggest real request is an AVARA AI picture, under 6 MB
+
+
+@app.middleware('http')
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
+
+
+class BodyLimit:
+    """Refuse a request body over MAX_BODY_BYTES before it can fill the memory, with or without Content-Length."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http':
+            return await self.app(scope, receive, send)
+        declared = dict(scope['headers']).get(b'content-length', b'0')
+        too_big = declared.isdigit() and int(declared) > MAX_BODY_BYTES
+        messages, size = [], 0
+        while not too_big:
+            message = await receive()
+            messages.append(message)
+            size += len(message.get('body', b''))
+            too_big = size > MAX_BODY_BYTES
+            if message['type'] != 'http.request' or not message.get('more_body'):
+                break
+        if too_big:
+            return await JSONResponse({'detail': 'That request is too large.'}, 413, SECURITY_HEADERS)(scope, receive, send)
+
+        async def replay():
+            return messages.pop(0) if messages else await receive()
+
+        await self.app(scope, replay, send)
+
+
+app.add_middleware(BodyLimit)
+
+
 if os.getenv('RENDER') == 'true':
     threading.Thread(target=_memory_watch, name='memory-watch', daemon=True).start()
 
@@ -264,6 +312,9 @@ CREATE TABLE IF NOT EXISTS ai_turns (
 CREATE TABLE IF NOT EXISTS ai_unlimited (user_id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_beta (user_id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_owner_computers (installation_id TEXT PRIMARY KEY, label TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS email_confirm (
+  user_id INTEGER PRIMARY KEY, code_hash TEXT, expires INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
+  confirmed_at INTEGER);
 CREATE TABLE IF NOT EXISTS rate_limits (
   bucket TEXT NOT NULL, window_start INTEGER NOT NULL, hits INTEGER NOT NULL, PRIMARY KEY(bucket, window_start));
 CREATE TABLE IF NOT EXISTS email_log (
@@ -322,7 +373,11 @@ def owner_session(request: Request):
     authorization = headers.get('Authorization', '') or headers.get('authorization', '')
     if authorization:
         supplied = authorization[7:] if authorization.startswith('Bearer ') else ''
+        bucket = f'owner-key-fail:{client_ip(request)}'
+        if rate_limit_hits(bucket, 900) >= 10:  # checked first: after 10 wrong keys even the right one waits
+            raise HTTPException(429, 'Too many requests. Wait a few minutes and try again.')
         if not supplied or not hmac.compare_digest(supplied, expected):
+            rate_limit(bucket, 10, 900)
             raise HTTPException(401, 'Owner key is incorrect.')
         return 'owner:key'
     token = (getattr(request, 'cookies', None) or {}).get(OWNER_COOKIE, '')
@@ -442,8 +497,11 @@ def activate_installation(order_id: int, data: ActivationApproval, request: Requ
 
 
 @app.post('/api/activation/check')
-def check_installation(data: InstallationCheck, response: Response):
+def check_installation(data: InstallationCheck, response: Response, request: Request = None):
     response.headers['Cache-Control'] = 'no-store'
+    if request is not None:  # old copies ask about once a minute
+        rate_limit(f'legacy-check-ip:{client_ip(request)}', 900, 3600)
+        rate_limit(f'legacy-check:{licensing.installation_id(data.token)}', 180, 3600)
     code = hashlib.sha256(bytes.fromhex(data.token)).hexdigest()[:32].upper()
     with db() as con:
         activation_table(con)
@@ -740,8 +798,9 @@ def email_transport():
 
 @app.get('/api/session')
 def current_session(request: Request):
-    _, name, _ = session(request)
-    return {'name': name}
+    user_id, name, _ = session(request)
+    with db() as con:
+        return {'name': name, 'confirm': email_unconfirmed(con, user_id)}
 
 
 @app.get('/api/orders')
@@ -839,9 +898,18 @@ def order_notification(order_id: int, request: Request):
         status = 'unconfirmed'
     return {'status': status}
 
+def contact_page(name: str, media_type: str = 'text/html', **kwargs) -> Response:
+    """A public file with the contact address filled in from AVARA_CONTACT_EMAIL."""
+    address = html.escape(os.environ.get('AVARA_CONTACT_EMAIL', '').strip())
+    link = f'<a href="mailto:{address}">{address}</a>' if address else 'the address in your AVARA emails'
+    text = (ROOT / name).read_text(encoding='utf-8')
+    text = text.replace('{{CONTACT_LINK}}', link).replace('{{CONTACT}}', address or 'the address in your AVARA emails')
+    return Response(text, media_type=media_type, **kwargs)
+
+
 @app.get('/')
 def home():
-    return FileResponse(ROOT / 'index.html', headers={'Cache-Control':'no-store'})
+    return contact_page('index.html', headers={'Cache-Control': 'no-store'})
 
 
 @app.get('/owner')
@@ -851,7 +919,8 @@ def owner_page():
 
 @app.get('/AVARA_SETUP_GUIDE.md')
 def setup_guide_file():
-    return FileResponse(ROOT / 'AVARA_SETUP_GUIDE.md', filename='AVARA_SETUP_GUIDE.md', media_type='text/markdown')
+    return contact_page('AVARA_SETUP_GUIDE.md', 'text/markdown',
+                        headers={'Content-Disposition': 'attachment; filename="AVARA_SETUP_GUIDE.md"'})
 
 
 @app.get('/reward.js')
@@ -862,7 +931,7 @@ def reward_script():
 def page(page: str):
     if page not in ('terms', 'privacy', 'setup', 'reviews'):
         raise HTTPException(404)
-    return FileResponse(ROOT / (page + '.html'))
+    return contact_page(page + '.html')
 
 
 # --- Google Drive Picker hand-back -------------------------------------------------------------
@@ -1062,11 +1131,19 @@ def account(data: Account, background_tasks: BackgroundTasks, request: Request):
             'INSERT INTO users(name,email,salt,password) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING',
             (name, email, salt, hashed),
         )
-        if not inserted.rowcount:
-            raise HTTPException(409, 'This account already exists. Please sign in.')
-        record_new_account(con, con.execute('SELECT id FROM users WHERE email=?', (email,)).fetchone()[0], client_ip(request))
+        if inserted.rowcount:
+            user_id = con.execute('SELECT id FROM users WHERE email=?', (email,)).fetchone()[0]
+            record_new_account(con, user_id, client_ip(request))
+        else:
+            user_id = reclaim_account(con, email, name, salt, hashed)
+            if not user_id:
+                raise HTTPException(409, 'This account already exists. Please sign in.')
+        code = new_confirm_code(con, user_id)
+    if code:
+        background_tasks.add_task(send_confirm_code, email, name, code)
     background_tasks.add_task(_sync_supabase_account, email, name)
-    return {'message':'Account created. Please sign in.'}
+    return {'message': 'Account created. Please sign in, then enter the code we emailed you.' if code
+            else 'Account created. Please sign in.'}
 
 @app.post('/api/login')
 def login(data: Credentials, background_tasks: BackgroundTasks, request: Request):
@@ -1083,8 +1160,9 @@ def login(data: Credentials, background_tasks: BackgroundTasks, request: Request
             raise HTTPException(401, 'The password is incorrect for this account. Try again, or ask the AVARA owner to help you reset it.')
         token = secrets.token_urlsafe(32)
         con.execute('INSERT INTO sessions VALUES(?,?,?)', (hashlib.sha256(token.encode()).hexdigest(), row[0], int(time.time())+SESSION_SECONDS))
+        unconfirmed = email_unconfirmed(con, row[0])
     from fastapi.responses import JSONResponse
-    response = JSONResponse({'message':'Signed in.', 'name': row[3]})
+    response = JSONResponse({'message':'Signed in.', 'name': row[3], 'confirm': unconfirmed})
     response.set_cookie('avara_store_session', token, httponly=True, secure=os.environ.get('AVARA_STORE_SECURE_COOKIE','1') == '1', samesite='strict', max_age=SESSION_SECONDS)
     background_tasks.add_task(_sync_supabase_account, data.email.strip().lower(), row[3])
     return response
@@ -1118,7 +1196,7 @@ def _sync_supabase_account(email: str, display_name: str):
 
 def _send_order_email(order_id, name, email, plan, addon, transport, platform='windows'):
     msg = EmailMessage()
-    msg['To'] = 'kasula.ashwath3180076@gmail.com'
+    msg['To'] = next(iter(OWNER_EMAILS), '')
     msg['Subject'] = f'AVARA cash order #{order_id}'
     msg.set_content(f'Order #{order_id}\nCustomer: {name}\nEmail: {email}\nPlan: {plan}\nOperating system: {platform.title()}\nAdd-on: {addon}\nPayment: cash\nTerms: draft-1 accepted')
     if transport == 'brevo':
@@ -1341,6 +1419,10 @@ def approve_order(order_id: int, request: Request, background_tasks: BackgroundT
 @app.post('/api/order')
 def order(data: Order, request: Request, background_tasks: BackgroundTasks):
     user_id, name, email = session(request)
+    require_confirmed(user_id)
+    # every order emails the owner and the account's address (never proven to be the caller's)
+    rate_limit(f'order-user:{user_id}', 5, 86400)
+    rate_limit(f'order-ip:{client_ip(request)}', 10, 86400)
     if not data.accepted or data.plan not in ('Basic — ₹150/month','Pro — ₹200/month','6-Month Basic — ₹1,000/6 months','6-Month Pro — ₹1,400/6 months') or data.addon not in ('None','Setup assistance — discuss availability'):
         raise HTTPException(400, 'Select a valid plan and accept the terms.')
     release_platform = 'mac-arm64' if data.platform == 'mac' else data.platform
@@ -1413,6 +1495,25 @@ def new_reward_code() -> tuple[str, list[str]]:
                  f'{"down" if down else "up"} by {step}.']
 
 
+def reward_hash(pin: str) -> str:
+    """Slow and peppered. The same pin gives the same value, so the table can still refuse a repeated code."""
+    return 's1$' + hashlib.scrypt(pin.encode(), salt=licensing._pepper() + b'reward-pin', n=16384, r=8, p=1).hex()
+
+
+def reward_pin_matches(stored: str, pin: str) -> bool:
+    if stored.startswith('s1$'):
+        return hmac.compare_digest(stored, reward_hash(pin))
+    return hmac.compare_digest(stored, hashlib.sha256(pin.encode()).hexdigest())  # a lock made before 8 Dec 2026
+
+
+def pin_from_hints(hints: list) -> str:
+    """The owner page shows the current code; it is worked out from the two hints, so it is not stored."""
+    n, k = map(int, re.search(r'are (\d+)² − (\d+)', hints[0]).groups())
+    total, direction, step = re.search(r'add up to (\d+), and count (up|down) by (\d+)', hints[1]).groups()
+    middle, step = int(total) // 3, int(step) * (1 if direction == 'up' else -1)
+    return f'{n * n - k:03d}{middle - step}{middle}{middle + step}'
+
+
 def current_reward_lock(con):
     """The open lock as {'lock_id', 'clues', 'pin'} (callers that answer the public never pass 'pin' on).
     A new lock with a new code is made whenever the last one was opened."""
@@ -1420,18 +1521,23 @@ def current_reward_lock(con):
     for lock_id, stored in con.execute('SELECT id,clues FROM reward_locks WHERE consumed=0').fetchall():
         data = json.loads(stored)
         if isinstance(data, dict):
-            return {'lock_id': lock_id, 'clues': data['hints'], 'pin': data['pin']}
+            pin = pin_from_hints(data['hints'])
+            if 'pin' in data:  # an old lock kept the code and a weak hash: replace both now
+                con.execute('UPDATE reward_locks SET pin_hash=?, clues=? WHERE id=?',
+                            (reward_hash(pin), json.dumps({'hints': data['hints']}), lock_id))
+            return {'lock_id': lock_id, 'clues': data['hints'], 'pin': pin}
         # an old six-clue lock (each clue gave away one digit): retire it unopened
         con.execute('UPDATE reward_locks SET consumed=1 WHERE id=? AND consumed=0', (lock_id,))
     # PIN hashes are unique across all rounds, including retired rounds.
     for _ in range(100):
         pin, hints = new_reward_code()
-        digest = hashlib.sha256(pin.encode()).hexdigest()
-        if con.execute('SELECT 1 FROM reward_locks WHERE pin_hash=?', (digest,)).fetchone():
+        digest = reward_hash(pin)
+        if con.execute('SELECT 1 FROM reward_locks WHERE pin_hash IN (?,?)',
+                       (digest, hashlib.sha256(pin.encode()).hexdigest())).fetchone():
             continue
         lock_id = secrets.token_urlsafe(18)
         con.execute('INSERT INTO reward_locks(id,pin_hash,clues) VALUES(?,?,?)',
-                    (lock_id, digest, json.dumps({'hints': hints, 'pin': pin})))
+                    (lock_id, digest, json.dumps({'hints': hints})))
         return {'lock_id': lock_id, 'clues': hints, 'pin': pin}
     raise HTTPException(503, 'A new lock could not be prepared. Try again later.')
 
@@ -1440,7 +1546,7 @@ def reward_receipt(row, email):
     return {'claim': {'code': row[0], 'created': row[1], 'account_email': email,
                       'plan': 'AVARA Basic', 'duration': '1 month',
                       'status': 'Awaiting screenshot email and owner approval',
-                      'contact_email': os.environ.get('AVARA_REWARD_EMAIL', 'kasula.ashwath3180076@gmail.com')}}
+                      'contact_email': os.environ.get('AVARA_REWARD_EMAIL') or OWNER_CONTACT_EMAIL}}
 
 
 @app.get('/api/reward')
@@ -1508,7 +1614,7 @@ def reward_unlock(data: RewardUnlock, request: Request):
                 lock = con.execute('SELECT pin_hash,consumed FROM reward_locks WHERE id=?', (data.lock_id,)).fetchone()
                 if not lock or lock[1]:
                     error = (409, 'This lock has already been opened or is unavailable. Reopen for a fresh puzzle.')
-                elif not hmac.compare_digest(lock[0], hashlib.sha256(data.pin.encode()).hexdigest()):
+                elif not reward_pin_matches(lock[0], data.pin):
                     error = (400, 'Incorrect code. Read both hints again.')
                 else:
                     code = 'AVARA-BASIC-' + secrets.token_hex(10).upper()
@@ -1563,6 +1669,11 @@ def require_licensing(con):
 def client_ip(request) -> str:
     headers = getattr(request, 'headers', {}) or {}
     if os.getenv('RENDER') == 'true' or os.getenv('AVARA_TRUST_PROXY_HEADERS') == '1':
+        # Render sits behind Cloudflare, which overwrites this header; the first X-Forwarded-For entry can be typed
+        # by the caller, which would give every request a fresh rate limit.
+        real = headers.get('cf-connecting-ip', '').strip()
+        if real:
+            return real[:64]
         forwarded = headers.get('x-forwarded-for', '') or headers.get('X-Forwarded-For', '')
         if forwarded:
             return forwarded.split(',')[0].strip()[:64]
@@ -1606,6 +1717,16 @@ def rate_limit(bucket: str, limit: int, window: int):
             con.execute('DELETE FROM rate_limits WHERE window_start<?', (now - 2 * 86400,))
     if hits > limit:
         raise HTTPException(429, 'Too many requests. Wait a few minutes and try again.')
+
+
+def rate_limit_hits(bucket: str, window: int) -> int:
+    now = int(time.time())
+    with db() as con:
+        if not licensing_ready(con):
+            return 0
+        row = con.execute('SELECT hits FROM rate_limits WHERE bucket=? AND window_start=?',
+                          (bucket[:160], now - now % window)).fetchone()
+    return row[0] if row else 0
 
 
 def signing_key():
@@ -1827,9 +1948,11 @@ def installation_account(con, inst_id):
     """The AVARA account (name + email) this installation is signed in with, if any."""
     if not inst_id:
         return None
-    row = con.execute('SELECT u.name, u.email FROM app_installations i JOIN users u ON u.id=i.user_id WHERE i.id=?',
+    row = con.execute('SELECT u.name, u.email, u.id FROM app_installations i JOIN users u ON u.id=i.user_id WHERE i.id=?',
                       (inst_id,)).fetchone()
-    return {'name': row[0], 'email': row[1]} if row else None
+    if not row:
+        return None
+    return {'name': row[0], 'email': row[1], **({'confirm': True} if email_unconfirmed(con, row[2]) else {})}
 
 
 def signed_status(payload, code, account=None):
@@ -1863,10 +1986,13 @@ def _date(seconds) -> str:
     return time.strftime('%d %B %Y', time.gmtime(int(seconds)))
 
 
-OWNER_CONTACT_EMAIL = os.environ.get('AVARA_OWNER_EMAIL', 'kasula.ashwath3180076@gmail.com')
-# All owners (comma-separated on Render: AVARA_OWNER_EMAILS=first@gmail.com,second@gmail.com). The first is the main contact.
-OWNER_EMAILS = [item.strip().lower() for item in os.environ.get('AVARA_OWNER_EMAILS', OWNER_CONTACT_EMAIL + ',saitheonepiece@gmail.com').split(',')
-                if re.fullmatch(r'[^@\s,;<>]+@[^@\s,;<>]+\.[A-Za-z]{2,}', item.strip())] or [OWNER_CONTACT_EMAIL]
+# All owners (comma-separated on Render: AVARA_OWNER_EMAILS). No address is written here: this file is public.
+OWNER_EMAILS = [item.strip().lower() for item in os.environ.get('AVARA_OWNER_EMAILS', '').split(',')
+                if re.fullmatch(r'[^@\s,;<>]+@[^@\s,;<>]+\.[A-Za-z]{2,}', item.strip())]
+CONTACT_EMAIL = os.environ.get('AVARA_CONTACT_EMAIL', '').strip()  # the only address customers and visitors see
+OWNER_CONTACT_EMAIL = CONTACT_EMAIL or os.environ.get('AVARA_OWNER_EMAIL', '').strip() or next(iter(OWNER_EMAILS), '')
+if not OWNER_EMAILS:
+    logger.warning('AVARA_OWNER_EMAILS is not set: no order or crash emails will reach the owner.')
 
 
 OWNER_SIGNATURE = os.getenv('AVARA_OWNER_SIGNATURE', 'Team AVARA').strip() or 'Team AVARA'
@@ -2001,7 +2127,7 @@ def queue_customer_email(background_tasks, contact, kind: str, details: dict | N
 
 def _brevo_sender() -> dict:
     """Sender for Brevo: BREVO_SENDER_EMAIL (a sender verified in Brevo), else the owner's Gmail."""
-    raw = os.getenv('BREVO_SENDER_EMAIL', '').strip() or OWNER_CONTACT_EMAIL
+    raw = os.getenv('BREVO_SENDER_EMAIL', '').strip() or next(iter(OWNER_EMAILS), OWNER_CONTACT_EMAIL)
     match = re.fullmatch(r'\s*(.*?)\s*<([^>]+)>\s*', raw)
     name, email = (match.group(1) or 'AVARA', match.group(2)) if match else ('AVARA', raw)
     return {'name': name or 'AVARA', 'email': email.strip()}
@@ -2258,7 +2384,7 @@ def installation_sign_in(mode: str, data: InstallationAccount, request: Request,
     rate_limit(f'app-account-ip:{ip}', 20, 900)
     rate_limit(f'app-account-email:{email}', 10, 900)
     inst_id, now = licensing.installation_id(data.token), int(time.time())
-    created_name = None
+    created_name, code = None, None
     with db() as con:
         require_licensing(con)
         con.execute('BEGIN IMMEDIATE')
@@ -2273,11 +2399,20 @@ def installation_sign_in(mode: str, data: InstallationAccount, request: Request,
                                          'Check the spelling and choose Sign in. If this really is a different email, '
                                          'choose Create account again to confirm.')
             salt = secrets.token_bytes(16)
+            hashed = _hash_password(data.password, salt)
             inserted = con.execute('INSERT INTO users(name,email,salt,password) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING',
-                                   (name, email, salt, _hash_password(data.password, salt)))
-            if not inserted.rowcount:
-                raise HTTPException(409, 'An account with this email already exists. Sign in instead.')
+                                   (name, email, salt, hashed))
+            if inserted.rowcount:
+                user_id = con.execute('SELECT id FROM users WHERE email=?', (email,)).fetchone()[0]
+            else:
+                user_id = reclaim_account(con, email, name, salt, hashed)
+                if not user_id:
+                    raise HTTPException(409, 'An account with this email already exists. Sign in instead.')
             created_name = name
+            # the owner's own computers (registered on the owner page) need no code
+            if not (confirm_ready(con) and con.execute('SELECT 1 FROM ai_owner_computers WHERE installation_id=?',
+                                                       (inst_id,)).fetchone()):
+                code = new_confirm_code(con, user_id)
         row = con.execute('SELECT id,salt,password,name FROM users WHERE email=?', (email,)).fetchone()
         supplied = _hash_password(data.password, row[1] if row else bytes(16))
         failed = not row or not hmac.compare_digest(supplied, row[2])
@@ -2307,6 +2442,8 @@ def installation_sign_in(mode: str, data: InstallationAccount, request: Request,
             raise HTTPException(404, f'There is no AVARA account for {email}, but there is one for {_mask_email(similar)}. '
                                      'Check the spelling of your email and sign in again.')
         raise HTTPException(404 if not row else 401, 'There is no AVARA account for this email yet. Choose Create account to make one (or check the email for typos).' if not row else 'The password is incorrect for this account. Try again, or ask the AVARA owner to help you reset it.')
+    if code:
+        background_tasks.add_task(send_confirm_code, email, created_name, code)
     if created_name:
         background_tasks.add_task(_sync_supabase_account, email, created_name)
     return signed_status(payload, code_info, account)
@@ -2333,6 +2470,8 @@ def register_installation(data: InstallationRegistration, request: Request, resp
         contact = customer_contact(con, inst_id)
         if not contact:
             raise HTTPException(403, 'Sign in to your AVARA account first, so the owner knows who the order is from.')
+        if email_unconfirmed(con, contact[0]):
+            raise HTTPException(403, CONFIRM_FIRST)
         new_order = None
         pending = con.execute(
             '''SELECT o.id, o.plan_id, c.expires_at FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash
@@ -2449,6 +2588,7 @@ FREE_WEEK = {'id': 'free_week', 'name': 'Free week', 'tier': 'basic', 'price_inr
 
 class FreeWeekRequest(BaseModel):
     token: str = Field(pattern=r'^[a-f0-9]{64}$')
+    machine: str = Field(default='', pattern=r'^([a-f0-9]{64})?$')  # scrambled hardware ID; copies before 1.3.0 send none
 
 
 @app.post('/api/v2/trial/start')
@@ -2464,11 +2604,16 @@ def start_free_week(data: FreeWeekRequest, request: Request, response: Response,
         if not row or not row[0]:
             raise HTTPException(403, 'Sign in with your AVARA account to start your free week.')
         user_id = row[0]
+        if email_unconfirmed(con, user_id):
+            raise HTTPException(403, CONFIRM_FIRST)
         # shortcut: "per PC" = per AVARA installation token (kept on reinstall); wiping AVARA's data folder makes a new one
         # audit() stores detail as JSON ('"ins_…"' with quotes): compare that form, or the per-PC check never matches
         if con.execute("SELECT 1 FROM audit_log WHERE action='free_week_started' AND (target=? OR detail=? OR detail=?)",
                        (f'user:{user_id}', json.dumps(inst_id, sort_keys=True), inst_id)).fetchone():
             raise HTTPException(409, 'This account or this computer has already had its free week. Choose a plan to keep using AVARA.')
+        if data.machine and con.execute("SELECT 1 FROM audit_log WHERE action='free_week_machine' AND target=?",
+                                        (f'machine:{data.machine}',)).fetchone():
+            raise HTTPException(409, 'This computer has already had its free week. Choose a plan to keep using AVARA.')
         current = con.execute('SELECT id, state, expires_at FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
         if current and current[1] == 'active' and current[2] > now:
             raise HTTPException(409, 'AVARA is already active on this computer.')
@@ -2484,6 +2629,8 @@ def start_free_week(data: FreeWeekRequest, request: Request, response: Response,
             con.execute("INSERT INTO entitlements(installation_id,plan_id,tier,six_month,state,starts_at,expires_at,updated_at) "
                         "VALUES (?,?,?,0,'active',?,?,?)", (inst_id, FREE_WEEK['id'], FREE_WEEK['tier'], now, expires, now))
         audit(con, 'app:' + inst_id, 'free_week_started', f'user:{user_id}', inst_id, ip)
+        if data.machine:
+            audit(con, f'user:{user_id}', 'free_week_machine', f'machine:{data.machine}', None, ip)
         user = con.execute('SELECT name, email FROM users WHERE id=?', (user_id,)).fetchone()
         payload, code_info = installation_status(con, inst_id, data.token, now)
         account = installation_account(con, inst_id)
@@ -3638,6 +3785,9 @@ def public_download(platform: str, request: Request, background_tasks: Backgroun
         user_id = session(request)[0]
     except HTTPException:  # downloads are for signed-in customers: back to the website, sign in, then it starts
         return RedirectResponse(f'/?download={platform}#account', status_code=303, headers={'Cache-Control': 'no-store'})
+    with db() as con:
+        if email_unconfirmed(con, user_id):  # the website shows the code box
+            return RedirectResponse(f'/?download={platform}#account', status_code=303, headers={'Cache-Control': 'no-store'})
     rate_limit(f'download:{platform}:{client_ip(request)}', 6, 3600)
     rate_limit(f'download-day:{client_ip(request)}', 10, 86400)
     rate_limit(f'download-account:{user_id}', DOWNLOADS_PER_ACCOUNT_PER_DAY, 86400)
@@ -3695,8 +3845,8 @@ def update_release(edition: str, platform: str):
 def _update_account(data: UpdateRequest, request: Request):
     """The signed-in account of this installation (None if it isn't signed in), with per-installation limits."""
     inst_id = licensing.installation_id(data.token)
-    rate_limit(f'update-ip:{client_ip(request)}', 240, 3600)
-    rate_limit(f'update-installation:{inst_id}', 60, 3600)
+    rate_limit(f'update-ip:{client_ip(request)}', 120, 3600)
+    rate_limit(f'update-installation:{inst_id}', 30, 3600)
     with db() as con:
         require_licensing(con)
         return installation_account(con, inst_id)
@@ -3915,6 +4065,134 @@ def send_setup_followups(now=None, limit: int = 100) -> dict:
     return {'sent': len(rows)}
 
 
+# ------------------------------------------------------------------ email confirmation
+# Only accounts made from 8 Dec 2026 get a row; no row means nothing to confirm, so older customers are never asked.
+CONFIRM_FIRST = ('Confirm your email first: enter the 6-digit code we emailed you, in AVARA or under Account on '
+                 'the AVARA website.')
+
+
+def confirm_ready(con) -> bool:
+    if isinstance(con, sqlite3.Connection):
+        return True  # local stores build the table with the rest of the schema
+    return bool(con.execute("SELECT to_regclass('avara_store.email_confirm') IS NOT NULL").fetchone()[0])
+
+
+def email_unconfirmed(con, user_id: int) -> bool:
+    if not licensing_ready(con) or not confirm_ready(con):
+        return False
+    row = con.execute('SELECT confirmed_at FROM email_confirm WHERE user_id=?', (user_id,)).fetchone()
+    return bool(row) and row[0] is None
+
+
+def require_confirmed(user_id: int) -> None:
+    with db() as con:
+        if email_unconfirmed(con, user_id):
+            raise HTTPException(403, CONFIRM_FIRST)
+
+
+def _confirm_hash(user_id: int, code: str) -> str:
+    return hmac.new(licensing._pepper(), f'email:{user_id}:{code}'.encode(), hashlib.sha256).hexdigest()
+
+
+def new_confirm_code(con, user_id: int):
+    """A fresh code for this account, or None when no email can be sent (then nobody is made to confirm)."""
+    if not email_transport() or not licensing_ready(con) or not confirm_ready(con):
+        return None
+    code = f'{secrets.randbelow(1_000_000):06d}'
+    con.execute('INSERT INTO email_confirm(user_id,code_hash,expires,tries) VALUES (?,?,?,0) ON CONFLICT(user_id) '
+                'DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires, tries=0',
+                (user_id, _confirm_hash(user_id, code), int(time.time()) + 900))
+    return code
+
+
+def send_confirm_code(email: str, name: str, code: str) -> bool:
+    try:
+        rate_limit('confirm-mail-all', 200, 86400)  # sign-ups cannot use up the day's email quota
+        _send_text_email(email, 'Your AVARA code', f'Hi {name},\n\nYour AVARA code is {code}. It works for 15 minutes.\n\n'
+                         'If you did not create an AVARA account, ignore this email.\n\nAVARA', email_transport())
+        return True
+    except (HTTPException, OSError, ValueError, KeyError) as error:
+        logger.warning('Confirmation code email failed (%s)', type(error).__name__)
+        return False
+
+
+def check_confirm_code(user_id: int, code: str) -> None:
+    now = int(time.time())
+    with db() as con:
+        if not email_unconfirmed(con, user_id):
+            return
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('SELECT code_hash,expires,tries FROM email_confirm WHERE user_id=?', (user_id,)).fetchone()
+        good = bool(row[0] and row[1] > now and row[2] < 5 and hmac.compare_digest(row[0], _confirm_hash(user_id, code)))
+        if good:
+            con.execute('UPDATE email_confirm SET confirmed_at=?, code_hash=NULL WHERE user_id=?', (now, user_id))
+        else:
+            con.execute('UPDATE email_confirm SET tries=tries+1 WHERE user_id=?', (user_id,))
+    if not good:  # raised after the block, so the wrong try is saved
+        raise HTTPException(400, 'That code is wrong or has expired. Send a new one.')
+
+
+def resend_confirm_code(user_id: int, name: str, email: str) -> None:
+    rate_limit(f'confirm-resend:{user_id}', 3, 3600)
+    with db() as con:
+        code = new_confirm_code(con, user_id) if email_unconfirmed(con, user_id) else None
+    if code and not send_confirm_code(email, name, code):
+        raise HTTPException(503, 'The code could not be emailed. Try again later.')
+
+
+def reclaim_account(con, email: str, name: str, salt: bytes, hashed: bytes):
+    """An address someone typed but never confirmed (code expired) goes to whoever signs up with it next, so nobody
+    can hold another person's email. Returns the user id, or None when the account is not up for grabs."""
+    if not email_transport() or not licensing_ready(con) or not confirm_ready(con):
+        return None
+    row = con.execute('SELECT u.id FROM users u JOIN email_confirm c ON c.user_id=u.id WHERE u.email=? '
+                      'AND c.confirmed_at IS NULL AND c.expires<?', (email, int(time.time()))).fetchone()
+    if not row:
+        return None
+    con.execute('UPDATE users SET name=?, salt=?, password=? WHERE id=?', (name, salt, hashed, row[0]))
+    con.execute('DELETE FROM sessions WHERE user_id=?', (row[0],))
+    con.execute('UPDATE app_installations SET user_id=NULL WHERE user_id=?', (row[0],))
+    return row[0]
+
+
+class EmailCode(BaseModel):
+    code: str = Field(default='', pattern=r'^(\d{6})?$')  # empty = send a new code
+
+
+class AppEmailCode(EmailCode):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+@app.post('/api/email/confirm')
+def website_confirm_email(data: EmailCode, request: Request):
+    user_id, name, email = session(request)
+    rate_limit(f'confirm-ip:{client_ip(request)}', 30, 3600)
+    if not data.code:
+        resend_confirm_code(user_id, name, email)
+        return {'message': 'A new code is on its way. Check spam too.', 'confirm': True}
+    check_confirm_code(user_id, data.code)
+    return {'message': 'Email confirmed.', 'confirm': False}
+
+
+@app.post('/api/v2/email/confirm')
+def app_confirm_email(data: AppEmailCode, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    inst_id = licensing.installation_id(data.token)
+    rate_limit(f'confirm-ip:{client_ip(request)}', 30, 3600)
+    with db() as con:
+        require_licensing(con)
+        contact = customer_contact(con, inst_id)
+    if not contact:
+        raise HTTPException(401, 'Sign in to your AVARA account first.')
+    if data.code:
+        check_confirm_code(contact[0], data.code)
+    else:
+        resend_confirm_code(*contact[:3])
+    with db() as con:
+        account = installation_account(con, inst_id)
+    return {'message': 'Email confirmed.' if data.code else 'A new code is on its way. Check spam too.', 'account': account}
+
+
 def record_new_account(con, user_id: int, ip=None) -> None:
     """A new account already has the release it signed up with: note that version, so the "new AVARA is out" email
     only reaches it for versions released after it joined. Also the account's real sign-up time (audit_log.at)."""
@@ -3932,7 +4210,8 @@ def _update_pending(con, version: str) -> list:
     joined_on_this_version = {str(row[0]) for row in con.execute(
         "SELECT target FROM audit_log WHERE action='account_created' AND detail=?",
         (json.dumps({'release': version}, sort_keys=True),))}
-    return [c for c in customers if c[2] and c[2].lower() not in done and f'user:{c[0]}' not in joined_on_this_version]
+    return [c for c in customers if c[2] and c[2].lower() not in done and f'user:{c[0]}' not in joined_on_this_version
+            and not email_unconfirmed(con, c[0])]
 
 
 def send_update_announcements(now=None, sleep=time.sleep, force=False) -> dict:
@@ -4292,6 +4571,11 @@ def ai_chat_message(data: AiChatRequest, request: Request):
     if account[2] == 0:
         raise HTTPException(402, 'AVARA AI comes with the free week, Basic and Pro. Choose a plan, or use your own key.')
     rate_limit(f'ai-account:{account[0]}', 120, 600)
+    if account[1] == 'free_week':  # all free weeks together: made-up new accounts cannot drain the AI
+        try:
+            rate_limit('ai-free-all', ai_chat.free_daily(), 86400)
+        except HTTPException:
+            raise HTTPException(503, 'Free-week AVARA AI is used up for today. Try tomorrow, or use your own key.') from None
     job = {'prompt': data.prompt, 'system': data.system, 'json': data.json_reply, 'image': data.image, 'mime': data.mime, 'no_backup': data.no_backup,
            'max_tokens': min(data.max_tokens, ai_chat.WATCH_MAX_TOKENS) if watch else data.max_tokens}
     if ai_chat.too_big(job):
@@ -4412,6 +4696,7 @@ def receive_crash_report(data: CrashReport, request: Request, background_tasks: 
     """Email a crash report to the owners. Rate-limited; keys are stripped again in case the app missed one."""
     ip = client_ip(request)
     rate_limit(f'crash-ip:{ip}', 5, 3600)
+    rate_limit('crash-all', 20, 86400)  # no sign-in: however many callers, they cannot use up the day's email quota
     transport = email_transport()
     if not transport:
         raise HTTPException(503, 'Email is not set up on the AVARA website yet.')

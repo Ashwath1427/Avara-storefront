@@ -5,7 +5,7 @@
 1. Download AVARA from the website's Download section. There is one installer per system, the same for every plan. Sign in, or create a free account, first: the download starts as soon as you are signed in. Each card shows the installer's SHA-256; to check your file, run `Get-FileHash <file>` in PowerShell (Windows) or `shasum -a 256 <file>` in Terminal (Mac) and compare.
 2. Windows: run `AVARA-…-windows-setup.exe`. Mac (Apple Silicon, macOS 14 or later): open the DMG and drag AVARA to Applications.
 3. Open AVARA and choose your plan. AVARA shows a one-time code such as `AVR-7F3K-92QD`.
-4. Email the code to the AVARA owner at kasula.ashwath3180076@gmail.com and pay by cash or UPI. Keep AVARA open and online; it unlocks itself after approval and shows your plan and expiry.
+4. Email the code to the AVARA owner at {{CONTACT}} and pay by cash or UPI. Keep AVARA open and online; it unlocks itself after approval and shows your plan and expiry.
 5. The code works once, only on this computer, and expires after 48 hours unapproved. Changing the plan before approval gives a new code.
 
 ## Choose one AI option
