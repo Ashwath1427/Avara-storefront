@@ -138,6 +138,7 @@
       <button role="tab" data-tab="reviews" aria-selected="false">Reviews</button>
       <button role="tab" data-tab="emails" aria-selected="false">Emails</button>
       <button role="tab" data-tab="ai" aria-selected="false">AI</button>
+      <button role="tab" data-tab="calls" aria-selected="false">Calls</button>
       <button role="tab" data-tab="lock" aria-selected="false">Number lock</button>
       <button role="tab" data-tab="audit" aria-selected="false">Audit log</button>
     </nav>
@@ -265,6 +266,13 @@
       <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Messages</th><th>Model calls</th><th>Last used</th></tr></thead><tbody id="ai-body"></tbody></table></div>
     </section>
 
+    <section class="panel" data-panel="calls" hidden>
+      <div class="row"><button class="btn secondary" id="calls-refresh" type="button">Refresh</button></div>
+      <p id="calls-state" role="status"></p>
+      <p class="meta">Counts only: call notes and words are never shown. Your own computers (AI tab) have no limit.</p>
+      <div class="scroll"><table><thead><tr><th>Day (UTC)</th><th>Calls</th><th>Answered</th><th>Missed</th><th>Failed</th><th>Minutes</th></tr></thead><tbody id="calls-body"></tbody></table></div>
+    </section>
+
     <section class="panel" data-panel="audit" hidden>
       <div class="row"><button class="btn secondary" id="audit-refresh" type="button">Refresh</button></div>
       <div class="scroll"><table><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead><tbody id="audit-body"></tbody></table></div>
@@ -365,7 +373,7 @@ function selectTab(tab) {
   document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
   document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== tab);
   notice('');
-  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmailsTab, lock: loadLock, audit: loadAudit, ai: loadAi})[tab]();
+  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmailsTab, lock: loadLock, audit: loadAudit, ai: loadAi, calls: loadCalls})[tab]();
 }
 document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.onclick = () => selectTab(t.dataset.tab));
 
@@ -750,6 +758,25 @@ $('ai-computer-add').onclick = async () => {
   catch (error) { notice(error.message); }
 };
 $('ai-refresh').onclick = loadAi;
+
+async function loadCalls() {
+  try {
+    const r = await api('/api/owner/calls');
+    const set = ok => ok ? 'set' : 'MISSING';
+    $('calls-state').textContent = 'Calls are ' + (r.enabled ? 'ON' : 'OFF') + ' · switch ' + (r.switch ? 'on' : 'off (AVARA_CALLS_ENABLED=1)')
+      + ' · calls Groq key ' + set(r.groq) + ' · Gemini backup ' + (r.gemini ? 'on' : 'off') + ' · push keys ' + set(r.push)
+      + ' · scheduler secret ' + set(r.scheduler) + (r.ready ? '' : ' · database tables not added yet')
+      + ' · ' + r.phones + ' phones connected, ' + r.waiting + ' calls waiting · a month: free week ' + r.limits.free_week
+      + ', Basic ' + r.limits.basic + ', Pro ' + r.limits.pro;
+    const body = $('calls-body'); body.textContent = '';
+    for (const d of r.days) {
+      const tr = el('tr');
+      for (const value of [d.day, d.calls, d.answered, d.missed, d.failed, d.minutes]) tr.append(el('td', '', String(value)));
+      body.append(tr);
+    }
+  } catch (error) { notice(error.message); }
+}
+$('calls-refresh').onclick = loadCalls;
 
 async function loadAudit() {
   try {

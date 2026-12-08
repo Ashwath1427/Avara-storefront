@@ -135,13 +135,13 @@ def _pieces(provider: str, response, notes: dict):
                 yield piece
 
 
-def start(job: dict):
+def start(job: dict, use: dict | None = None):
     """(provider, model, first piece, the rest, notes) from the first provider that answers, or None.
 
     Waiting for the first piece means a provider that fails is replaced before the app has seen anything.
     """
     for provider, build in (('groq', _groq), ('gemini', _gemini)):
-        key = keys()[provider]
+        key = (use or keys())[provider]  # calls pass their own keys
         if not key or (provider == 'gemini' and job.get('no_backup')):
             continue
         started = time.monotonic()

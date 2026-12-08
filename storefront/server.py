@@ -11,6 +11,7 @@ import secrets
 import smtplib
 import sqlite3
 import ssl
+import sys
 import threading
 import time
 import urllib.parse
@@ -26,9 +27,10 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from pydantic import BaseModel, Field
 
 try:  # Imported as storefront.server in tests, as server on Render.
-    from . import ai_chat, licensing
+    from . import ai_chat, calls, licensing
 except ImportError:
     import ai_chat
+    import calls
     import licensing
 
 ROOT = Path(__file__).resolve().parent
@@ -904,6 +906,7 @@ def contact_page(name: str, media_type: str = 'text/html', **kwargs) -> Response
     link = f'<a href="mailto:{address}">{address}</a>' if address else 'the address in your AVARA emails'
     text = (ROOT / name).read_text(encoding='utf-8')
     text = text.replace('{{CONTACT_LINK}}', link).replace('{{CONTACT}}', address or 'the address in your AVARA emails')
+    text = text.replace('{{CALLS_BACKUP}}', calls.backup_sentence())
     return Response(text, media_type=media_type, **kwargs)
 
 
@@ -4706,3 +4709,7 @@ def receive_crash_report(data: CrashReport, request: Request, background_tasks: 
     for owner in OWNER_EMAILS:
         background_tasks.add_task(_deliver_customer_email, None, owner, 'crash_report', subject, body, data.installation or None)
     return {'ok': True}
+
+
+# AVARA calls you (1.3.1): its routes live in calls.py
+calls_tick, calls_ring = calls.install(app, sys.modules[__name__])

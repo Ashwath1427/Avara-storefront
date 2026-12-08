@@ -1,0 +1,226 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AVARA on your phone</title>
+<link rel="manifest" href="/phone.webmanifest"><link rel="apple-touch-icon" href="/phone-icon.png">
+<meta name="theme-color" content="#000000">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}[hidden]{display:none!important}
+body{min-height:100dvh;display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px 22px;color:#f2f2f7;
+ font:16px/1.5 system-ui,"Segoe UI",sans-serif;background:radial-gradient(520px 420px at 50% 12%,rgba(20,184,166,.30),transparent 65%) #05070a}
+main{width:100%;max-width:420px;flex:1;display:flex;flex-direction:column;align-items:center}
+h1{font-size:24px;margin:6px 0}p{color:#a9a9b8;margin:6px 0}
+.orb{width:140px;height:140px;border-radius:50%;margin:26px 0 20px;background:radial-gradient(circle at 36% 32%,#ccfbf1,#2dd4bf 40%,#0f766e 72%,#042f2e);box-shadow:0 0 0 12px rgba(45,212,191,.10),0 0 60px rgba(45,212,191,.40)}
+.orb.talking{animation:pulse 1s ease-in-out infinite}.orb.hearing{box-shadow:0 0 0 18px rgba(45,212,191,.28),0 0 70px rgba(45,212,191,.6)}
+@keyframes pulse{50%{transform:scale(1.07)}}
+@media (prefers-reduced-motion:reduce){.orb.talking{animation:none}}
+button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:15px;cursor:pointer;color:#00201c;background:#2dd4bf}
+button.wide{width:100%;margin-top:12px}button.line{background:none;border:1px solid rgba(45,212,191,.45);color:#2dd4bf}
+input{width:100%;margin-top:12px;padding:14px;border-radius:12px;border:1px solid #33333d;background:#16161f;color:#fff;font:700 22px/1 ui-monospace,monospace;letter-spacing:.2em;text-align:center;text-transform:uppercase}
+.round{display:flex;gap:34px;margin-top:auto;padding-top:24px}.round div{font-size:13px;color:#a9a9b8}
+.round button{display:block;width:68px;height:68px;border-radius:50%;margin:0 auto 6px;background:#23232d;color:#fff;font-size:24px}
+.round button.green{background:#22c55e}.round button.red{background:#ef4444}.round button[aria-pressed="true"]{background:#f2f2f7;color:#000}
+.say{width:100%;text-align:left;background:rgba(255,255,255,.06);border-radius:14px;padding:11px 14px;margin-top:10px}.say.you{background:rgba(45,212,191,.14)}
+ul{list-style:none;width:100%;margin-top:10px}li{background:rgba(255,255,255,.05);border-radius:12px;padding:10px 14px;margin-top:8px;text-align:left}
+#note{color:#fcd34d;min-height:1.5em;margin-top:12px}
+</style></head><body>
+<main>
+ <section id="pair" hidden>
+  <div class="orb"></div><h1>Connect your phone</h1>
+  <p id="ios" hidden><b>iPhone:</b> tap Share, then <b>Add to Home Screen</b>, and open the new AVARA icon.</p>
+  <div id="pair-form">
+   <p>Enter the code shown in AVARA › Phone, then allow notifications.</p>
+   <input id="code" maxlength="9" autocomplete="off" aria-label="Code from AVARA">
+   <button class="wide" id="allow">Allow notifications</button>
+  </div>
+ </section>
+ <section id="home" hidden style="width:100%">
+  <div class="orb" style="margin:26px auto 20px"></div><h1>Connected</h1>
+  <p>AVARA can call this phone. Silent mode and Do Not Disturb can keep it quiet.</p>
+  <ul id="booked"></ul>
+  <button class="wide line" id="remove">Remove this phone</button>
+ </section>
+ <section id="incoming" hidden style="flex:1;display:flex;flex-direction:column;align-items:center">
+  <div class="orb talking"></div><h1>AVARA</h1><p id="why">Incoming call</p>
+  <div class="round"><div><button class="red" id="decline" aria-label="Decline">✕</button>Decline</div>
+   <div><button class="green" id="answer" aria-label="Answer">✆</button>Answer</div></div>
+ </section>
+ <section id="talk" hidden style="flex:1;width:100%;display:flex;flex-direction:column;align-items:center">
+  <div class="orb" id="orb"></div><h1>AVARA</h1><p id="clock" role="timer">0:00</p>
+  <div id="words" aria-live="polite" style="width:100%"></div>
+  <div class="round"><div><button id="mute" aria-pressed="false" aria-label="Mute">🎙</button>Mute</div>
+   <div><button class="red" id="end" aria-label="End call">✕</button>End</div></div>
+ </section>
+ <p id="note" role="status"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const store = window.localStorage;
+const note = text => { $('note').textContent = text || ''; };
+const show = id => { for (const s of ['pair', 'home', 'incoming', 'talk']) $(s).hidden = s !== id; };
+const clock = epoch => new Date(epoch * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
+let call = null;   // {id, history, started, timer, recorder, stream, muted, over}
+
+async function api(path, body) {
+  const r = await fetch('/api/phone/' + path, {method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+    headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + (store.avaraPhone || '')}});
+  const result = await r.json().catch(() => ({}));
+  if (r.status === 401) { delete store.avaraPhone; show('pair'); }
+  if (!r.ok) throw new Error(result.detail || 'Something went wrong. Try again.');
+  return result;
+}
+
+const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+$('allow').onclick = async () => {
+  try {
+    note('');
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('This browser cannot receive calls. Use Chrome on Android, or add this page to your Home Screen on iPhone.');
+    const {key} = await api('key');
+    await navigator.serviceWorker.register('/phone-sw.js', {scope: '/phone'});
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications were not allowed. Allow them for this site, then try again.');
+    const reg = await navigator.serviceWorker.getRegistration('/phone');
+    while (!reg.active) await new Promise(r => setTimeout(r, 200));
+    await (await reg.pushManager.getSubscription())?.unsubscribe();
+    const subscription = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: bytes(key)});
+    const label = /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Browser';
+    store.avaraPhone = (await api('pair', {code: $('code').value, subscription, label})).token;
+    history.replaceState(null, '', '/phone');
+    home();
+  } catch (error) { note(error.message); }
+};
+
+async function home() {
+  if (!store.avaraPhone) return show('pair');
+  try {
+    const me = await api('me');
+    if (me.ringing) return incoming(me.ringing.id, me.ringing.note);
+    show('home');
+    $('booked').replaceChildren(...me.booked.map(c => { const li = document.createElement('li'); li.textContent = clock(c.due_at) + ' · ' + (c.note || (c.kind === 'wake' ? 'Wake-up call' : 'Call')); return li; }));
+  } catch (error) { note(error.message); }
+}
+
+function incoming(id, why) {
+  if (call) return;
+  show('incoming');
+  $('why').textContent = why ? 'Incoming · ' + why : 'Incoming call';
+  $('answer').onclick = () => answer(id);
+  $('decline').onclick = async () => { try { await api('call', {id, do: 'decline'}); home(); } catch (e) { note(e.message); } };
+}
+
+function bubble(text, who) {
+  if (!text) return;
+  const div = document.createElement('div'); div.className = 'say ' + who; div.textContent = text;
+  $('words').append(div);
+  while ($('words').children.length > 4) $('words').firstChild.remove();
+}
+
+// the phone's own voice reads the answer: no voice service, hardly any data
+function speak(text) {
+  return new Promise(done => {
+    if (!text || !window.speechSynthesis) return done();
+    const line = new SpeechSynthesisUtterance(text);
+    const finish = () => { $('orb').classList.remove('talking'); done(); };
+    line.onend = line.onerror = finish;
+    setTimeout(finish, 4000 + text.length * 90);
+    speechSynthesis.cancel(); $('orb').classList.add('talking'); speechSynthesis.speak(line);
+  });
+}
+
+// records one sentence: stops after 1.2 s of quiet, or 12 s
+function listen(me) {
+  return new Promise(done => {
+    const recorder = new MediaRecorder(me.stream), chunks = [];
+    const context = me.audio, meter = context.createAnalyser(), source = context.createMediaStreamSource(me.stream);
+    source.connect(meter);
+    const data = new Uint8Array(meter.fftSize), started = Date.now();
+    let heard = false, quiet = Date.now();
+    me.recorder = recorder;
+    recorder.ondataavailable = e => chunks.push(e.data);
+    const timer = setInterval(() => {
+      meter.getByteTimeDomainData(data);
+      const loud = Math.sqrt(data.reduce((sum, v) => sum + (v - 128) ** 2, 0) / data.length) > 6 && !me.muted;
+      $('orb').classList.toggle('hearing', loud);
+      if (loud) { heard = true; quiet = Date.now(); }
+      if (me.over || (heard && Date.now() - quiet > 1200) || Date.now() - started > 12000) recorder.state !== 'inactive' && recorder.stop();
+    }, 100);
+    recorder.onstop = () => { clearInterval(timer); source.disconnect(); done(heard && !me.over ? new Blob(chunks, {type: recorder.mimeType}) : null); };
+    recorder.start();
+  });
+}
+
+const base64 = blob => new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result.split(',')[1]); r.readAsDataURL(blob); });
+
+async function answer(id) {
+  const me = call = {id, history: [], started: Date.now(), over: false, muted: false};
+  try {
+    me.audio = new AudioContext();   // created in the tap, so the phone lets it run
+    me.stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const first = await api('call', {id, do: 'answer'});
+    show('talk'); note(''); $('words').replaceChildren();
+    me.timer = setInterval(() => {
+      const s = Math.floor((Date.now() - me.started) / 1000);
+      $('clock').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+      if (s >= first.seconds_left) hangUp();
+    }, 500);
+    bubble(first.say, ''); me.history.push('AVARA: ' + first.say); await speak(first.say);
+    let silent = 0;
+    while (!me.over) {
+      const blob = await listen(me);
+      if (me.over) break;
+      if (!blob) { if (!me.muted && ++silent >= 3) break; continue; }
+      silent = 0;
+      let turn;
+      try { turn = await api('say', {id, audio: await base64(blob), mime: blob.type.split(';')[0], history: me.history.slice(-6)}); }
+      catch (error) { note(error.message); await speak(error.message); continue; }
+      if (me.over) break;
+      note(''); bubble(turn.heard, 'you'); bubble(turn.say, '');
+      me.history.push('User: ' + turn.heard, 'AVARA: ' + turn.say);
+      await speak(turn.say);
+      if (turn.end) break;
+    }
+    hangUp();
+  } catch (error) {
+    note(error.name === 'NotAllowedError' ? 'Allow the microphone to talk to AVARA.' : error.message);
+    hangUp(true);
+  }
+}
+
+async function hangUp(failed) {
+  const me = call;
+  if (!me || me.over) return;
+  me.over = true; call = null;
+  clearInterval(me.timer);
+  window.speechSynthesis?.cancel();
+  if (me.recorder?.state === 'recording') me.recorder.stop();
+  me.stream?.getTracks().forEach(t => t.stop());
+  me.audio?.close();
+  if (!failed) { try { await api('call', {id: me.id, do: 'end', seconds: Math.round((Date.now() - me.started) / 1000)}); } catch {} }
+  const said = $('note').textContent;
+  await home(); note(said);
+}
+$('end').onclick = () => hangUp();
+$('mute').onclick = () => { if (!call) return; call.muted = !call.muted; $('mute').setAttribute('aria-pressed', call.muted); call.stream.getAudioTracks().forEach(t => { t.enabled = !call.muted; }); };
+$('remove').onclick = async () => { try { await api('remove', {}); delete store.avaraPhone; show('pair'); note('Removed.'); } catch (e) { note(e.message); } };
+
+async function act(id, what) {
+  if (!store.avaraPhone) return show('pair');
+  if (what === 'decline' || what === 'snooze') {
+    try { const r = await api('call', {id, do: what}); await home(); note(r.message); } catch (e) { note(e.message); }
+  } else {   // the microphone needs a tap: show the incoming screen with Answer
+    incoming(id, what === 'missed' ? 'You missed this call' : '');
+  }
+}
+navigator.serviceWorker?.addEventListener('message', e => act(e.data.call, e.data.do));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !call && store.avaraPhone) home(); });
+
+(function start() {
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const ios = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches;
+  if (hash.get('call')) { history.replaceState(null, '', '/phone'); return act(Number(hash.get('call')), hash.get('do')); }
+  if (hash.get('c') && !store.avaraPhone) {
+    $('code').value = hash.get('c'); $('ios').hidden = !ios; return show('pair');
+  }
+  $('ios').hidden = !ios;
+  home();
+})();
+</script>
+</body></html>
