@@ -765,7 +765,7 @@ async function loadCalls() {
     const set = ok => ok ? 'set' : 'MISSING';
     $('calls-state').textContent = 'Calls are ' + (r.enabled ? 'ON' : 'OFF') + ' · switch ' + (r.switch ? 'on' : 'off (AVARA_CALLS_ENABLED=1)')
       + ' · calls Groq key ' + set(r.groq) + ' · Gemini backup ' + (r.gemini ? 'on' : 'off') + ' · push keys ' + set(r.push)
-      + ' · scheduler secret ' + set(r.scheduler) + (r.ready ? '' : ' · database tables not added yet')
+      + ' · Android app ' + (r.android ? 'on' : 'off (AVARA_FCM_SERVICE_ACCOUNT)') + ' · scheduler secret ' + set(r.scheduler) + (r.ready ? '' : ' · database tables not added yet')
       + ' · ' + r.phones + ' phones connected, ' + r.waiting + ' calls waiting · a month: free week ' + r.limits.free_week
       + ', Basic ' + r.limits.basic + ', Pro ' + r.limits.pro;
     const body = $('calls-body'); body.textContent = '';

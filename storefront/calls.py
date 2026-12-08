@@ -13,6 +13,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import urllib.parse
 import urllib.request
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -70,9 +71,29 @@ def vapid() -> tuple[str, str]:
     return (os.environ.get('AVARA_VAPID_PUBLIC_KEY', '').strip(), os.environ.get('AVARA_VAPID_PRIVATE_KEY', '').strip())
 
 
+def fcm_account() -> dict | None:
+    """The Firebase service account (Render variable AVARA_FCM_SERVICE_ACCOUNT, the whole JSON file), or None."""
+    try:
+        account = json.loads(os.environ.get('AVARA_FCM_SERVICE_ACCOUNT', '') or 'null')
+    except ValueError:
+        logger.warning('AVARA_FCM_SERVICE_ACCOUNT is not valid JSON')
+        return None
+    needed = ('project_id', 'client_email', 'private_key')
+    return account if isinstance(account, dict) and all(account.get(k) for k in needed) else None
+
+
 def enabled() -> bool:
-    """Real calls need the switch, the calls' own Groq key and the push keys. Gemini is an optional backup."""
-    return bool(switch_on() and keys()['groq'] and all(vapid()))
+    """Real calls need the switch, the calls' own Groq key and a way to ring: web push keys and/or Firebase (the
+    Android app). Gemini is an optional backup."""
+    return bool(switch_on() and keys()['groq'] and (all(vapid()) or fcm_account()))
+
+
+def can_ring(subscription: str) -> bool:
+    try:
+        value = json.loads(subscription or '{}')
+    except ValueError:
+        return False
+    return bool(fcm_account()) if 'fcm' in value else all(vapid())
 
 
 def backup_sentence() -> str:
@@ -83,8 +104,64 @@ def backup_sentence() -> str:
             'improve its products.')
 
 
+_fcm_token: dict = {}
+
+
+def _fcm_access(account: dict) -> str:
+    """A Google access token for sending, from the service account (kept about 50 minutes)."""
+    if _fcm_token.get('until', 0) > time.time():
+        return _fcm_token['value']
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    def b64(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b'=').decode()
+    now = int(time.time())
+    claims = {'iss': account['client_email'], 'scope': 'https://www.googleapis.com/auth/firebase.messaging',
+              'aud': account.get('token_uri') or 'https://oauth2.googleapis.com/token', 'iat': now, 'exp': now + 3600}
+    unsigned = b64(json.dumps({'alg': 'RS256', 'typ': 'JWT'}).encode()) + '.' + b64(json.dumps(claims).encode())
+    key = serialization.load_pem_private_key(account['private_key'].encode(), password=None)
+    assertion = unsigned + '.' + b64(key.sign(unsigned.encode(), padding.PKCS1v15(), hashes.SHA256()))
+    body = urllib.parse.urlencode({'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion': assertion})
+    request = urllib.request.Request(claims['aud'], data=body.encode(),
+                                     headers={'Content-Type': 'application/x-www-form-urlencoded'})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        answer = json.load(response)
+    _fcm_token.update(value=answer['access_token'], until=now + min(int(answer.get('expires_in', 3600)), 3600) - 600)
+    return _fcm_token['value']
+
+
+def push_fcm(token: str, payload: dict) -> None:
+    """A high-priority data message to the AVARA Android app: it rings with the phone's own incoming-call screen."""
+    account = fcm_account()
+    if not account:
+        raise OSError('Firebase is not set up on the server')
+    ring = payload.get('state') == 'ring'
+    message = {'message': {'token': token, 'data': {k: str(v) for k, v in payload.items()},
+                           'android': {'priority': 'HIGH', 'ttl': '60s' if ring else '86400s'}}}
+    request = urllib.request.Request(
+        f"https://fcm.googleapis.com/v1/projects/{account['project_id']}/messages:send", data=json.dumps(message).encode(),
+        headers={'Authorization': 'Bearer ' + _fcm_access(account), 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=15):
+            return
+    except HTTPError as error:
+        try:
+            reason = json.dumps(json.loads(error.read(4096)))
+        except ValueError:
+            reason = ''
+        if error.code == 404 or 'UNREGISTERED' in reason or (error.code == 400 and 'registration token' in reason.lower()):
+            raise LookupError('gone') from None
+        if error.code == 401:
+            _fcm_token.clear()
+        raise OSError(f'Firebase answered {error.code}') from None
+
+
 def push(subscription: dict, payload: dict) -> None:
-    """One encrypted notification. Raises LookupError when the phone's address no longer exists."""
+    """One notification (web push, or Firebase for the Android app). Raises LookupError when the phone's address no
+    longer exists."""
+    if 'fcm' in subscription:
+        return push_fcm(str(subscription['fcm']), payload)
     from py_vapid import Vapid02
     from pywebpush import WebPushException, webpush
     contact = os.environ.get('AVARA_CONTACT_EMAIL', '').strip()
@@ -100,6 +177,9 @@ def push(subscription: dict, payload: dict) -> None:
 
 
 def allowed_subscription(value: dict) -> bool:
+    if 'fcm' in value:  # the Android app: a Firebase registration token, nothing else
+        return (set(value) == {'fcm'} and bool(fcm_account())
+                and bool(re.fullmatch(r'[A-Za-z0-9_:\-]{20,4096}', str(value['fcm']))))
     url = urlsplit(str(value.get('endpoint') or ''))
     host = url.hostname or ''
     keys_given = value.get('keys') or {}
@@ -306,7 +386,7 @@ def install(app, store):
             row = con.execute('SELECT c.kind, c.note, c.plain, c.status, p.subscription, p.calls_on, c.installation_id '
                               'FROM calls c LEFT JOIN call_phones p ON p.installation_id=c.installation_id WHERE c.id=?',
                               (call_id,)).fetchone()
-        if not row or not row[4] or not row[5] or not all(vapid()):
+        if not row or not row[4] or not row[5] or not can_ring(row[4]):
             if wait:
                 set_status(call_id, 'failed')
                 raise PermissionError('not connected or switched off')
@@ -523,6 +603,8 @@ def install(app, store):
         store.rate_limit(f'phone-pair:{store.client_ip(request)}', 6, 60)  # a few tries a minute; real visitor address
         store.rate_limit(f'phone-pair-hour:{store.client_ip(request)}', 30, 3600)
         if not allowed_subscription(data.subscription):
+            if 'fcm' in data.subscription:
+                raise HTTPException(422, 'Calls through the AVARA app are not switched on yet. Use the web page for now.')
             raise HTTPException(422, "This browser's notifications can't be used. Try Chrome on Android or Safari on iPhone.")
         token, now = secrets.token_hex(32), int(time.time())
         with database() as con:
@@ -694,7 +776,7 @@ def install(app, store):
         response.headers['Cache-Control'] = 'no-store'
         now = int(time.time())
         result = {'enabled': enabled(), 'switch': switch_on(), 'groq': bool(keys()['groq']), 'gemini': bool(keys()['gemini']),
-                  'push': all(vapid()), 'scheduler': bool(os.environ.get('AVARA_CALLS_CRON_SECRET')), 'limits': MONTHLY,
+                  'push': all(vapid()), 'android': bool(fcm_account()), 'scheduler': bool(os.environ.get('AVARA_CALLS_CRON_SECRET')), 'limits': MONTHLY,
                   'ready': False, 'phones': 0, 'waiting': 0, 'days': []}
         with database() as con:
             if not ready(con):
