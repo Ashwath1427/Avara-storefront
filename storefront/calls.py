@@ -30,7 +30,7 @@ except ImportError:
 logger = logging.getLogger('avara.calls')
 
 MONTHLY = {'free_week': 3, 'basic': 20, 'pro': 60}   # calls; the free week's 3 are for the whole week
-TESTS_A_DAY = 3
+TESTS_A_DAY = 5               # customers; the owner's computers have no limit
 MAX_SECONDS = 300
 RETRY_SECONDS = 120
 ATTEMPTS = 3                  # the first ring and 2 retries
@@ -191,6 +191,34 @@ def pc_request(words: str) -> bool:
     asked = re.search(rf"\b(?:{_PC_ACTIONS})\b", words)
     return bool(asked and (re.search(rf"\b(?:{_PC_WORDS})\b", words[asked.start():])
                            or re.search(r"\b(?:on|in) (?:my|the) (?:laptop|computer|pc|desktop)\b", words)))
+
+
+def time_of(words: str, now: int, tz: int) -> int | None:
+    """'at 7 pm', 'at 7 30 am', 'at 7 tomorrow', "at 7 o'clock" (punctuation already removed) -> the next such moment.
+    No am/pm: whichever of the morning or evening comes first; tomorrow without am/pm means the morning."""
+    found = re.search(r"\bat (\d{1,2})(?: (\d{2}))? ?(am|pm|a m|p m|o'?clock|in the morning|in the evening|at night|tonight)?\b", words)
+    if not found or int(found.group(1)) > 23 or int(found.group(2) or 0) > 59:
+        return None
+    hour, minute, part = int(found.group(1)), int(found.group(2) or 0), (found.group(3) or '').replace(' ', '')
+    local = now + tz * 60
+    day = local - local % 86400 + (86400 if re.search(r'\btomorrow\b', words) else 0)
+    if part in ('am', 'inthemorning') or hour >= 13 or hour == 0:
+        hours = [hour % 12 if part else hour]
+    elif part in ('pm', 'intheevening', 'atnight', 'tonight'):
+        hours = [hour % 12 + 12]
+    else:
+        hours = [hour % 12] if 'tomorrow' in words else [hour % 12, hour % 12 + 12]
+    for extra in (0, 86400):
+        for h in hours:
+            moment = day + extra + h * 3600 + minute * 60
+            if moment > local:
+                return moment - tz * 60
+    return None
+
+
+def when_said(epoch: int, now: int, tz: int) -> str:
+    days = (epoch + tz * 60) // 86400 - (now + tz * 60) // 86400
+    return ('tomorrow ' if days == 1 else '') + 'at ' + local_clock(epoch, tz)
 
 
 def answer_turn(kind: str, note: str, tz: int, now: int, plan: str, history: list[str], heard: str) -> str:
@@ -423,7 +451,12 @@ def install(app, store):
             elif data.action == 'test':
                 if not enabled():
                     raise HTTPException(503, OFF_MESSAGE)
-                store.rate_limit(f'calls-test:{inst}', TESTS_A_DAY, 86400)
+                store.rate_limit(f'calls-test:{inst}', 20, 3600)  # only against runaway clicking
+                tests = con.execute("SELECT COUNT(*) FROM calls WHERE installation_id=? AND kind='test' AND created>?",
+                                    (inst, now - 86400)).fetchone()[0]
+                if limit is not None and tests >= TESTS_A_DAY:
+                    raise HTTPException(429, f"You've used today's {TESTS_A_DAY} test calls. Book one instead, "
+                                             'for example "call me in 2 minutes".')
                 if not phone[1]:
                     raise HTTPException(409, 'Calls are switched off for this phone. Turn on "Calls and notifications" first.')
                 call_id = add(con, inst, who, 'test', '', data.tz, now, False, now)
@@ -432,7 +465,7 @@ def install(app, store):
                 booked = {'enabled': True, 'id': call_id, 'now': False, 'message': 'Calling your phone now.'}
             else:  # status
                 rows = con.execute("SELECT id, kind, note, due_at, status, plain FROM calls WHERE installation_id=? "
-                                   "AND kind!='test' AND (status IN ('booked','ringing') OR due_at>?) ORDER BY due_at DESC LIMIT 20",
+                                   "AND (status IN ('booked','ringing') OR due_at>?) ORDER BY due_at DESC LIMIT 20",
                                    (inst, now - 86400)).fetchall()
                 return {'enabled': enabled(), 'plan': plan, 'limit': limit, 'used': used(con, who, since),
                         'phone': {'label': phone[0], 'on': bool(phone[1]), 'since': phone[2], 'sharing_plan': bool(phone[3])}
@@ -615,15 +648,18 @@ def install(app, store):
             with database() as con:
                 con.execute("UPDATE calls SET status='booked', attempts=0, due_at=?, next_at=? WHERE id=?", (later, later, data.id))
             return {'heard': heard, 'say': f"Okay, I'll call again at {local_clock(later, tz)}.", 'end': True}
-        remind = re.search(r'\b(?:remind me|call me(?: back| again)?)\b(.*)', words)
-        if remind and (delay := delay_of(remind.group(1))):
-            about = re.search(r'\bto (.+)$', remind.group(1))
+        remind = re.search(r'\b(?:remind me|call me(?: back| again)?|wake me(?: up)?)\b(.*)', words)
+        if remind and (due := (now + delay if (delay := delay_of(remind.group(1))) else time_of(remind.group(1), now, tz))):
+            about = re.search(r'\b(?:to|about) (.+)$', remind.group(1))
+            what = re.sub(r"\s*\b(?:in \S+ (?:minute|min|hour|hr)s?|at \d.*|tomorrow|tonight|today)\b.*$", '',
+                          about.group(1)).strip() if about else ''
+            kind_now = 'wake' if remind.group(0).startswith('wake') else 'reminder'
             with database() as con:
                 limit, since = account(con, inst, now)[2:]
                 plain = limit is not None and used(con, who, since) >= limit
-                add(con, inst, who, 'reminder', about.group(1) if about else note, tz, now + delay, plain, now)
+                add(con, inst, who, kind_now, what or note, tz, due, plain, now)
             how = 'send you a notification' if plain else 'call you'
-            return {'heard': heard, 'say': f"Done. I'll {how} at {local_clock(now + delay, tz)}.", 'end': False}
+            return {'heard': heard, 'say': f"Done. I'll {how} {when_said(due, now, tz)}.", 'end': False}
         offer = re.search(r"Shall I remind you in 10 minutes to (.+?)\?$", (data.history or [''])[-1])
         if offer and re.match(r"(?:yes|yeah|yep|ya|haan|ha|sure|ok(?:ay)?|please|do it|go ahead)\b", words):
             with database() as con:
