@@ -70,22 +70,30 @@ async function api(path, body) {
 }
 
 const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+let pairing = false;   // a second tap while this runs would cancel the address the first one gave the server
 $('allow').onclick = async () => {
+  if (pairing) return;
+  pairing = true; $('allow').disabled = true;
   try {
-    note('');
+    note('Connecting…');
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('This browser cannot receive calls. Use Chrome on Android, or add this page to your Home Screen on iPhone.');
     const {key} = await api('key');
     await navigator.serviceWorker.register('/phone-sw.js', {scope: '/phone'});
     if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications were not allowed. Allow them for this site, then try again.');
     const reg = await navigator.serviceWorker.getRegistration('/phone');
     while (!reg.active) await new Promise(r => setTimeout(r, 200));
-    await (await reg.pushManager.getSubscription())?.unsubscribe();
-    const subscription = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: bytes(key)});
+    const want = bytes(key), old = await reg.pushManager.getSubscription();
+    const have = old?.options?.applicationServerKey ? new Uint8Array(old.options.applicationServerKey) : null;
+    const same = have && have.length === want.length && have.every((b, i) => b === want[i]);
+    if (old && !same) await old.unsubscribe();
+    const subscription = same ? old : await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: want});
     const label = /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Browser';
     store.avaraPhone = (await api('pair', {code: $('code').value, subscription, label})).token;
     history.replaceState(null, '', '/phone');
+    note('Connected. AVARA can call this phone now.');
     home();
   } catch (error) { note(error.message); }
+  finally { pairing = false; $('allow').disabled = false; }
 };
 
 async function home() {

@@ -42,6 +42,8 @@ PUSH_HOSTS = ('fcm.googleapis.com', 'android.googleapis.com', 'updates.push.serv
               '.notify.windows.com')
 CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 OFF_MESSAGE = 'AVARA calls are switched off right now.'
+PHONE_GONE = ("Your phone stopped accepting AVARA's notifications, so it was disconnected. "
+              'Press New code in AVARA and connect the phone again.')
 
 SQLITE_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS call_phones (installation_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
@@ -194,13 +196,17 @@ def install(app, store):
         with database() as con:
             con.execute('UPDATE calls SET status=? WHERE id=?', (status, call_id))
 
-    def ring(call_id: int, missed: bool = False):
-        """Send the notifications for one call (in a background thread)."""
+    def ring(call_id: int, missed: bool = False, wait: bool = False, first: int = 0):
+        """Send the notifications for one call (in a background thread). wait=True (Test call): the first notification
+        is sent while the PC waits and a failure is raised, so the PC can say what went wrong; the rest follow."""
         with database() as con:
             row = con.execute('SELECT c.kind, c.note, c.plain, c.status, p.subscription, p.calls_on, c.installation_id '
                               'FROM calls c LEFT JOIN call_phones p ON p.installation_id=c.installation_id WHERE c.id=?',
                               (call_id,)).fetchone()
         if not row or not row[4] or not row[5] or not all(vapid()):
+            if wait:
+                set_status(call_id, 'failed')
+                raise PermissionError('not connected or switched off')
             return set_status(call_id, 'failed') if not missed else None
         kind, note, plain, _status, subscription, _on, inst = row
         what = {'wake': 'Wake-up call', 'test': 'Test call', 'task': 'About your PC'}.get(kind, 'Reminder')
@@ -213,7 +219,7 @@ def install(app, store):
             if plain:
                 push(json.loads(subscription), {'title': 'AVARA', 'body': body, 'call': call_id, 'state': 'plain'})
                 return set_status(call_id, 'sent')
-            for number in range(RINGS):
+            for number in range(first, RINGS):
                 if number:
                     time.sleep(RING_GAP)
                     with database() as con:
@@ -221,12 +227,19 @@ def install(app, store):
                     if not state or state[0] != 'ringing':
                         return
                 push(json.loads(subscription), {'title': 'AVARA is calling', 'body': body, 'call': call_id, 'state': 'ring'})
+                if wait:
+                    return start(ring, call_id, False, False, number + 1)
         except LookupError:  # the phone removed the app or its permission
             with database() as con:
                 con.execute('DELETE FROM call_phones WHERE installation_id=?', (inst,))
             set_status(call_id, 'failed')
+            if wait:
+                raise
         except (OSError, ValueError) as error:
             logger.warning('call push failed (%s)', type(error).__name__)
+            if wait:
+                set_status(call_id, 'failed')
+                raise OSError('push failed') from None
 
     def start(target, *args):
         threading.Thread(target=target, args=args, daemon=True).start()
@@ -336,8 +349,12 @@ def install(app, store):
                 if not enabled():
                     raise HTTPException(503, OFF_MESSAGE)
                 store.rate_limit(f'calls-test:{inst}', TESTS_A_DAY, 86400)
+                if not phone[1]:
+                    raise HTTPException(409, 'Calls are switched off for this phone. Turn on "Calls and notifications" first.')
                 call_id = add(con, inst, who, 'test', '', data.tz, now, False, now)
-                booked = {'enabled': True, 'id': call_id, 'now': True, 'message': 'Calling your phone now.'}
+                # claimed here, so the scheduler never rings it a second time
+                con.execute("UPDATE calls SET status='ringing', attempts=1, next_at=? WHERE id=?", (now + RETRY_SECONDS, call_id))
+                booked = {'enabled': True, 'id': call_id, 'now': False, 'message': 'Calling your phone now.'}
             else:  # status
                 rows = con.execute("SELECT id, kind, note, due_at, status, plain FROM calls WHERE installation_id=? "
                                    "AND kind!='test' AND (status IN ('booked','ringing') OR due_at>?) ORDER BY due_at DESC LIMIT 20",
@@ -347,6 +364,15 @@ def install(app, store):
                         if phone else None,
                         'calls': [{'id': r[0], 'kind': r[1], 'note': r[2], 'due_at': r[3], 'status': r[4], 'plain': bool(r[5])}
                                   for r in rows]}
+        if data.action == 'test':
+            try:
+                ring(booked['id'], wait=True)
+            except LookupError:
+                raise HTTPException(410, PHONE_GONE) from None
+            except PermissionError:
+                raise HTTPException(409, 'Connect your phone first: open Phone in AVARA.') from None
+            except OSError:
+                raise HTTPException(502, "Your phone's notification service didn't answer. Try again in a minute.") from None
         if booked['now']:
             tick(now)
         return booked
@@ -386,7 +412,8 @@ def install(app, store):
 
     @app.post('/api/phone/pair')
     def phone_pair(data: PairRequest, request: Request):
-        store.rate_limit(f'phone-pair:{store.client_ip(request)}', 10, 600)
+        store.rate_limit(f'phone-pair:{store.client_ip(request)}', 6, 60)  # a few tries a minute; real visitor address
+        store.rate_limit(f'phone-pair-hour:{store.client_ip(request)}', 30, 3600)
         if not allowed_subscription(data.subscription):
             raise HTTPException(422, "This browser's notifications can't be used. Try Chrome on Android or Safari on iPhone.")
         token, now = secrets.token_hex(32), int(time.time())
