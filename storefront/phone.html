@@ -133,24 +133,31 @@ function speak(text) {
   });
 }
 
-// records one sentence: stops after 1.2 s of quiet, or 12 s
+// records one turn. Speech = louder than this room's own noise for at least 0.3 s; the turn ends after 1.3 s of
+// quiet (0.9 s after a short "yes"), after 20 s of talking, or when nobody starts talking within 8 s
 function listen(me) {
   return new Promise(done => {
     const recorder = new MediaRecorder(me.stream), chunks = [];
     const context = me.audio, meter = context.createAnalyser(), source = context.createMediaStreamSource(me.stream);
     source.connect(meter);
     const data = new Uint8Array(meter.fftSize), started = Date.now();
-    let heard = false, quiet = Date.now();
+    let spoke = 0, talkStart = 0, quiet = Date.now();
+    me.floor = me.floor || 4;
     me.recorder = recorder;
     recorder.ondataavailable = e => chunks.push(e.data);
     const timer = setInterval(() => {
       meter.getByteTimeDomainData(data);
-      const loud = Math.sqrt(data.reduce((sum, v) => sum + (v - 128) ** 2, 0) / data.length) > 6 && !me.muted;
+      const level = Math.sqrt(data.reduce((sum, v) => sum + (v - 128) ** 2, 0) / data.length);
+      const loud = !me.muted && level > Math.max(6, me.floor * 2.5);
+      if (!loud) me.floor = me.floor * 0.95 + level * 0.05;   // follows the room's noise
       $('orb').classList.toggle('hearing', loud);
-      if (loud) { heard = true; quiet = Date.now(); }
-      if (me.over || (heard && Date.now() - quiet > 1200) || Date.now() - started > 12000) recorder.state !== 'inactive' && recorder.stop();
+      if (loud) { spoke += 100; quiet = Date.now(); if (!talkStart) talkStart = Date.now(); }
+      const heard = spoke >= 300, pause = spoke < 800 ? 900 : 1300;
+      const finished = heard && Date.now() - quiet > pause;
+      const tooLong = talkStart && Date.now() - talkStart > 20000, nobody = !heard && Date.now() - started > 8000;
+      if (me.over || finished || tooLong || nobody) recorder.state !== 'inactive' && recorder.stop();
     }, 100);
-    recorder.onstop = () => { clearInterval(timer); source.disconnect(); done(heard && !me.over ? new Blob(chunks, {type: recorder.mimeType}) : null); };
+    recorder.onstop = () => { clearInterval(timer); source.disconnect(); done(spoke >= 300 && !me.over ? new Blob(chunks, {type: recorder.mimeType}) : null); };
     recorder.start();
   });
 }
@@ -161,7 +168,7 @@ async function answer(id) {
   const me = call = {id, history: [], started: Date.now(), over: false, muted: false};
   try {
     me.audio = new AudioContext();   // created in the tap, so the phone lets it run
-    me.stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    me.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
     const first = await api('call', {id, do: 'answer'});
     show('talk'); note(''); $('words').replaceChildren();
     me.timer = setInterval(() => {
@@ -183,6 +190,7 @@ async function answer(id) {
       note(''); bubble(turn.heard, 'you'); bubble(turn.say, '');
       me.history.push('User: ' + turn.heard, 'AVARA: ' + turn.say);
       await speak(turn.say);
+      await new Promise(r => setTimeout(r, 250));   // the end of AVARA's own voice is not your turn
       if (turn.end) break;
     }
     hangUp();

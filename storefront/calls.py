@@ -107,19 +107,63 @@ def allowed_subscription(value: dict) -> bool:
             and bool(keys_given.get('p256dh')) and bool(keys_given.get('auth')) and len(json.dumps(value)) < 2000)
 
 
-def transcribe(key: str, audio: bytes, mime: str) -> str:
+STT_MODELS = ('whisper-large-v3', 'whisper-large-v3-turbo')  # the full model first: better with Indian English
+# what Whisper writes for silence, breathing or noise; never treated as something the user said
+_NOT_SPEECH = re.compile(r"(?:thank you|thanks(?: for watching)?|you|bye|okay|so|uh+|um+|hmm+|music|silence|\W*)[.!?]*", re.I)
+
+
+def _whisper(key: str, model: str, audio: bytes, mime: str, hint: str) -> str:
     boundary = secrets.token_hex(16)
     name = 'say.' + {'audio/mp4': 'mp4', 'audio/ogg': 'ogg', 'audio/wav': 'wav'}.get(mime, 'webm')
+    fields = (('model', model), ('response_format', 'verbose_json'), ('language', 'en'), ('temperature', '0'),
+              ('prompt', hint[:400]))
     parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"\r\n\r\n{value}\r\n'.encode()
-             for field, value in (('model', os.environ.get('AVARA_CALLS_STT_MODEL', 'whisper-large-v3-turbo')),
-                                  ('response_format', 'json'))]
+             for field, value in fields]
     parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
                  f'Content-Type: {mime}\r\n\r\n'.encode() + audio + f'\r\n--{boundary}--\r\n'.encode())
     request = urllib.request.Request('https://api.groq.com/openai/v1/audio/transcriptions', data=b''.join(parts),
                                      headers={'Authorization': 'Bearer ' + key, 'User-Agent': 'AVARA-Server',
                                               'Content-Type': 'multipart/form-data; boundary=' + boundary})
     with urllib.request.urlopen(request, timeout=30) as response:
-        return str(json.load(response).get('text') or '').strip()
+        result = json.load(response)
+    segments = result.get('segments')
+    if isinstance(segments, list) and segments:  # drop the parts Whisper itself thinks were not speech
+        kept = [s for s in segments if not (float(s.get('no_speech_prob') or 0) > 0.6 and float(s.get('avg_logprob') or 0) < -0.7)]
+        return ' '.join(str(s.get('text') or '').strip() for s in kept).strip()
+    return str(result.get('text') or '').strip()
+
+
+def _gemini_hears(key: str, audio: bytes, mime: str, hint: str) -> str:
+    job = {'prompt': 'Write down exactly what the speaker says, in English, and nothing else. If nobody speaks, write '
+                     'nothing. Context: ' + hint, 'system': '', 'max_tokens': 200, 'json': False,
+           'image': base64.b64encode(audio).decode(), 'mime': mime, 'no_backup': False}
+    answer = ai_chat.start(job, {'groq': '', 'gemini': key})
+    if not answer:
+        raise OSError('Gemini did not answer')
+    _provider, _model, first, rest, _notes = answer
+    return (first + ''.join(rest)).strip()
+
+
+def transcribe(key: str, audio: bytes, mime: str, hint: str = '') -> str:
+    """Speech to text with the calls' own keys: Whisper large, then Whisper turbo, then Gemini (if its key is set).
+    Silence and noise come back as ""."""
+    chosen = os.environ.get('AVARA_CALLS_STT_MODEL', '').strip()
+    models = [m for m in dict.fromkeys((chosen, *STT_MODELS)) if m]
+    failure = None
+    for model in models if key else ():
+        try:
+            text = _whisper(key, model, audio, mime, hint)
+            return '' if _NOT_SPEECH.fullmatch(text) else text
+        except HTTPError as error:
+            failure = error
+            if error.code in (400, 401, 403, 413):  # the same audio or key fails on every model
+                break
+        except (OSError, ValueError) as error:
+            failure = error
+    if keys()['gemini']:
+        text = _gemini_hears(keys()['gemini'], audio, mime, hint)
+        return '' if _NOT_SPEECH.fullmatch(text) else text
+    raise failure or OSError('no speech-to-text key')
 
 
 def reply(system: str, prompt: str) -> str:
@@ -134,6 +178,37 @@ def reply(system: str, prompt: str) -> str:
     except (OSError, ValueError, KeyError, TypeError):
         text = first
     return re.sub(r'<think>.*?</think>|[*_#`]', '', text, flags=re.S).strip()[:600]
+
+
+_PC_WORDS = (r"laptop|computer|pc|desktop|screen|screenshot|webcam|camera|chrome|browser|spotify|youtube|whatsapp|notepad|"
+             r"ms word|microsoft word|excel|vs ?code|file|folder|app|application|volume|wifi|bluetooth|music|song|window|tab")
+_PC_ACTIONS = (r"open|close|start|launch|run|quit|shut ?down|restart|reboot|turn (?:on|off)|switch (?:on|off)|lock|"
+               r"play|pause|mute|unmute|type|send|delete|install|take (?:a )?(?:photo|picture|screenshot)|show|search")
+
+
+def pc_request(words: str) -> bool:
+    """'open camera on my laptop', 'play music on my pc', 'shut down the computer': things only the PC can do."""
+    asked = re.search(rf"\b(?:{_PC_ACTIONS})\b", words)
+    return bool(asked and (re.search(rf"\b(?:{_PC_WORDS})\b", words[asked.start():])
+                           or re.search(r"\b(?:on|in) (?:my|the) (?:laptop|computer|pc|desktop)\b", words)))
+
+
+def answer_turn(kind: str, note: str, tz: int, now: int, plan: str, history: list[str], heard: str) -> str:
+    """The AI's reply for one turn. The plan is background, only for questions about the day."""
+    today = time.strftime('%A %d %B', time.gmtime(now + tz * 60))
+    plan = plan.strip()
+    plan_line = ("If the user asks about their day, plan or schedule: "
+                 + ("their plan for today is empty." if not plan or plan.lower().startswith('nothing') else
+                    f"today's plan is: {plan}.") + " Do not mention the plan otherwise."
+                 if plan else
+                 'You cannot see their plan; only if they ask, say they can switch on "Let calls read today\'s plan" in AVARA.')
+    system = ('You are AVARA, a friendly personal assistant, on a short voice call with the user. Answer what they '
+              'just said in one or two short spoken sentences, plain words, no lists or symbols. Do not repeat earlier '
+              'answers or add extra news. If you did not understand, ask them to say it again. '
+              f'It is {today}, {local_clock(now, tz)} their time. This is a {kind} call{": " + note if note else ""}. '
+              + plan_line + ' You cannot control their computer or phone from this call yet.')
+    lines = [line[:300] for line in history[-6:] if line.startswith(('User: ', 'AVARA: '))]
+    return reply(system, '\n'.join([*lines, 'User: ' + heard]))
 
 
 def local_clock(epoch: int, tz: int) -> str:
@@ -521,8 +596,10 @@ def install(app, store):
         store.rate_limit(f'phone-say:{data.id}', 40, 3600)
         heard = data.text.strip()
         if data.audio:
+            hint = ("A phone call with AVARA, a personal assistant, in Indian English. "
+                    f"{'About: ' + note + '. ' if note else ''}The user may say: remind me, call me back, snooze, goodbye.")
             try:
-                heard = transcribe(keys()['groq'], base64.b64decode(data.audio), data.mime)
+                heard = transcribe(keys()['groq'], base64.b64decode(data.audio), data.mime, hint)
             except HTTPError as error:
                 logger.warning('call speech-to-text answered %s', error.code)
                 raise HTTPException(503, "I couldn't hear that. Try again.") from None
@@ -547,14 +624,22 @@ def install(app, store):
                 add(con, inst, who, 'reminder', about.group(1) if about else note, tz, now + delay, plain, now)
             how = 'send you a notification' if plain else 'call you'
             return {'heard': heard, 'say': f"Done. I'll {how} at {local_clock(now + delay, tz)}.", 'end': False}
-        system = ('You are AVARA on a short voice call with the user. Answer in at most two short spoken sentences, '
-                  f'plain words, no lists or symbols. Their local time is {local_clock(now, tz)}. '
-                  f'This call is a {kind} call{": " + note if note else ""}. '
-                  + (f"Today's plan: {plan[0]}" if plan and plan[0] else
-                     'You do not have their plan; if asked, say they can switch on "Let calls read today\'s plan" in AVARA.')
-                  + ' You cannot control their computer or phone from this call.')
-        answer = reply(system, '\n'.join([*(line[:300] for line in data.history), 'User: ' + heard]))
-        return {'heard': heard, 'say': answer or "Sorry, I'm busy right now. Try again in a moment.", 'end': False}
+        offer = re.search(r"Shall I remind you in 10 minutes to (.+?)\?$", (data.history or [''])[-1])
+        if offer and re.match(r"(?:yes|yeah|yep|ya|haan|ha|sure|ok(?:ay)?|please|do it|go ahead)\b", words):
+            with database() as con:
+                limit, since = account(con, inst, now)[2:]
+                plain = limit is not None and used(con, who, since) >= limit
+                add(con, inst, who, 'reminder', offer.group(1)[:120], tz, now + 600, plain, now)
+            how = 'send you a notification' if plain else 'call you'
+            return {'heard': heard, 'say': f"Done. I'll {how} at {local_clock(now + 600, tz)} about it.", 'end': False}
+        if pc_request(words):
+            task = re.sub(r"^(?:(?:hey |ok )?avara |please |can you |could you |will you )+|\b(?:please|for me)\b", '',
+                          words).strip() or 'do that'
+            return {'heard': heard, 'end': False,
+                    'say': f"I can't control your computer from a call yet; that's coming soon. "
+                           f"Shall I remind you in 10 minutes to {task}?"}
+        return {'heard': heard, 'say': answer_turn(kind, note, tz, now, plan[0] if plan else '', data.history, heard) or
+                "Sorry, I'm busy right now. Try again in a moment.", 'end': False}
 
     # ---------------------------------------------------------------- scheduler and owner page
     @app.post('/api/calls/tick')
