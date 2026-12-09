@@ -2169,6 +2169,18 @@ def _send_text_email(to_email: str, subject: str, body: str, transport: str):
         smtp.send_message(msg)
 
 
+def provider_error(exc: HTTPError) -> str:
+    """'Email provider HTTP 400: <the provider's reason>', with any email address in the reason left out."""
+    reason = ''
+    try:
+        detail = json.loads(exc.read(2000) or b'{}')
+        reason = str(detail.get('message') or detail.get('error') or detail.get('name') or '')[:220]
+    except Exception:
+        pass
+    reason = re.sub(r'\S+@\S+', '<address>', reason)
+    return f'Email provider HTTP {exc.code}' + (f': {reason}' if reason else '')
+
+
 def _deliver_customer_email(user_id, to_email, kind, subject, body, ref):
     transport, status, error = email_transport(), 'sent', None
     if kind in EMAIL_SWITCHES and kind != 'update_released' and not switch_state(kind)['on']:
@@ -2181,13 +2193,7 @@ def _deliver_customer_email(user_id, to_email, kind, subject, body, ref):
         try:
             _send_text_email(to_email, subject, body, transport)
         except HTTPError as exc:
-            reason = ''
-            try:
-                detail = json.loads(exc.read(2000) or b'{}')
-                reason = str(detail.get('message') or detail.get('error') or detail.get('name') or '')[:220]
-            except Exception:
-                pass
-            status, error = 'failed', f'Email provider HTTP {exc.code}' + (f': {reason}' if reason else '')
+            status, error = 'failed', provider_error(exc)
         except (OSError, ValueError, KeyError) as exc:
             status, error = 'failed', type(exc).__name__
     if status != 'sent':
@@ -4114,6 +4120,9 @@ def send_confirm_code(email: str, name: str, code: str) -> bool:
         _send_text_email(email, 'Your AVARA code', f'Hi {name},\n\nYour AVARA code is {code}. It works for 15 minutes.\n\n'
                          'If you did not create an AVARA account, ignore this email.\n\nAVARA', email_transport())
         return True
+    except HTTPError as error:  # before OSError (its parent): keep the provider's reason for the log
+        logger.warning('Confirmation code email failed (%s)', provider_error(error))
+        return False
     except (HTTPException, OSError, ValueError, KeyError) as error:
         logger.warning('Confirmation code email failed (%s)', type(error).__name__)
         return False
