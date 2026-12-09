@@ -652,6 +652,19 @@ def install(app, store):
             con.execute('DELETE FROM call_phones WHERE installation_id=?', (inst,))
         return {'message': 'Removed.'}
 
+    class TokenUpdate(BaseModel):
+        subscription: dict
+
+    @app.post('/api/phone/token')
+    def phone_token(data: TokenUpdate, request: Request):
+        """The Android app got a new Firebase token: ring that one from now on."""
+        if 'fcm' not in data.subscription or not allowed_subscription(data.subscription):
+            raise HTTPException(422, "That app token can't be used.")
+        with database() as con:
+            inst = phone_of(con, request)
+            con.execute('UPDATE call_phones SET subscription=? WHERE installation_id=?', (json.dumps(data.subscription), inst))
+        return {'ok': True}
+
     class CallAct(BaseModel):
         id: int
         do: str = Field(pattern=r'^(answer|decline|end|snooze|now)$')

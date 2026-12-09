@@ -57,7 +57,10 @@ ul{list-style:none;width:100%;margin-top:10px}li{background:rgba(255,255,255,.05
 const $ = id => document.getElementById(id);
 const store = window.localStorage;
 const note = text => { $('note').textContent = text || ''; };
-const show = id => { for (const s of ['pair', 'home', 'incoming', 'talk']) $(s).hidden = s !== id; };
+const show = id => {
+  for (const s of ['pair', 'home', 'incoming', 'talk']) $(s).hidden = s !== id;
+  window.AvaraApp?.shown?.(id);   // the Android app stops ringing, and shows the lock screen again after a call
+};
 const clock = epoch => new Date(epoch * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
 let call = null;   // {id, history, started, timer, recorder, stream, muted, over}
 
@@ -81,6 +84,7 @@ $('allow').onclick = async () => {
       const fcm = window.AvaraApp.fcmToken();
       if (!fcm) throw new Error('The app is still getting ready. Check the internet, wait a few seconds and try again.');
       store.avaraPhone = (await api('pair', {code: $('code').value, subscription: {fcm}, label: 'Android app'})).token;
+      store.avaraFcm = fcm;
       history.replaceState(null, '', '/phone');
       note('Connected. AVARA can call this phone now.');
       return home();
@@ -230,6 +234,8 @@ async function act(id, what) {
   if (!store.avaraPhone) return show('pair');
   if (what === 'decline' || what === 'snooze') {
     try { const r = await api('call', {id, do: what}); await home(); note(r.message); } catch (e) { note(e.message); }
+  } else if (what === 'answer' && window.AvaraApp) {   // the app's Answer button: the app needs no second tap
+    answer(id);
   } else {   // the microphone needs a tap: show the incoming screen with Answer
     incoming(id, what === 'missed' ? 'You missed this call' : '');
   }
@@ -242,6 +248,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !c
   const ios = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches;
   if (hash.get('call')) { history.replaceState(null, '', '/phone'); return act(Number(hash.get('call')), hash.get('do')); }
   if (window.AvaraApp) $('allow').textContent = 'Connect';
+  const fcm = window.AvaraApp?.fcmToken();   // Firebase can give the app a new token: tell the server
+  if (fcm && store.avaraPhone && fcm !== store.avaraFcm) {
+    api('token', {subscription: {fcm}}).then(() => { store.avaraFcm = fcm; }).catch(() => {});
+  }
   if (hash.get('c') && !store.avaraPhone) {
     $('code').value = hash.get('c'); $('ios').hidden = !ios;
     if (/Android/.test(navigator.userAgent) && !window.AvaraApp && /^[A-Za-z0-9-]{4,12}$/.test(hash.get('c'))) {
