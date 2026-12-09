@@ -22,6 +22,11 @@ input{width:100%;margin-top:12px;padding:14px;border-radius:12px;border:1px soli
 .say{width:100%;text-align:left;background:rgba(255,255,255,.06);border-radius:14px;padding:11px 14px;margin-top:10px}.say.you{background:rgba(45,212,191,.14)}
 ul{list-style:none;width:100%;margin-top:10px}li{background:rgba(255,255,255,.05);border-radius:12px;padding:10px 14px;margin-top:8px;text-align:left}
 #note{color:#fcd34d;min-height:1.5em;margin-top:12px}
+#remote{width:100%}#screen{width:100%;border-radius:10px;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;min-height:120px;display:block}
+#remote .bar{display:flex;gap:8px;margin-top:10px}#remote .bar button{flex:1;padding:12px}#rstop{background:#ef4444;color:#fff}
+#keys{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}#keys button{flex:1 0 22%;padding:10px;background:#23232d;color:#fff}
+#rtext{font:16px system-ui;letter-spacing:0;text-transform:none;text-align:left}#hidden{padding:40px 10px;color:#fcd34d}
+#card{background:rgba(255,255,255,.08);border-radius:14px;padding:12px;margin-top:10px;text-align:left}#card .bar button{padding:10px}
 </style></head><body>
 <main>
  <section id="pair" hidden>
@@ -38,6 +43,7 @@ ul{list-style:none;width:100%;margin-top:10px}li{background:rgba(255,255,255,.05
   <div class="orb" style="margin:26px auto 20px"></div><h1>Connected</h1>
   <p>AVARA can call this phone. Silent mode and Do Not Disturb can keep it quiet.</p>
   <ul id="booked"></ul>
+  <button class="wide" id="open-remote" hidden>Remote control</button>
   <button class="wide line" id="remove">Remove this phone</button>
  </section>
  <section id="incoming" hidden style="flex:1;display:flex;flex-direction:column;align-items:center">
@@ -51,6 +57,19 @@ ul{list-style:none;width:100%;margin-top:10px}li{background:rgba(255,255,255,.05
   <div class="round"><div><button id="mute" aria-pressed="false" aria-label="Mute">🎙</button>Mute</div>
    <div><button class="red" id="end" aria-label="End call">✕</button>End</div></div>
  </section>
+ <section id="remote" hidden>
+  <p id="rstate" role="status">Connecting to your PC…</p>
+  <img id="screen" alt="Your PC's screen" hidden><p id="hidden" hidden></p>
+  <div id="card" hidden><b id="ctitle"></b><p id="cmsg"></p><div class="bar" id="cbuttons"></div></div>
+  <p id="step"></p>
+  <div class="bar"><button id="rstop">Stop</button><button class="line" id="rtake">Take over</button><button class="line" id="rclose">Close</button></div>
+  <div id="control" hidden>
+   <p>Tap = click · hold = right-click · two fingers = scroll</p>
+   <input id="rtext" maxlength="500" placeholder="Type on the PC" autocomplete="off" aria-label="Text to type on the PC">
+   <div id="keys"><button data-key="enter">Enter</button><button data-key="backspace">⌫</button><button data-key="tab">Tab</button><button data-key="esc">Esc</button>
+    <button data-key="up">↑</button><button data-key="down">↓</button><button data-key="pageup">PgUp</button><button data-key="pagedown">PgDn</button><button id="rsend">Send text</button></div>
+  </div>
+ </section>
  <p id="note" role="status"></p>
 </main>
 <script>
@@ -58,7 +77,7 @@ const $ = id => document.getElementById(id);
 const store = window.localStorage;
 const note = text => { $('note').textContent = text || ''; };
 const show = id => {
-  for (const s of ['pair', 'home', 'incoming', 'talk']) $(s).hidden = s !== id;
+  for (const s of ['pair', 'home', 'incoming', 'talk', 'remote']) $(s).hidden = s !== id;
   window.AvaraApp?.shown?.(id);   // the Android app stops ringing, and shows the lock screen again after a call
 };
 const clock = epoch => new Date(epoch * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
@@ -85,6 +104,7 @@ $('allow').onclick = async () => {
       if (!fcm) throw new Error('The app is still getting ready. Check the internet, wait a few seconds and try again.');
       store.avaraPhone = (await api('pair', {code: $('code').value, subscription: {fcm}, label: 'Android app'})).token;
       store.avaraFcm = fcm;
+      keepKey();
       history.replaceState(null, '', '/phone');
       note('Connected. AVARA can call this phone now.');
       return home();
@@ -102,6 +122,7 @@ $('allow').onclick = async () => {
     const subscription = same ? old : await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: want});
     const label = /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Browser';
     store.avaraPhone = (await api('pair', {code: $('code').value, subscription, label})).token;
+    keepKey();
     history.replaceState(null, '', '/phone');
     note('Connected. AVARA can call this phone now.');
     home();
@@ -115,6 +136,7 @@ async function home() {
     const me = await api('me');
     if (me.ringing) return incoming(me.ringing.id, me.ringing.note);
     show('home');
+    $('open-remote').hidden = !store.avaraKey;
     $('booked').replaceChildren(...me.booked.map(c => { const li = document.createElement('li'); li.textContent = clock(c.due_at) + ' · ' + (c.note || (c.kind === 'wake' ? 'Wake-up call' : 'Call')); return li; }));
   } catch (error) { note(error.message); }
 }
@@ -243,6 +265,144 @@ async function act(id, what) {
 navigator.serviceWorker?.addEventListener('message', e => act(e.data.call, e.data.do));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !call && store.avaraPhone) home(); });
 
+// ------------------------------------------------------------------ phone remote control (1.3.2)
+// The PC's key came in the QR's #k= part, which browsers never send to a server. Everything to and from the PC is
+// sealed with it (AES-GCM), so the website only passes on noise. The PC numbers its session; old commands are refused.
+let pendingKey = null;
+function keepKey() { if (pendingKey) { store.avaraKey = pendingKey; pendingKey = null; } else delete store.avaraKey; }
+const b64u = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = text => bytes(text);
+const enc = new TextEncoder(), dec = new TextDecoder();
+let rc = null;   // {socket, key, s, last, n, taken, img}
+
+async function seal(message) {
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const body = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv: nonce, additionalData: enc.encode('avara-remote phone')}, rc.key, enc.encode(JSON.stringify(message))));
+  const all = new Uint8Array(12 + body.length); all.set(nonce); all.set(body, 12);
+  return b64u(all);
+}
+async function unseal(text) {
+  const raw = unb64u(text);
+  return JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: enc.encode('avara-remote pc')}, rc.key, raw.slice(12))));
+}
+async function command(message) {
+  if (!rc || !rc.s || rc.socket.readyState !== 1) return;
+  rc.socket.send(JSON.stringify({t: 'x', d: await seal({...message, s: rc.s, n: ++rc.n})}));
+}
+const rstate = text => { $('rstate').textContent = text; };
+
+function unlock(why) {   // the phone's own fingerprint/face/PIN (AVARA Calls app)
+  return new Promise(done => {
+    if (!window.AvaraApp?.unlock) return done(false);
+    window.avaraUnlocked = (ok, message) => { if (!ok && message) note(message); done(Boolean(ok)); };
+    window.AvaraApp.unlock(why);
+  });
+}
+
+$('open-remote').onclick = async () => {
+  if (!window.AvaraApp?.unlock) return note('Remote control opens in the AVARA Calls app, which checks your fingerprint or PIN first.');
+  if (!await unlock('Open remote control')) return;
+  openRemote();
+};
+
+async function openRemote() {
+  closeRemote(true);
+  note(''); show('remote'); rstate('Connecting to your PC…');
+  $('screen').hidden = true; $('hidden').hidden = true; $('card').hidden = true; $('control').hidden = true; $('step').textContent = '';
+  window.AvaraApp?.keepOn?.(true);
+  const key = await crypto.subtle.importKey('raw', unb64u(store.avaraKey), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/v2/remote/phone');
+  const me = rc = {socket, key, s: null, last: 0, n: 0, taken: false};
+  socket.onopen = () => socket.send(JSON.stringify({token: store.avaraPhone || ''}));
+  socket.onclose = () => { if (rc === me) { rstate('Disconnected from the PC.'); window.AvaraApp?.keepOn?.(false); } };
+  socket.onmessage = async e => {
+    if (rc !== me) return;
+    const m = JSON.parse(e.data);
+    if (m.t === 'refused') return rstate(m.why);
+    if (m.t === 'end') return rstate(m.why === 'time' ? 'Remote sessions last up to an hour. Open it again to carry on.' : 'Disconnected.');
+    if (m.t === 'replaced') return rstate('Remote control opened somewhere else.');
+    if (m.t === 'ready' || m.t === 'peer') {
+      if (!(m.peer || m.on)) rstate('Your PC isn\'t connected. Check it\'s on, AVARA is open, and Settings › Phone remote is switched on.');
+      return;
+    }
+    if (m.t !== 'x') return;
+    let msg;
+    try { msg = await unseal(m.d); } catch { return rstate('This phone\'s key doesn\'t match the PC. Scan a new QR from AVARA › Phone.'); }
+    if (msg.hello) { me.s = msg.s; me.last = msg.n; me.n = 0; me.taken = false; $('control').hidden = true; rstate('Connected. The PC shows that you\'re watching.'); return command({do: 'watch'}); }
+    if (msg.s !== me.s || !(msg.n > me.last)) return;   // an old message
+    me.last = msg.n;
+    if (msg.frame) {
+      if (msg.frame.hidden) { $('screen').hidden = true; $('hidden').hidden = false; $('hidden').textContent = 'Hidden on the phone: ' + msg.frame.hidden; }
+      else { $('hidden').hidden = true; $('screen').hidden = false; $('screen').src = 'data:image/jpeg;base64,' + msg.frame.jpg; }
+      return command({do: 'next'});
+    }
+    if (msg.end) { rstate('Session ended: ' + msg.end + '. Tap Remote control to watch again.'); me.taken = false; $('control').hidden = true; return; }
+    if ('take' in msg) { me.taken = msg.take; $('control').hidden = !msg.take; return rstate(msg.take ? 'You\'re in control. AVARA\'s Agent Mode pauses while you are.' : 'Take-over wasn\'t allowed on the PC.'); }
+    if (msg.said) return rstate(msg.said);
+    if (msg.agent) agentEvent(msg.agent);
+  };
+}
+
+const AGENT = {plan: [['start', 'Start'], ['cancel', 'Cancel']], ask: [['allow', 'Allow once'], ['skip', 'Skip'], ['stop', 'Stop']],
+  handover: [['continue', 'I did it, continue'], ['stop', 'Stop']], paused: [['resume', 'Resume'], ['stop', 'Stop']]};
+function agentEvent(a) {
+  if (a.type === 'agent_step') { $('step').textContent = `Agent: step ${a.index}/${a.total} · ${a.detail || ''}`; return; }
+  if (a.type === 'agent_ask') {
+    $('card').hidden = false; $('ctitle').textContent = a.title || 'AVARA Agent Mode'; $('cmsg').textContent = a.message || '';
+    $('cbuttons').replaceChildren(...(AGENT[a.kind] || []).map(([answer, label]) => {
+      const b = document.createElement('button'); b.textContent = label; if (answer !== 'allow' && answer !== 'start' && answer !== 'continue' && answer !== 'resume') b.className = 'line';
+      b.onclick = () => { command({do: 'agent', mission: a.mission_id, answer}); $('card').hidden = true; }; return b;
+    }));
+    return;
+  }
+  $('card').hidden = true;
+  if (a.type !== 'agent_answered') $('step').textContent = '';
+}
+
+function closeRemote(quiet) {
+  if (!rc) return;
+  const old = rc; rc = null;
+  try { old.socket.close(); } catch {}
+  window.AvaraApp?.keepOn?.(false);
+  if (!quiet) home();
+}
+$('rclose').onclick = async () => { await command({do: 'bye'}); closeRemote(); };
+$('rstop').onclick = () => command({do: 'stop'});
+$('rtake').onclick = async () => {
+  if (rc?.taken) return rstate('You\'re already in control.');
+  if (!await unlock('Take over your PC')) return;
+  rstate('Click Yes on the PC to allow this…');
+  command({do: 'take'});
+};
+for (const b of document.querySelectorAll('#keys [data-key]')) b.onclick = () => command({do: 'key', key: b.dataset.key});
+$('rsend').onclick = () => { const text = $('rtext').value; if (text) { command({do: 'type', text}); $('rtext').value = ''; } };
+
+(() => {   // tap = click, hold = right-click, two fingers = scroll
+  const img = $('screen');
+  let held = null, twoY = null;
+  const spot = t => { const r = img.getBoundingClientRect(); return {x: (t.clientX - r.left) / r.width, y: (t.clientY - r.top) / r.height}; };
+  img.addEventListener('touchstart', e => {
+    if (!rc?.taken) return;
+    if (e.touches.length === 2) { clearTimeout(held?.timer); held = null; twoY = (e.touches[0].clientY + e.touches[1].clientY) / 2; return; }
+    const at = spot(e.touches[0]);
+    held = {at, timer: setTimeout(() => { command({do: 'right', ...at}); held = null; }, 600)};
+  }, {passive: true});
+  img.addEventListener('touchmove', e => {
+    if (e.touches.length === 2 && twoY !== null) {
+      const y = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      if (Math.abs(y - twoY) > 30) { command({do: 'scroll', by: y > twoY ? 3 : -3}); twoY = y; }
+    } else if (held && e.touches.length === 1) {
+      const now = spot(e.touches[0]);
+      if (Math.abs(now.x - held.at.x) > 0.03 || Math.abs(now.y - held.at.y) > 0.03) { clearTimeout(held.timer); held = null; }
+    }
+  }, {passive: true});
+  img.addEventListener('touchend', e => {
+    if (held) { clearTimeout(held.timer); command({do: 'tap', ...held.at}); held = null; }
+    if (e.touches.length < 2) twoY = null;
+  });
+  img.addEventListener('click', e => { if (rc?.taken && !('ontouchstart' in window)) command({do: 'tap', ...spot(e)}); });
+})();
+
 (function start() {
   const hash = new URLSearchParams(location.hash.slice(1));
   const ios = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches;
@@ -252,10 +412,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !c
   if (fcm && store.avaraPhone && fcm !== store.avaraFcm) {
     api('token', {subscription: {fcm}}).then(() => { store.avaraFcm = fcm; }).catch(() => {});
   }
-  if (hash.get('c') && !store.avaraPhone) {
+  if (hash.get('c') && /^[A-Za-z0-9_-]{43}$/.test(hash.get('k') || '')) pendingKey = hash.get('k');
+  if (hash.get('c')) {   // a new QR while already paired: pair again (it carries a new remote key)
     $('code').value = hash.get('c'); $('ios').hidden = !ios;
     if (/Android/.test(navigator.userAgent) && !window.AvaraApp && /^[A-Za-z0-9-]{4,12}$/.test(hash.get('c'))) {
-      $('app').href = 'intent://phone?c=' + hash.get('c') + '#Intent;scheme=avaracalls;package=com.avara.calls;S.browser_fallback_url='
+      $('app').href = 'intent://phone?c=' + hash.get('c') + (pendingKey ? '&k=' + pendingKey : '') + '#Intent;scheme=avaracalls;package=com.avara.calls;S.browser_fallback_url='
         + encodeURIComponent(location.href) + ';end';
       $('app').hidden = false;
     }

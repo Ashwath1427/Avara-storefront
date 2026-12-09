@@ -27,11 +27,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from pydantic import BaseModel, Field
 
 try:  # Imported as storefront.server in tests, as server on Render.
-    from . import ai_chat, calls, licensing
+    from . import ai_chat, calls, licensing, remote
 except ImportError:
     import ai_chat
     import calls
     import licensing
+    import remote
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = os.environ.get('AVARA_STORE_DB', str(ROOT / 'store.db'))
@@ -4722,3 +4723,4 @@ def receive_crash_report(data: CrashReport, request: Request, background_tasks: 
 
 # AVARA calls you (1.3.1): its routes live in calls.py
 calls_tick, calls_ring = calls.install(app, sys.modules[__name__])
+remote.install(app, sys.modules[__name__])  # 1.3.2: phone remote control (remote.py)
