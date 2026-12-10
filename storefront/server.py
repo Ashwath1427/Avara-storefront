@@ -1257,9 +1257,17 @@ def _deliver_early_access_part(registration: dict, part: str, action):
         logger.warning('Early-access %s delivery failed (registration_id=%s, error=%s)',
                        part, registration.get('id'), safe_error)
     with db() as con:
-        con.execute(f'UPDATE early_access_registrations SET {status_column}=?, delivery_updated_at=?, '
-                    'delivery_error=CASE WHEN ?=\'\' THEN delivery_error ELSE ? END WHERE id=?',
-                    (state, int(time.time()), safe_error, part + ':' + safe_error if safe_error else '', registration['id']))
+        # Supabase stores this column as TIMESTAMPTZ; SQLite stores it as an
+        # epoch INTEGER. Keep the SQL type aligned with each backend.
+        if isinstance(con, sqlite3.Connection):
+            con.execute(f'UPDATE early_access_registrations SET {status_column}=?, delivery_updated_at=?, '
+                        'delivery_error=CASE WHEN ?=\'\' THEN delivery_error ELSE ? END WHERE id=?',
+                        (state, int(time.time()), safe_error,
+                         part + ':' + safe_error if safe_error else '', registration['id']))
+        else:
+            con.execute(f'UPDATE early_access_registrations SET {status_column}=?, delivery_updated_at=NOW(), '
+                        'delivery_error=CASE WHEN ?=\'\' THEN delivery_error ELSE ? END WHERE id=?',
+                        (state, safe_error, part + ':' + safe_error if safe_error else '', registration['id']))
 
 
 @app.get('/api/early-access/status')
@@ -1319,18 +1327,6 @@ def owner_early_access_diagnostics(request: Request, response: Response):
     owner_session(request)
     response.headers['Cache-Control'] = 'no-store'
     return early_access_diagnostics()
-
-
-@app.post('/api/owner/early-access/test')
-def owner_test_early_access(data: EarlyAccessRegistration, request: Request):
-    """Temporary controlled test route; requires the existing owner session/key and never enables public signup."""
-    owner_session(request)
-    if os.getenv('AVARA_EARLY_ACCESS_ENABLED', '').strip().lower() in ('1', 'true', 'yes'):
-        raise HTTPException(409, 'Disable public registration before using the owner test route.')
-    if not early_access_integrations_configured():
-        raise HTTPException(503, 'The private registration integrations are not configured.')
-    # Reuse the normal persistence and delivery logic while skipping only the public-enable gate.
-    return _create_early_access_registration(data, BackgroundTasks(), request, require_public_enabled=False)
 
 
 class EarlyAccessRetry(BaseModel):
