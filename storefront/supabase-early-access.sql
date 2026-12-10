@@ -28,5 +28,12 @@ CREATE INDEX IF NOT EXISTS early_access_registrations_status_idx
 CREATE INDEX IF NOT EXISTS early_access_registrations_plan_idx
     ON avara_store.early_access_registrations (preferred_plan);
 
+ALTER TABLE avara_store.early_access_registrations
+    ADD COLUMN IF NOT EXISTS sheets_status TEXT NOT NULL DEFAULT 'pending',
+    ADD COLUMN IF NOT EXISTS owner_email_status TEXT NOT NULL DEFAULT 'pending',
+    ADD COLUMN IF NOT EXISTS customer_email_status TEXT NOT NULL DEFAULT 'pending',
+    ADD COLUMN IF NOT EXISTS delivery_updated_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS delivery_error TEXT NOT NULL DEFAULT '';
+
 ALTER TABLE avara_store.early_access_registrations ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE avara_store.early_access_registrations FROM PUBLIC, anon, authenticated;

@@ -255,6 +255,15 @@ def db():
       CREATE INDEX IF NOT EXISTS early_access_created_idx ON early_access_registrations(created_at DESC);
       CREATE INDEX IF NOT EXISTS early_access_status_idx ON early_access_registrations(status);
       CREATE INDEX IF NOT EXISTS early_access_plan_idx ON early_access_registrations(preferred_plan);''')
+    for column, kind in (
+        ('sheets_status', "TEXT NOT NULL DEFAULT 'pending'"),
+        ('owner_email_status', "TEXT NOT NULL DEFAULT 'pending'"),
+        ('customer_email_status', "TEXT NOT NULL DEFAULT 'pending'"),
+        ('delivery_updated_at', 'INTEGER'),
+        ('delivery_error', "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if column not in {row[1] for row in con.execute('PRAGMA table_info(early_access_registrations)')}:
+            con.execute(f'ALTER TABLE early_access_registrations ADD COLUMN {column} {kind}')
     columns = {row[1] for row in con.execute('PRAGMA table_info(orders)')}
     if 'status' not in columns:
         con.execute("ALTER TABLE orders ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'")
@@ -1205,42 +1214,52 @@ def _safe_sheet_value(value: str) -> str:
 
 
 def _early_access_delivery(registration: dict):
-    """Send the private sheet row and two emails; failures are logged for retry by the owner."""
+    """Run each integration independently and persist its own outcome."""
     webhook = os.getenv('AVARA_EARLY_ACCESS_SHEETS_WEBHOOK', '').strip()
     transport = email_transport()
     owner = early_access_owner_email()
     payload = {key: _safe_sheet_value(value) for key, value in registration.items() if key != 'ip_hash'}
-    last_error = None
-    for attempt in range(2):
-        try:
-            body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-            timestamp = str(int(time.time()))
-            nonce = uuid.uuid4().hex
-            canonical = timestamp.encode() + b'.' + nonce.encode() + b'.' + body
-            signature = hmac.new(os.environ['AVARA_EARLY_ACCESS_WEBHOOK_SECRET'].encode(), canonical, hashlib.sha256).hexdigest()
-            query = urllib.parse.urlencode({'timestamp': timestamp, 'nonce': nonce, 'signature': signature})
-            separator = '&' if urllib.parse.urlsplit(webhook).query else '?'
-            signed_url = webhook + separator + query
-            request = urllib.request.Request(signed_url, data=body, headers={
-                'Content-Type': 'application/json', 'User-Agent': 'AVARA-Storefront/1.0'}, method='POST')
-            with urllib.request.urlopen(request, timeout=10) as response:
-                if response.status < 200 or response.status >= 300:
-                    raise RuntimeError(f'sheets bridge HTTP {response.status}')
-                ack = json.loads(response.read().decode('utf-8'))
-                if not isinstance(ack, dict) or ack.get('ok') is not True:
-                    raise RuntimeError('sheets bridge rejected registration')
-            _send_text_email(owner, 'New AVARA 1.3.3 early-access registration',
-                             '\n'.join(f'{key}: {value}' for key, value in registration.items() if key != 'ip_hash'), transport)
-            _send_text_email(registration['email'], 'You are on the AVARA 1.3.3 early-access list',
-                             'Thanks for your interest in AVARA 1.3.3. We will email you when early access opens.\n\n'
-                             f"Selected plan: {EARLY_ACCESS_PLAN_LABELS[registration['preferred_plan']]}\n"
-                             'There is no payment or activation required today.', transport)
-            return
-        except Exception as exc:  # pragma: no cover - provider/network dependent
-            last_error = exc
-            if attempt == 0 and 'signature' not in str(exc).lower():
-                time.sleep(0.5)
-    logger.error('Early-access delivery failed for registration %s: %s', registration.get('id'), type(last_error).__name__)
+    _deliver_early_access_part(registration, 'sheets', lambda: _post_early_access_sheet(webhook, payload))
+    _deliver_early_access_part(registration, 'owner_email', lambda: _send_text_email(
+        owner, 'New AVARA 1.3.3 early-access registration',
+        '\n'.join(f'{key}: {value}' for key, value in registration.items() if key != 'ip_hash'), transport))
+    _deliver_early_access_part(registration, 'customer_email', lambda: _send_text_email(
+        registration['email'], 'You are on the AVARA 1.3.3 early-access list',
+        'Thanks for your interest in AVARA 1.3.3. We will email you when early access opens.\n\n'
+        f"Selected plan: {EARLY_ACCESS_PLAN_LABELS[registration['preferred_plan']]}\n"
+        'There is no payment or activation required today.', transport))
+
+
+def _post_early_access_sheet(webhook: str, payload: dict):
+    body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    timestamp, nonce = str(int(time.time())), uuid.uuid4().hex
+    canonical = timestamp.encode() + b'.' + nonce.encode() + b'.' + body
+    signature = hmac.new(os.environ['AVARA_EARLY_ACCESS_WEBHOOK_SECRET'].encode(), canonical, hashlib.sha256).hexdigest()
+    query = urllib.parse.urlencode({'timestamp': timestamp, 'nonce': nonce, 'signature': signature})
+    separator = '&' if urllib.parse.urlsplit(webhook).query else '?'
+    signed_url = webhook + separator + query
+    req = urllib.request.Request(signed_url, data=body, headers={
+        'Content-Type': 'application/json', 'User-Agent': 'AVARA-Storefront/1.0'}, method='POST')
+    with urllib.request.urlopen(req, timeout=12) as response:
+        ack = json.loads(response.read().decode('utf-8'))
+        if response.status < 200 or response.status >= 300 or not isinstance(ack, dict) or ack.get('ok') is not True:
+            raise RuntimeError('webhook_acknowledgement_failed')
+
+
+def _deliver_early_access_part(registration: dict, part: str, action):
+    status_column = {'sheets':'sheets_status', 'owner_email':'owner_email_status',
+                     'customer_email':'customer_email_status'}[part]
+    try:
+        action()
+        state, safe_error = 'sent', ''
+    except Exception as exc:
+        state, safe_error = 'failed', type(exc).__name__[:60]
+        logger.warning('Early-access %s delivery failed (registration_id=%s, error=%s)',
+                       part, registration.get('id'), safe_error)
+    with db() as con:
+        con.execute(f'UPDATE early_access_registrations SET {status_column}=?, delivery_updated_at=?, '
+                    'delivery_error=CASE WHEN ?=\'\' THEN delivery_error ELSE ? END WHERE id=?',
+                    (state, int(time.time()), safe_error, part + ':' + safe_error if safe_error else '', registration['id']))
 
 
 @app.get('/api/early-access/status')
@@ -1312,6 +1331,47 @@ def owner_test_early_access(data: EarlyAccessRegistration, request: Request):
         raise HTTPException(503, 'The private registration integrations are not configured.')
     # Reuse the normal persistence and delivery logic while skipping only the public-enable gate.
     return _create_early_access_registration(data, BackgroundTasks(), request, require_public_enabled=False)
+
+
+class EarlyAccessRetry(BaseModel):
+    targets: list[str] = Field(min_length=1, max_length=3)
+
+
+@app.post('/api/owner/early-access/{registration_id}/retry')
+def owner_retry_early_access(registration_id: int, data: EarlyAccessRetry, request: Request):
+    owner_session(request)
+    allowed = {'sheets', 'owner_email', 'customer_email'}
+    if not set(data.targets) <= allowed:
+        raise HTTPException(400, 'Unknown delivery target.')
+    with db() as con:
+        row = con.execute('SELECT id,created_at,name,email,preferred_plan,operating_system,feedback,email_consent,ip_hash,'
+                          'sheets_status,owner_email_status,customer_email_status FROM early_access_registrations WHERE id=?',
+                          (registration_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Registration not found.')
+    statuses = dict(zip(('sheets','owner_email','customer_email'), row[9:12]))
+    for target in data.targets:
+        if statuses[target] == 'sent':
+            raise HTTPException(409, f'{target} was already recorded as sent; retry refused to prevent duplicates.')
+    registration = dict(zip(('id','created_at','name','email','preferred_plan','operating_system','feedback','email_consent','ip_hash'), row[:9]))
+    webhook, transport, owner = (os.getenv('AVARA_EARLY_ACCESS_SHEETS_WEBHOOK','').strip(), email_transport(), early_access_owner_email())
+    if not early_access_integrations_configured():
+        raise HTTPException(503, 'Early-access integrations are not configured.')
+    payload = {key: _safe_sheet_value(value) for key, value in registration.items() if key != 'ip_hash'}
+    actions = {
+        'sheets': lambda: _post_early_access_sheet(webhook, payload),
+        'owner_email': lambda: _send_text_email(owner, 'New AVARA 1.3.3 early-access registration',
+            '\n'.join(f'{key}: {value}' for key, value in registration.items() if key != 'ip_hash'), transport),
+        'customer_email': lambda: _send_text_email(registration['email'], 'You are on the AVARA 1.3.3 early-access list',
+            'Thanks for your interest in AVARA 1.3.3. We will email you when early access opens.\n\n'
+            f"Selected plan: {EARLY_ACCESS_PLAN_LABELS[registration['preferred_plan']]}\nThere is no payment or activation required today.", transport),
+    }
+    for target in data.targets:
+        _deliver_early_access_part(registration, target, actions[target])
+    with db() as con:
+        result = con.execute('SELECT sheets_status,owner_email_status,customer_email_status FROM early_access_registrations WHERE id=?',
+                             (registration_id,)).fetchone()
+    return {'delivery': dict(zip(('sheets','owner_email','customer_email'), result))}
 
 @app.post('/api/account')
 def account(data: Account, background_tasks: BackgroundTasks, request: Request):
