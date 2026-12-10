@@ -1169,6 +1169,36 @@ def early_access_configured() -> bool:
                 and early_access_integrations_configured())
 
 
+def early_access_diagnostics() -> dict:
+    """Safe, read-only readiness summary. Never returns values or exception messages."""
+    webhook = os.getenv('AVARA_EARLY_ACCESS_SHEETS_WEBHOOK', '').strip()
+    secret = os.getenv('AVARA_EARLY_ACCESS_WEBHOOK_SECRET', '').strip()
+    brevo = os.getenv('BREVO_API_KEY', '').strip()
+    sender = os.getenv('BREVO_SENDER_EMAIL', '').strip()
+    support = os.getenv('OWNER_CONTACT_EMAIL', '').strip()
+    owner = early_access_owner_email()
+    try:
+        db_ok = False
+        with db() as con:
+            con.execute('SELECT 1 FROM early_access_registrations LIMIT 0')
+            db_ok = True
+    except Exception:
+        db_ok = False
+    return {
+        'public_registration_enabled': os.getenv('AVARA_EARLY_ACCESS_ENABLED', '').strip().lower() in ('1', 'true', 'yes'),
+        'supabase_table_accessible': db_ok,
+        'webhook_url_present': bool(webhook),
+        'webhook_url_https': webhook.lower().startswith('https://'),
+        'webhook_secret_present': bool(secret),
+        'webhook_secret_length_ok': len(secret) >= 32,
+        'owner_email_present': bool(owner and re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', owner)),
+        'brevo_api_key_present': bool(brevo),
+        'brevo_sender_present': bool(sender),
+        'support_reply_to_present': bool(support and re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', support)),
+        'integrations_ready': early_access_integrations_configured() and db_ok,
+    }
+
+
 def _safe_sheet_value(value: str) -> str:
     text = str(value).replace('\\r', ' ').replace('\\n', ' ').strip()
     return "'" + text if text[:1] in ('=', '+', '-', '@') else text
@@ -1222,9 +1252,16 @@ def early_access_status(response: Response):
 @app.post('/api/early-access')
 def register_early_access(data: EarlyAccessRegistration, background_tasks: BackgroundTasks, request: Request):
     rate_limit(f'early-access-ip:{client_ip(request)}', 5, 3600)
+    return _create_early_access_registration(data, background_tasks, request, require_public_enabled=True)
+
+
+def _create_early_access_registration(data: EarlyAccessRegistration, background_tasks: BackgroundTasks,
+                                      request: Request, require_public_enabled: bool):
     if data.website.strip():
         raise HTTPException(400, 'Please complete the form normally.')
-    if not early_access_configured():
+    if require_public_enabled and not early_access_configured():
+        raise HTTPException(503, 'Early-access registration is being prepared. Please try again shortly.')
+    if not early_access_integrations_configured():
         raise HTTPException(503, 'Early-access registration is being prepared. Please try again shortly.')
     name = ' '.join(data.name.split())
     email = data.email.strip().lower()
@@ -1258,6 +1295,13 @@ def register_early_access(data: EarlyAccessRegistration, background_tasks: Backg
     return {'message': 'Thanks — you are on the AVARA 1.3.3 early-access list.'}
 
 
+@app.get('/api/owner/early-access/diagnostics')
+def owner_early_access_diagnostics(request: Request, response: Response):
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    return early_access_diagnostics()
+
+
 @app.post('/api/owner/early-access/test')
 def owner_test_early_access(data: EarlyAccessRegistration, request: Request):
     """Temporary controlled test route; requires the existing owner session/key and never enables public signup."""
@@ -1266,8 +1310,8 @@ def owner_test_early_access(data: EarlyAccessRegistration, request: Request):
         raise HTTPException(409, 'Disable public registration before using the owner test route.')
     if not early_access_integrations_configured():
         raise HTTPException(503, 'The private registration integrations are not configured.')
-    # Reuse the normal validation, storage and delivery path; only authorization differs.
-    return register_early_access(data, BackgroundTasks(), request)
+    # Reuse the normal persistence and delivery logic while skipping only the public-enable gate.
+    return _create_early_access_registration(data, BackgroundTasks(), request, require_public_enabled=False)
 
 @app.post('/api/account')
 def account(data: Account, background_tasks: BackgroundTasks, request: Request):
