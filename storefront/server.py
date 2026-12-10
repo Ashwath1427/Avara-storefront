@@ -1156,12 +1156,17 @@ def early_access_owner_email() -> str:
     return os.getenv('AVARA_EARLY_ACCESS_OWNER_EMAIL', '').strip() or next(iter(OWNER_EMAILS), '').strip()
 
 
-def early_access_configured() -> bool:
-    # Registration stays disabled until the owner explicitly marks the private bridge verified.
-    return bool(os.getenv('AVARA_EARLY_ACCESS_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
-                and os.getenv('AVARA_EARLY_ACCESS_SHEETS_WEBHOOK', '').strip()
+def early_access_integrations_configured() -> bool:
+    """Whether storage, mail, and the authenticated Sheets bridge are configured."""
+    return bool(os.getenv('AVARA_EARLY_ACCESS_SHEETS_WEBHOOK', '').strip()
                 and os.getenv('AVARA_EARLY_ACCESS_WEBHOOK_SECRET', '').strip()
                 and email_transport() and early_access_owner_email())
+
+
+def early_access_configured() -> bool:
+    # Public registration needs an explicit owner enable flag in addition to working integrations.
+    return bool(os.getenv('AVARA_EARLY_ACCESS_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
+                and early_access_integrations_configured())
 
 
 def _safe_sheet_value(value: str) -> str:
@@ -1259,7 +1264,7 @@ def owner_test_early_access(data: EarlyAccessRegistration, request: Request):
     owner_session(request)
     if os.getenv('AVARA_EARLY_ACCESS_ENABLED', '').strip().lower() in ('1', 'true', 'yes'):
         raise HTTPException(409, 'Disable public registration before using the owner test route.')
-    if not early_access_configured():
+    if not early_access_integrations_configured():
         raise HTTPException(503, 'The private registration integrations are not configured.')
     # Reuse the normal validation, storage and delivery path; only authorization differs.
     return register_early_access(data, BackgroundTasks(), request)
