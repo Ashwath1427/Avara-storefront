@@ -1252,6 +1252,18 @@ def register_early_access(data: EarlyAccessRegistration, background_tasks: Backg
     background_tasks.add_task(_early_access_delivery, registration)
     return {'message': 'Thanks — you are on the AVARA 1.3.3 early-access list.'}
 
+
+@app.post('/api/owner/early-access/test')
+def owner_test_early_access(data: EarlyAccessRegistration, request: Request):
+    """Temporary controlled test route; requires the existing owner session/key and never enables public signup."""
+    owner_session(request)
+    if os.getenv('AVARA_EARLY_ACCESS_ENABLED', '').strip().lower() in ('1', 'true', 'yes'):
+        raise HTTPException(409, 'Disable public registration before using the owner test route.')
+    if not early_access_configured():
+        raise HTTPException(503, 'The private registration integrations are not configured.')
+    # Reuse the normal validation, storage and delivery path; only authorization differs.
+    return register_early_access(data, BackgroundTasks(), request)
+
 @app.post('/api/account')
 def account(data: Account, background_tasks: BackgroundTasks, request: Request):
     rate_limit(f'account-ip:{client_ip(request)}', 10, 3600)
