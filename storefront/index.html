@@ -149,7 +149,8 @@
     .plan.free { border-color: #8ff0c866; background: linear-gradient(170deg, #13231f, var(--surface) 62%); }
     .plan.free .price { color: var(--pass); }
     .plan.upcoming { position: relative; }
-    .plan.upcoming::after { content: "AVARA 1.3.3"; position: absolute; top: 18px; right: 18px; padding: 3px 8px; border: 1px solid #8be9ff55; border-radius: var(--r-pill); color: var(--accent); font: 500 .6875rem/1.5 "DM Mono", monospace; letter-spacing: .08em; text-transform: uppercase; }
+    /* The eyebrow already carries the release label; a second badge made cards overlap on small screens. */
+    .plan.upcoming::after { content: none; }
     .plan .btn.secondary { background: transparent; color: var(--text); border-color: var(--line-strong); }
     .plan .btn.secondary:hover { border-color: var(--accent); background: var(--accent-soft); }
     .plan-status { margin: calc(var(--s2) * -1) 0 var(--s3); color: var(--muted); font-size: var(--fs-sm); }
@@ -161,6 +162,17 @@
     .early-access h3 { font-size: var(--fs-lg); }
     .early-access p { margin-top: var(--s2); color: var(--muted); }
     .early-access-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--s3); }
+    .early-access-form { display: grid; gap: var(--s4); margin-top: var(--s6); padding: var(--s6); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+    .early-access-form .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
+    .early-access-form textarea, .early-access-form select { min-height: 48px; padding: var(--s3) var(--s4); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font: inherit; }
+    .early-access-form textarea { min-height: 110px; resize: vertical; }
+    .early-access-form input[type="checkbox"] { min-height: auto; width: 18px; accent-color: var(--accent); }
+    .early-access-form .consent { display: flex; grid-template-columns: none; align-items: start; gap: var(--s2); }
+    .early-access-form .consent span { font-weight: 500; }
+    .early-access-form .honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+    .early-access-form .form-status { min-height: 1.4em; color: var(--muted); }
+    .early-access-form .form-status.success { color: var(--pass); }
+    .early-access-form .form-status.error { color: var(--warn); }
     .coming-note { display: inline-flex; align-items: center; gap: var(--s2); margin-top: var(--s3); padding: var(--s2) var(--s3); border: 1px solid #ffd48655; border-radius: var(--r-pill); color: var(--warn); font-size: var(--fs-sm); }
     .coming-note::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 
@@ -237,6 +249,7 @@
       .term-heading p { margin-top: var(--s2); text-align: left; }
       .early-access { grid-template-columns: 1fr; padding: var(--s5); }
       .early-access-actions { justify-content: start; }
+      .early-access-form .form-grid { grid-template-columns: 1fr; }
     }
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
@@ -364,11 +377,21 @@
     <div class="wrap">
       <div class="section-head center"><span class="eyebrow">Coming soon · AVARA 1.3.3</span><h2 id="early-access-title">A new free plan is in development.</h2><p>AVARA 1.3.3 is not available for download yet. The planned release includes Free at ₹0/month, improved Basic and Pro plans, a seven-day Pro trial and a referral programme. No payment or activation is enabled for these upcoming plans.</p></div>
       <div class="plans upcoming-plans" aria-label="Upcoming AVARA 1.3.3 plans">
-        <article class="plan free upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Free</h3><div class="price">₹0<small>/ month</small></div><p class="plan-status"><strong>Free forever</strong> · no card required</p><ul><li>Basic AI chat with your own key</li><li>Basic voice commands</li><li>Open apps and files</li><li>Basic reminders and focus tools</li><li>Essential privacy and security</li></ul><button class="btn secondary" type="button" disabled aria-disabled="true">Join Early Access · opening soon</button></article>
-        <article class="plan upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Basic</h3><div class="price">₹150<small>/ month</small></div><p class="plan-status">Improved study and productivity plan.</p><ul><li>Everything in Free</li><li>Study workspaces and advanced focus tools</li><li>Calendar, reminders and habit tracking</li><li>More automation and productivity tools</li></ul><button class="btn secondary" type="button" disabled aria-disabled="true">Join Early Access · opening soon</button></article>
-        <article class="plan pro upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Pro</h3><div class="price">₹200<small>/ month</small></div><p class="plan-status">Includes the planned seven-day Pro trial.</p><ul><li>Everything in Basic</li><li>Screen understanding</li><li>Website and presentation creation</li><li>Advanced AI, automation and integrations</li><li>Referral rewards planned after launch</li></ul><button class="btn" type="button" disabled aria-disabled="true">Join Pro Trial List · opening soon</button></article>
+        <article class="plan free upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Free</h3><div class="price">₹0<small>/ month</small></div><p class="plan-status"><strong>Free forever</strong> · no card required</p><ul><li>Basic AI chat with your own key</li><li>Basic voice commands</li><li>Open apps and files</li><li>Basic reminders and focus tools</li><li>Essential privacy and security</li></ul><button class="btn secondary early-plan-button" type="button" data-early-plan="free" disabled aria-disabled="true">Join Early Access</button></article>
+        <article class="plan upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Basic</h3><div class="price">₹150<small>/ month</small></div><p class="plan-status">Improved study and productivity plan.</p><ul><li>Everything in Free</li><li>Study workspaces and advanced focus tools</li><li>Calendar, reminders and habit tracking</li><li>More automation and productivity tools</li></ul><button class="btn secondary early-plan-button" type="button" data-early-plan="basic-monthly" disabled aria-disabled="true">Join Early Access</button></article>
+        <article class="plan pro upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Pro</h3><div class="price">₹200<small>/ month</small></div><p class="plan-status">Includes the planned seven-day Pro trial.</p><ul><li>Everything in Basic</li><li>Screen understanding</li><li>Website and presentation creation</li><li>Advanced AI, automation and integrations</li><li>Referral rewards planned after launch</li></ul><button class="btn early-plan-button" type="button" data-early-plan="pro-monthly" disabled aria-disabled="true">Join Early Access</button></article>
+        <article class="plan upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Basic · six months</h3><div class="price">₹1,000<small>/ 6 months</small></div><p class="plan-status">Planned six-month value plan.</p><ul><li>Everything in Basic</li><li>Six months of access</li><li>Study and productivity workspaces</li><li>More automation and focus tools</li></ul><button class="btn secondary early-plan-button" type="button" data-early-plan="basic-six-month" disabled aria-disabled="true">Join Early Access</button></article>
+        <article class="plan pro upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Pro · six months</h3><div class="price">₹1,400<small>/ 6 months</small></div><p class="plan-status">Planned six-month Pro value plan.</p><ul><li>Everything in Pro</li><li>Six months of advanced access</li><li>Screen, website and presentation tools</li><li>Referral rewards planned after launch</li></ul><button class="btn early-plan-button" type="button" data-early-plan="pro-six-month" disabled aria-disabled="true">Join Early Access</button></article>
       </div>
-      <div class="early-access"><div><span class="eyebrow">Early access registration</span><h3>Registration opens after setup is authorized.</h3><p>We will collect your name, email, preferred plan, operating system and optional feedback, with explicit email consent. The form will be connected to private storage, owner notifications and confirmation email only after those services are authorized and tested.</p></div><div class="early-access-actions"><button class="btn" type="button" disabled aria-disabled="true">Registration opening soon</button><a class="btn ghost" href="#faq">Read the FAQs</a></div></div>
+      <div class="early-access"><div><span class="eyebrow">Early access registration</span><h3>Be first to hear when AVARA 1.3.3 opens.</h3><p>Choose a planned plan, tell us which computer you use and optionally share what you want AVARA to help with. No payment or activation is required today.</p></div><div class="early-access-actions"><a class="btn" href="#early-access-form">Join the early-access list</a><a class="btn ghost" href="#faq">Read the FAQs</a></div></div>
+      <form id="early-access-form" class="early-access-form" novalidate>
+        <div class="section-head"><span class="eyebrow">Private early-access list</span><h3>Tell us where to send the launch note.</h3><p>We will use your details only for AVARA early-access updates and support.</p></div>
+        <div class="form-grid"><label>Name<input name="name" autocomplete="name" required maxlength="100"></label><label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label>Preferred plan<select name="preferred_plan" required><option value="free">AVARA Free · ₹0/month</option><option value="basic-monthly">AVARA Basic · ₹150/month</option><option value="pro-monthly">AVARA Pro · ₹200/month</option><option value="basic-six-month">AVARA Basic · six months · ₹1,000</option><option value="pro-six-month">AVARA Pro · six months · ₹1,400</option><option value="pro-trial">AVARA Pro · seven-day trial</option></select></label><label>Computer<select name="operating_system" required><option value="windows">Windows</option><option value="mac">Apple silicon Mac</option><option value="linux">Linux</option><option value="other">Other</option></select></label></div>
+        <label>What would you like AVARA to help with? <span class="fine">Optional</span><textarea name="feedback" maxlength="2000"></textarea></label>
+        <label class="consent"><input name="email_consent" type="checkbox" required><span>I agree to receive AVARA early-access updates. I can unsubscribe at any time.</span></label>
+        <label class="honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+        <button class="btn" type="submit">Join the early-access list</button><p id="early-access-status" class="form-status" role="status"></p>
+      </form>
     </div>
   </section>
 
@@ -570,6 +593,34 @@ field('link-form').onsubmit = async event => {
   try { const result = await api('/api/account/link-installation', {code: field('link-code').value}); field('link-code').value = ''; notice(result.message); loadInstallations(); }
   catch (error) { if (error.status === 401) showSession(null); notice(error.message); }
 };
+// 1.3.3 early access: buttons stay disabled until the server confirms that
+// private storage, Brevo and the owner notification address are configured.
+(() => {
+  const form = field('early-access-form'), status = field('early-access-status');
+  if (!form || !status) return;
+  const buttons = [...document.querySelectorAll('.early-plan-button')];
+  const select = form.elements.preferred_plan;
+  const submit = form.querySelector('button[type="submit"]');
+  const setStatus = (message, kind = '') => { status.textContent = message; status.className = 'form-status' + (kind ? ' ' + kind : ''); };
+  fetch('/api/early-access/status', {headers: {'Accept': 'application/json'}}).then(response => response.json()).then(result => {
+    if (!result.ready) { setStatus('Early access registration is being prepared. Please check back soon.'); return; }
+    buttons.forEach(button => { button.disabled = false; button.removeAttribute('aria-disabled'); button.textContent = 'Join Early Access'; });
+    setStatus('Early access registration is open.');
+  }).catch(() => setStatus('Early access registration is temporarily unavailable.'));
+  buttons.forEach(button => button.addEventListener('click', () => {
+    select.value = button.dataset.earlyPlan || 'free'; form.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); form.elements.name.focus({preventScroll: true});
+  }));
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const data = Object.fromEntries(new FormData(form).entries());
+    data.email_consent = form.elements.email_consent.checked;
+    submit.disabled = true; setStatus('Saving your early-access request…');
+    try { const result = await api('/api/early-access', data); form.reset(); select.value = 'free'; setStatus(result.message, 'success'); }
+    catch (error) { setStatus(error.message || 'Registration could not be completed.', 'error'); }
+    finally { submit.disabled = false; }
+  };
+})();
 // Easter egg: five quick clicks on the footer logo, or typing "owner", opens the owner page.
 // It is only a shortcut; the owner page still asks for the private owner key.
 (() => {

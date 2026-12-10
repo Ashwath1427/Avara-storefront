@@ -14,6 +14,7 @@ import ssl
 import sys
 import threading
 import time
+import uuid
 import urllib.parse
 import urllib.request
 from urllib.error import HTTPError
@@ -245,6 +246,15 @@ def db():
       CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), plan TEXT NOT NULL, addon TEXT NOT NULL, terms_version TEXT NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS order_email (order_id INTEGER PRIMARY KEY REFERENCES orders(id), status TEXT NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS reviews (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL, created INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending');''')
+    con.executescript('''CREATE TABLE IF NOT EXISTS early_access_registrations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+      name TEXT NOT NULL, email TEXT NOT NULL, email_key TEXT NOT NULL UNIQUE,
+      preferred_plan TEXT NOT NULL, operating_system TEXT NOT NULL, feedback TEXT NOT NULL DEFAULT '',
+      email_consent INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'new', follow_up_date TEXT,
+      notes TEXT NOT NULL DEFAULT '', ip_hash TEXT NOT NULL DEFAULT '');
+      CREATE INDEX IF NOT EXISTS early_access_created_idx ON early_access_registrations(created_at DESC);
+      CREATE INDEX IF NOT EXISTS early_access_status_idx ON early_access_registrations(status);
+      CREATE INDEX IF NOT EXISTS early_access_plan_idx ON early_access_registrations(preferred_plan);''')
     columns = {row[1] for row in con.execute('PRAGMA table_info(orders)')}
     if 'status' not in columns:
         con.execute("ALTER TABLE orders ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'")
@@ -1120,6 +1130,127 @@ def moderate_review(review_id: int, data: ReviewModeration, request: Request):
             raise HTTPException(404, 'Review not found.')
         audit(con, actor, 'review_' + data.status, f'review:{review_id}', None, client_ip(request))
     return {'message': 'Review ' + data.status + '.'}
+
+
+# ------------------------------------------------------------------ 1.3.3 early access
+
+EARLY_ACCESS_PLANS = ('free', 'basic-monthly', 'pro-monthly', 'basic-six-month', 'pro-six-month', 'pro-trial')
+EARLY_ACCESS_PLAN_LABELS = {
+    'free': 'AVARA Free', 'basic-monthly': 'AVARA Basic', 'pro-monthly': 'AVARA Pro',
+    'basic-six-month': 'AVARA Basic · six months', 'pro-six-month': 'AVARA Pro · six months',
+    'pro-trial': 'AVARA Pro · seven-day trial',
+}
+
+
+class EarlyAccessRegistration(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: str = Field(min_length=3, max_length=254)
+    preferred_plan: str = Field(pattern=r'^(free|basic-monthly|pro-monthly|basic-six-month|pro-six-month|pro-trial)$')
+    operating_system: str = Field(pattern=r'^(windows|mac|linux|other)$')
+    feedback: str = Field(default='', max_length=2000)
+    email_consent: bool
+    website: str = Field(default='', max_length=100)  # hidden honeypot
+
+
+def early_access_owner_email() -> str:
+    return os.getenv('AVARA_EARLY_ACCESS_OWNER_EMAIL', '').strip() or next(iter(OWNER_EMAILS), '').strip()
+
+
+def early_access_configured() -> bool:
+    # Registration stays disabled until the owner explicitly marks the private bridge verified.
+    return bool(os.getenv('AVARA_EARLY_ACCESS_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
+                and os.getenv('AVARA_EARLY_ACCESS_SHEETS_WEBHOOK', '').strip()
+                and os.getenv('AVARA_EARLY_ACCESS_WEBHOOK_SECRET', '').strip()
+                and email_transport() and early_access_owner_email())
+
+
+def _safe_sheet_value(value: str) -> str:
+    text = str(value).replace('\\r', ' ').replace('\\n', ' ').strip()
+    return "'" + text if text[:1] in ('=', '+', '-', '@') else text
+
+
+def _early_access_delivery(registration: dict):
+    """Send the private sheet row and two emails; failures are logged for retry by the owner."""
+    webhook = os.getenv('AVARA_EARLY_ACCESS_SHEETS_WEBHOOK', '').strip()
+    transport = email_transport()
+    owner = early_access_owner_email()
+    payload = {key: _safe_sheet_value(value) for key, value in registration.items() if key != 'ip_hash'}
+    last_error = None
+    for attempt in range(2):
+        try:
+            body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            timestamp = str(int(time.time()))
+            nonce = uuid.uuid4().hex
+            canonical = timestamp.encode() + b'.' + nonce.encode() + b'.' + body
+            signature = hmac.new(os.environ['AVARA_EARLY_ACCESS_WEBHOOK_SECRET'].encode(), canonical, hashlib.sha256).hexdigest()
+            query = urllib.parse.urlencode({'timestamp': timestamp, 'nonce': nonce, 'signature': signature})
+            separator = '&' if urllib.parse.urlsplit(webhook).query else '?'
+            signed_url = webhook + separator + query
+            request = urllib.request.Request(signed_url, data=body, headers={
+                'Content-Type': 'application/json', 'User-Agent': 'AVARA-Storefront/1.0'}, method='POST')
+            with urllib.request.urlopen(request, timeout=10) as response:
+                if response.status < 200 or response.status >= 300:
+                    raise RuntimeError(f'sheets bridge HTTP {response.status}')
+                ack = json.loads(response.read().decode('utf-8'))
+                if not isinstance(ack, dict) or ack.get('ok') is not True:
+                    raise RuntimeError('sheets bridge rejected registration')
+            _send_text_email(owner, 'New AVARA 1.3.3 early-access registration',
+                             '\n'.join(f'{key}: {value}' for key, value in registration.items() if key != 'ip_hash'), transport)
+            _send_text_email(registration['email'], 'You are on the AVARA 1.3.3 early-access list',
+                             'Thanks for your interest in AVARA 1.3.3. We will email you when early access opens.\n\n'
+                             f"Selected plan: {EARLY_ACCESS_PLAN_LABELS[registration['preferred_plan']]}\n"
+                             'There is no payment or activation required today.', transport)
+            return
+        except Exception as exc:  # pragma: no cover - provider/network dependent
+            last_error = exc
+            if attempt == 0 and 'signature' not in str(exc).lower():
+                time.sleep(0.5)
+    logger.error('Early-access delivery failed for registration %s: %s', registration.get('id'), type(last_error).__name__)
+
+
+@app.get('/api/early-access/status')
+def early_access_status(response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    return {'ready': early_access_configured()}
+
+
+@app.post('/api/early-access')
+def register_early_access(data: EarlyAccessRegistration, background_tasks: BackgroundTasks, request: Request):
+    rate_limit(f'early-access-ip:{client_ip(request)}', 5, 3600)
+    if data.website.strip():
+        raise HTTPException(400, 'Please complete the form normally.')
+    if not early_access_configured():
+        raise HTTPException(503, 'Early-access registration is being prepared. Please try again shortly.')
+    name = ' '.join(data.name.split())
+    email = data.email.strip().lower()
+    if not name or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email) or not data.email_consent:
+        raise HTTPException(400, 'Enter a valid name and email, then agree to receive early-access updates.')
+    ip_salt = os.getenv('AVARA_EARLY_ACCESS_IP_SALT', '').strip() or os.getenv('AVARA_STORE_ADMIN_KEY', 'avara')
+    ip_hash = hmac.new(ip_salt.encode(), client_ip(request).encode(), hashlib.sha256).hexdigest()
+    registration = {'name': name, 'email': email, 'preferred_plan': data.preferred_plan,
+                    'operating_system': data.operating_system, 'feedback': data.feedback.strip(),
+                    'email_consent': True, 'ip_hash': ip_hash}
+    with db() as con:
+        try:
+            if isinstance(con, sqlite3.Connection):
+                inserted = con.execute(
+                    'INSERT INTO early_access_registrations(name,email,email_key,preferred_plan,operating_system,feedback,email_consent,ip_hash) '
+                    'VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(email_key) DO NOTHING',
+                    (name, email, email, data.preferred_plan, data.operating_system, data.feedback.strip(), 1, ip_hash))
+            else:
+                inserted = con.execute(
+                    'INSERT INTO early_access_registrations(name,email,preferred_plan,operating_system,feedback,email_consent,ip_hash) '
+                    'VALUES(?,?,?,?,?,?,?) ON CONFLICT(email_key) DO NOTHING',
+                    (name, email, data.preferred_plan, data.operating_system, data.feedback.strip(), True, ip_hash))
+        except Exception as exc:
+            logger.warning('Early-access registration write failed: %s', type(exc).__name__)
+            raise HTTPException(503, 'Registration is temporarily unavailable. Please try again shortly.') from None
+        if not inserted.rowcount:
+            raise HTTPException(409, 'That email is already on the AVARA 1.3.3 early-access list.')
+        row = con.execute('SELECT id,created_at FROM early_access_registrations WHERE email_key=?', (email,)).fetchone()
+    registration['id'], registration['created_at'] = row[0], row[1]
+    background_tasks.add_task(_early_access_delivery, registration)
+    return {'message': 'Thanks — you are on the AVARA 1.3.3 early-access list.'}
 
 @app.post('/api/account')
 def account(data: Account, background_tasks: BackgroundTasks, request: Request):
