@@ -935,6 +935,16 @@ def home():
     return contact_page('index.html', headers={'Cache-Control': 'no-store'})
 
 
+@app.api_route('/sitemap.xml', methods=['GET', 'HEAD'])
+def seo_sitemap():
+    return FileResponse(ROOT / 'sitemap.xml', media_type='application/xml')
+
+
+@app.api_route('/robots.txt', methods=['GET', 'HEAD'])
+def seo_robots():
+    return FileResponse(ROOT / 'robots.txt', media_type='text/plain')
+
+
 @app.get('/owner')
 def owner_page():
     return FileResponse(ROOT / 'owner.html', headers={'Cache-Control': 'no-store'})
