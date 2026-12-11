@@ -68,7 +68,13 @@
     .nav-links a { color: var(--muted); text-decoration: none; font-size: var(--fs-sm); font-weight: 600; }
     .nav-links a:hover { color: var(--text); }
     .nav-links .btn { min-height: 40px; padding: 0 var(--s4); color: var(--accent-ink); }
-    @media (max-width: 860px) { .nav-links a:not(.btn):not(.keep) { display: none; } }
+    .nav-menu { display: none; position: relative; }
+    .nav-menu summary { list-style: none; cursor: pointer; display: grid; place-items: center; min-width: 44px; min-height: 44px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); color: var(--text); }
+    .nav-menu summary::-webkit-details-marker { display: none; }
+    .nav-menu[open] .menu-panel { position: absolute; right: 0; top: calc(100% + 10px); display: grid; gap: var(--s2); min-width: 210px; padding: var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); box-shadow: 0 18px 50px #0009; }
+    .menu-panel a { display: block; padding: var(--s2) var(--s3); border-radius: var(--r-sm); }
+    .menu-panel a:hover { background: var(--surface-3); }
+    @media (max-width: 860px) { .nav-links > a:not(.keep) { display: none; } .nav-menu { display: block; } }
 
     /* ---------- sections ---------- */
     section { padding-block: var(--s9); }
@@ -155,6 +161,14 @@
     .plan .btn.secondary:hover { border-color: var(--accent); background: var(--accent-soft); }
     .plan-status { margin: calc(var(--s2) * -1) 0 var(--s3); color: var(--muted); font-size: var(--fs-sm); }
     .plan-status strong { color: var(--warn); }
+    .plan-switch { display: inline-flex; gap: var(--s1); padding: var(--s1); border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--surface); }
+    .plan-switch button { min-height: 42px; padding: 0 var(--s4); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font-weight: 700; cursor: pointer; }
+    .plan-switch button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+    .start-here { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5); margin-top: var(--s6); }
+    .starter-card { display: grid; gap: var(--s3); align-content: start; padding: var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+    .sample-quiz { display: grid; gap: var(--s2); padding: var(--s4); border-radius: var(--r-md); background: var(--bg); }
+    .sample-quiz button { width: fit-content; min-height: 40px; padding: 0 var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); cursor: pointer; }
+    .mobile-download { display: inline-flex !important; }
     .term-heading { display: flex; align-items: end; justify-content: space-between; gap: var(--s4); margin-top: var(--s7); margin-bottom: var(--s4); }
     .term-heading h3 { font-size: var(--fs-lg); }
     .term-heading p { color: var(--muted); font-size: var(--fs-sm); text-align: right; }
@@ -250,6 +264,12 @@
       .early-access { grid-template-columns: 1fr; padding: var(--s5); }
       .early-access-actions { justify-content: start; }
       .early-access-form .form-grid { grid-template-columns: 1fr; }
+      .start-here { grid-template-columns: 1fr; }
+      .nav { gap: var(--s2); min-height: 64px; }
+      .nav-links { gap: var(--s2); }
+      .mobile-download { display: inline-flex !important; min-height: 40px !important; padding-inline: var(--s3) !important; }
+      .plan-switch { width: 100%; }
+      .plan-switch button { flex: 1; }
     }
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
@@ -263,21 +283,22 @@
   <nav class="nav wrap" aria-label="Main">
     <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a>
     <div class="nav-links">
-      <a href="#features">Features</a><a href="#plans">Plans</a><a href="#faq">FAQ</a><a href="setup.html">Setup guide</a><a href="reviews.html">Reviews</a>
-      <a class="keep" href="#account">Account</a><a class="btn" href="#download">Download</a>
+      <a href="#home">Home</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="#early-access">Early Access</a><a href="#help">Help</a>
+      <a class="keep" href="#account">Account</a><a class="btn mobile-download" href="#download">Download</a>
+      <details class="nav-menu"><summary aria-label="More navigation links">☰</summary><nav class="menu-panel" aria-label="More pages"><a href="#home">Home</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="#early-access">Early Access</a><a href="#help">Help</a><a href="setup.html">Setup</a><a href="#faq">FAQ</a><a href="reviews.html">Reviews</a><a href="#support">Support</a><a href="#account">Account</a></nav></details>
     </div>
   </nav>
 </header>
 
 <main id="main">
-  <div class="hero">
+  <div class="hero" id="home">
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <span class="pill">PERSONAL AI FOR WINDOWS AND MAC</span>
         <h1>Your desktop.<span>Your AI.</span></h1>
         <p class="hero-lead">Hold one key and talk. AVARA opens your apps, plays your music, sets reminders, reads the files you drop in — even videos — and locks your PC when it’s time to focus.</p>
         <div class="hero-actions"><a class="btn" href="#download">Get AVARA · available now</a><a class="btn ghost" href="#early-access">Join 1.3.3 early access</a></div>
-        <div class="platforms"><span>AVARA 1.2.9 · available now</span><span>Windows 10 &amp; 11</span><span>Apple Silicon · macOS 14+</span><span>AVARA 1.3.3 coming soon</span></div>
+        <div class="platforms"><span>Windows 1.2.9 · available now</span><span>Apple silicon Mac 1.2.8 · available now</span><span>Mac 1.2.9 · in development</span><span>AVARA 1.3.3 · in development</span></div>
       </div>
       <figure class="preview" aria-label="Preview of the AVARA app">
         <div class="preview-bar"><i></i><i></i><i></i><span>AVARA · COMMAND CENTER</span></div>
@@ -313,9 +334,20 @@
   </section>
   <hr class="divider">
 
+  <section id="start-here" aria-labelledby="start-title">
+    <div class="wrap">
+      <div class="section-head"><span class="eyebrow">Start here</span><h2 id="start-title">Try a small study example</h2><p>Explore a sample quiz, then download the current release and try the eligible Basic free week.</p></div>
+      <div class="start-here">
+        <article class="starter-card"><h3>Windows notes-to-quiz</h3><p class="fine">A real product clip is not available in this preview. This card is a clearly marked placeholder; no video is being implied.</p><div class="notice" role="note">Clip placeholder · waiting for an approved real Windows recording.</div><a href="#download">Get Windows AVARA 1.2.9</a></article>
+        <article class="starter-card"><h3>View a sample quiz</h3><p class="fine">Illustrative example of a study question.</p><div class="sample-quiz"><strong>Which process lets plants turn light into stored chemical energy?</strong><button type="button" id="sample-answer-button" aria-expanded="false" aria-controls="sample-answer">Show answer</button><p id="sample-answer" hidden>Photosynthesis.</p></div><a class="btn ghost" href="#download">Get AVARA and try the Basic free week</a><p class="fine">The existing 7-day Basic trial is available only to eligible accounts in the current app.</p></article>
+      </div>
+    </div>
+  </section>
+  <hr class="divider">
+
   <section id="features" aria-labelledby="features-title">
     <div class="wrap">
-      <div class="section-head"><span class="eyebrow">What AVARA does</span><h2 id="features-title">An assistant that lives on your desktop</h2><p>Use your own Groq, Gemini or local Ollama models. Your settings and data stay on your computer.</p></div>
+      <div class="section-head"><span class="eyebrow">What AVARA does</span><h2 id="features-title">An assistant that lives on your desktop</h2><p>Use AVARA AI when available in your release, or connect a compatible provider with your own key or a local Ollama model. Your settings and data stay on your computer.</p></div>
       <div class="features">
         <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">✦</span></div><h3>It does things, not just talks</h3><p>“Play some lo-fi”, “remind me at 7”, “open Notepad” — AVARA does it on your computer, and asks first before anything important. It also helps with what’s on your screen.</p></article>
         <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">◉</span><span class="tag">New</span></div><h3>Hold a key and talk</h3><p>Hold Right Alt (Right Option on Mac) and just say it. A small island at the top of your screen shows what AVARA is doing, and it answers in a natural Indian English voice.</p></article>
@@ -332,22 +364,24 @@
   </section>
   <hr class="divider">
 
-  <section id="plans" aria-labelledby="plans-title">
+  <section id="pricing" aria-labelledby="plans-title">
+    <span id="plans" aria-hidden="true"></span>
     <div class="wrap">
-      <div class="section-head center"><span class="eyebrow">Plans · AVARA 1.2.9</span><h2 id="plans-title">Available now</h2><p>These are the current customer plans. Install AVARA 1.2.9, start the existing Basic free week, and purchase normally inside the app.</p></div>
-      <div class="plans">
-        <article class="plan"><span class="eyebrow">Basic · monthly</span><h3>AVARA Basic</h3><div class="price">₹150<small>/ month</small></div><ul><li>Desktop assistant and chat</li><li>Tasks, local calendar, reminders and day planner</li><li>Study tools, scripts and workout tracking</li><li>Phone remote through a secure connection</li><li>Standard AI usage allowance</li><li data-ai-on hidden>AVARA AI built in: 100 messages a week, no key needed</li></ul><a class="btn secondary" href="#download">Get AVARA</a></article>
-        <article class="plan pro"><span class="eyebrow">Pro · monthly</span><h3>AVARA Pro</h3><div class="price">₹200<small>/ month</small></div><ul><li>Everything in Basic</li><li>Website and presentation creation</li><li>Google Workspace connections when configured</li><li>Higher AI and voice usage allowance</li><li>Priority support, where available</li><li data-ai-on hidden>AVARA AI built in: 250 messages a week, no key needed</li></ul><a class="btn" href="#download">Get AVARA</a></article>
+      <div class="section-head center"><span class="eyebrow">Plans · AVARA 1.2.9</span><h2 id="plans-title">Choose your plan</h2><p>Current plans are purchased inside AVARA. Eligible accounts can start the existing 7-day Basic free week in the app. That is separate from any upcoming 1.3.3 trial.</p><a class="btn ghost" href="#download">Get the current release</a></div>
+      <div class="plan-switch" role="group" aria-label="Plan duration"><button type="button" data-term="monthly" aria-pressed="true">Monthly</button><button type="button" data-term="six" aria-pressed="false">6 months</button></div>
+      <div class="plans current-plans" data-term-panel="monthly" aria-label="Monthly plans">
+        <article class="plan"><span class="eyebrow">Basic · monthly</span><h3>AVARA Basic</h3><div class="price">₹150<small>/ month</small></div><ul><li>Desktop assistant and chat</li><li>Tasks, local calendar, reminders and day planner</li><li>Study tools, scripts and workout tracking</li><li>Phone remote through a secure connection</li><li>Standard AI usage allowance</li><li data-ai-on hidden>AVARA AI chat: 100 messages a week; no provider key needed for chat.</li></ul><a class="btn secondary" href="#download">Get AVARA</a></article>
+        <article class="plan pro"><span class="eyebrow">Pro · monthly</span><h3>AVARA Pro</h3><div class="price">₹200<small>/ month</small></div><ul><li>Everything in Basic</li><li>Website and presentation creation</li><li>Google Workspace connections when configured</li><li>Higher AI and voice usage allowance</li><li>Priority support, where available</li><li data-ai-on hidden>AVARA AI chat: 250 messages a week; no provider key needed for chat.</li></ul><a class="btn" href="#download">Get AVARA</a></article>
       </div>
-      <div class="term-heading"><div><h3>Existing paid options</h3><p>Six-month plans stay available with their current entitlements.</p></div><p>One payment · 180 days</p></div>
-      <div class="plans">
-        <article class="plan"><span class="eyebrow">6 months · one payment</span><h3>6-Month Basic</h3><div class="price">₹1,000<small>/ 6 months</small></div><ul><li>AVARA Basic for 180 days</li><li>Double the Basic screen, website and presentation allowances</li><li>Priority support</li><li>Your configured Groq, Gemini or Ollama models</li><li data-ai-on hidden>AVARA AI built in: 100 messages a week, no key needed</li></ul><a class="btn secondary" href="#download">Get AVARA</a></article>
-        <article class="plan pro"><span class="eyebrow">6 months · one payment</span><h3>6-Month Pro</h3><div class="price">₹1,400<small>/ 6 months</small></div><ul><li>AVARA Pro for 180 days</li><li>No AVARA-imposed screen understanding cap</li><li>Larger supported AI models with your provider</li><li>Priority support</li><li data-ai-on hidden>AVARA AI built in: 250 messages a week, no key needed</li></ul><a class="btn" href="#download">Get AVARA</a></article>
+      <div class="plans current-plans" data-term-panel="six" aria-label="Six-month plans" hidden>
+        <article class="plan"><span class="eyebrow">6 months · one payment</span><h3>6-Month Basic</h3><div class="price">₹1,000<small>/ 180 days</small></div><ul><li>Basic plan for 180 days</li><li>Double Basic screen, website and presentation allowances</li><li>Your configured AI option and provider remain yours to choose</li></ul><a class="btn secondary" href="#download">Get AVARA</a></article>
+        <article class="plan pro"><span class="eyebrow">6 months · one payment</span><h3>6-Month Pro</h3><div class="price">₹1,400<small>/ 180 days</small></div><ul><li>Pro plan for 180 days</li><li>The current Pro configuration has no AVARA usage cap for screen, website or presentation tasks</li></ul><a class="btn" href="#download">Get AVARA</a></article>
       </div>
+      <p class="fine plans-note">Six monthly payments total ₹900 for Basic and ₹1,200 for Pro. The six-month prices are not discounts: 6-Month Basic doubles the Basic screen, website and presentation allowances; 6-Month Pro keeps the Pro entitlement active for 180 days. Payment is arranged by cash or UPI with the owner. A request becomes active only after payment is confirmed and the owner approves it.</p>
       <p class="fine plans-note" data-ai-off>Payment is by cash or UPI to the AVARA owner. AI features use your own Groq or Gemini keys or a local Ollama model; provider charges are separate.</p>
       <p class="fine plans-note" data-ai-on hidden>Payment is by cash or UPI to the AVARA owner. AVARA AI is built in (free week 20, Basic 100, Pro 250 messages a week; no extra sign-in; some screen-control tasks still need your own key). Your own Groq or Gemini keys or a local Ollama model also work; provider charges are separate.</p>
 
-      <div class="compare" aria-labelledby="compare-title">
+      <div class="compare" aria-labelledby="compare-title" hidden>
         <h3 id="compare-title">Compare Basic and Pro</h3>
         <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compare-title">
           <table>
@@ -375,29 +409,22 @@
 
   <section id="early-access" aria-labelledby="early-access-title">
     <div class="wrap">
-      <div class="section-head center"><span class="eyebrow">Coming soon · AVARA 1.3.3</span><h2 id="early-access-title">A new free plan is in development.</h2><p>AVARA 1.3.3 is not available for download yet. The planned release includes Free at ₹0/month, improved Basic and Pro plans, a seven-day Pro trial and a referral programme. No payment or activation is enabled for these upcoming plans.</p></div>
-      <div class="plans upcoming-plans" aria-label="Upcoming AVARA 1.3.3 plans">
-        <article class="plan free upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Free</h3><div class="price">₹0<small>/ month</small></div><p class="plan-status"><strong>Free forever</strong> · no card required</p><ul><li>Basic AI chat with your own key</li><li>Basic voice commands</li><li>Open apps and files</li><li>Basic reminders and focus tools</li><li>Essential privacy and security</li></ul><button class="btn secondary early-plan-button" type="button" data-early-plan="free" disabled aria-disabled="true">Join Early Access</button></article>
-        <article class="plan upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Basic</h3><div class="price">₹150<small>/ month</small></div><p class="plan-status">Improved study and productivity plan.</p><ul><li>Everything in Free</li><li>Study workspaces and advanced focus tools</li><li>Calendar, reminders and habit tracking</li><li>More automation and productivity tools</li></ul><button class="btn secondary early-plan-button" type="button" data-early-plan="basic-monthly" disabled aria-disabled="true">Join Early Access</button></article>
-        <article class="plan pro upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Pro</h3><div class="price">₹200<small>/ month</small></div><p class="plan-status">Includes the planned seven-day Pro trial.</p><ul><li>Everything in Basic</li><li>Screen understanding</li><li>Website and presentation creation</li><li>Advanced AI, automation and integrations</li><li>Referral rewards planned after launch</li></ul><button class="btn early-plan-button" type="button" data-early-plan="pro-monthly" disabled aria-disabled="true">Join Early Access</button></article>
-        <article class="plan upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Basic · six months</h3><div class="price">₹1,000<small>/ 6 months</small></div><p class="plan-status">Planned six-month value plan.</p><ul><li>Everything in Basic</li><li>Six months of access</li><li>Study and productivity workspaces</li><li>More automation and focus tools</li></ul><button class="btn secondary early-plan-button" type="button" data-early-plan="basic-six-month" disabled aria-disabled="true">Join Early Access</button></article>
-        <article class="plan pro upcoming"><span class="eyebrow">Coming soon — AVARA 1.3.3</span><h3>AVARA Pro · six months</h3><div class="price">₹1,400<small>/ 6 months</small></div><p class="plan-status">Planned six-month Pro value plan.</p><ul><li>Everything in Pro</li><li>Six months of advanced access</li><li>Screen, website and presentation tools</li><li>Referral rewards planned after launch</li></ul><button class="btn early-plan-button" type="button" data-early-plan="pro-six-month" disabled aria-disabled="true">Join Early Access</button></article>
-      </div>
-      <div class="early-access"><div><span class="eyebrow">Early access registration</span><h3>Be first to hear when AVARA 1.3.3 opens.</h3><p>Choose a planned plan, tell us which computer you use and optionally share what you want AVARA to help with. No payment or activation is required today.</p></div><div class="early-access-actions"><a class="btn" href="#early-access-form">Join the early-access list</a><a class="btn ghost" href="#faq">Read the FAQs</a></div></div>
+      <div class="section-head center"><span class="eyebrow">Coming soon · AVARA 1.3.3</span><h2 id="early-access-title">Get updates on what’s next.</h2><p>AVARA Free, new Basic and Pro plans, a planned seven-day Pro trial and referral rewards are in development. Joining the list does not pay for a plan, activate a trial or provide a 1.3.3 download.</p></div>
+      <div class="early-access"><div><span class="eyebrow">Early access</span><h3>One update list. No commitment.</h3><p>We’ll use your details for AVARA early-access updates. Unsupported operating systems are interest only; this does not indicate a supported release.</p></div><div class="early-access-actions"><a class="btn" href="#early-access-form">Join the early-access list</a></div></div>
       <form id="early-access-form" class="early-access-form" novalidate>
         <div class="section-head"><span class="eyebrow">Private early-access list</span><h3>Tell us where to send the launch note.</h3><p>We will use your details only for AVARA early-access updates and support.</p></div>
-        <div class="form-grid"><label>Name<input name="name" autocomplete="name" required maxlength="100"></label><label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label>Preferred plan<select name="preferred_plan" required><option value="free">AVARA Free · ₹0/month</option><option value="basic-monthly">AVARA Basic · ₹150/month</option><option value="pro-monthly">AVARA Pro · ₹200/month</option><option value="basic-six-month">AVARA Basic · six months · ₹1,000</option><option value="pro-six-month">AVARA Pro · six months · ₹1,400</option><option value="pro-trial">AVARA Pro · seven-day trial</option></select></label><label>Computer<select name="operating_system" required><option value="windows">Windows</option><option value="mac">Apple silicon Mac</option><option value="linux">Linux</option><option value="other">Other</option></select></label></div>
+        <div class="form-grid"><label>Name<input name="name" autocomplete="name" required maxlength="100"></label><label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label>Interested in<select name="preferred_plan" required><option value="free">AVARA Free · planned</option><option value="basic-monthly">AVARA Basic · ₹150/month</option><option value="pro-monthly">AVARA Pro · ₹200/month</option><option value="basic-six-month">AVARA Basic · six months · ₹1,000</option><option value="pro-six-month">AVARA Pro · six months · ₹1,400</option><option value="pro-trial">Planned AVARA Pro seven-day trial</option></select></label><label>Your computer<select name="operating_system" required><option value="windows">Windows</option><option value="mac">Apple silicon Mac</option><option value="linux">Linux (interest only)</option><option value="other">Other (interest only)</option></select></label></div>
         <label>What would you like AVARA to help with? <span class="fine">Optional</span><textarea name="feedback" maxlength="2000"></textarea></label>
-        <label class="consent"><input name="email_consent" type="checkbox" required><span>I agree to receive AVARA early-access updates. I can unsubscribe at any time.</span></label>
+        <label class="consent"><input name="email_consent" type="checkbox" required><span>I agree to receive AVARA early-access updates. See the <a href="privacy.html">Privacy Notice</a>.</span></label>
         <label class="honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
-        <button class="btn" type="submit">Join the early-access list</button><p id="early-access-status" class="form-status" role="status"></p>
+        <button class="btn" type="submit" disabled>Join the early-access list</button><p id="early-access-status" class="form-status" role="status"></p>
       </form>
     </div>
   </section>
 
   <section id="download" class="download-band" aria-labelledby="download-title">
     <div class="wrap">
-      <div class="section-head center"><span class="eyebrow">Download</span><h2 id="download-title">Get AVARA</h2><p>One installer for every plan. Your plan is chosen inside AVARA after installing.</p></div>
+      <div class="section-head center"><span class="eyebrow">Download</span><h2 id="download-title">Get AVARA</h2><p><strong>Sign in or create a free account to download.</strong> Your plan is chosen inside AVARA after installing. The selected computer is kept while you sign in or confirm your email.</p><p class="fine">Current downloads: Windows 1.2.9 and Apple silicon Mac 1.2.8. Mac 1.2.9 is still in development.</p><a href="#account" id="download-retry" hidden>Already signed in? Retry your selected download</a></div>
       <div class="downloads">
         <article class="download-card" data-platform="windows"><span class="eyebrow">Windows</span><h3>AVARA for Windows</h3><p class="fine">Windows 10 or 11 (64-bit)</p><a class="btn" href="/download/windows" aria-disabled="true">Checking availability…</a><p class="fine detail"></p></article>
         <article class="download-card" data-platform="mac"><span class="eyebrow">Mac</span><h3>AVARA for Mac</h3><p class="fine">Apple Silicon Mac, macOS 14 or later</p><a class="btn" href="/download/mac" aria-disabled="true">Checking availability…</a><p class="fine detail"></p></article>
@@ -406,19 +433,21 @@
     </div>
   </section>
 
-  <section id="faq" aria-labelledby="faq-title">
+  <section id="help" aria-labelledby="faq-title">
+    <span id="faq" aria-hidden="true"></span>
     <div class="wrap">
-      <div class="section-head center"><span class="eyebrow">Questions</span><h2 id="faq-title">Good to know</h2></div>
+      <div class="section-head center"><span class="eyebrow">Help</span><h2 id="faq-title">Help when you need it</h2><p>Setup, answers, reviews and support in one place.</p></div>
+      <div class="features help-links"><article class="feature"><h3>Setup</h3><p>Install AVARA, choose an AI option and troubleshoot.</p><a href="setup.html">Open setup guide</a></article><article class="feature"><h3>Reviews</h3><p>Read reviews or sign in to submit one.</p><a href="reviews.html">Go to reviews</a></article><article class="feature" id="support"><h3>Support</h3><p>Questions about downloads, accounts or plans?</p><a href="mailto:avara.customersupport@gmail.com">Contact customer support</a></article></div>
       <div class="faq">
         <details><summary>What is AVARA Free?</summary><p>AVARA Free is the planned ₹0/month plan for AVARA 1.3.3. It is intended to include basic chat with your own AI key, basic voice commands, app launching, reminders, focus tools and essential privacy features. It is not active yet.</p></details>
-        <details><summary>Is there a free trial?</summary><p>Today, the website supports the existing one-week Basic trial for eligible accounts. A separate seven-day Pro trial is planned for AVARA 1.3.3. It will not require a card and will not charge automatically. It is not available until the application and licensing changes are implemented and tested.</p></details>
-        <details><summary>What happens after the planned Pro trial?</summary><p>After the planned trial ends, the account is intended to return to AVARA Free unless you choose a paid plan. The final limits and activation flow will be announced with AVARA 1.3.3.</p></details>
-        <details><summary>What is the referral programme?</summary><p>A referral programme is planned after launch: one successful paid referral may add seven days, three may add one month, and five may add two months. It is not active, and no referral rewards are being issued yet.</p></details>
+        <details><summary>Is there a free trial?</summary><p>Eligible accounts can start the existing 7-day Basic free week inside the current app. A separate 7-day Pro trial is planned for AVARA 1.3.3; its terms and activation flow are not final, and it is not available yet.</p></details>
+        <details><summary>What happens after the planned Pro trial?</summary><p>The duration and end-of-trial behavior have not been finalized. The trial is not available in the current release; check the final AVARA 1.3.3 plan details before starting it.</p></details>
+        <details><summary>What is the referral programme?</summary><p>A referral programme is planned for AVARA 1.3.3. Its eligibility and reward rules have not been finalized, and it is not active yet.</p></details>
         <details><summary>How do I pay for a current paid plan?</summary><p>Choose Basic, Pro or a six-month paid plan inside AVARA to get a one-time code. Email the code to the AVARA owner at {{CONTACT_LINK}} and pay by cash or UPI. AVARA unlocks as soon as the owner approves. The planned Free plan will not require payment.</p></details>
         <details><summary>Does AVARA work offline?</summary><p>AVARA checks your plan online and keeps a signed copy of the last answer, so it keeps working offline for up to 7 days (never past your plan’s expiry). Your AI provider may still need internet.</p></details>
         <details><summary>Can I change my plan?</summary><p>Yes. Before approval, choosing another plan gives you a new code. Later, open your plan screen in AVARA and choose Renew or change plan.</p></details>
-        <details><summary>What do I need for the AI features?</summary><p>A Groq or Gemini API key, or Ollama installed on your computer for local models. Enter keys only in AVARA’s settings, never on this website.</p></details>
-        <details><summary>How do I update AVARA?</summary><p>Close AVARA, delete the old one (Windows: Settings → Apps → Installed apps → AVARA → Uninstall; Mac: drag AVARA from Applications to the Bin), then download and install the new one from this page. Your plan, settings, chats, API keys and connected accounts stay on your computer, so everything is still there. Please use the normal Uninstall: “clean-up” tools like CCleaner, or Revo Uninstaller’s “leftovers” option, also wipe AVARA’s data folder.</p></details>
+        <details><summary>What do I need for the AI features?</summary><p>Use AVARA AI when it is available in your release, or connect a compatible provider using your own API key or run a supported local Ollama model. Some features may need their own key. Enter keys only in AVARA’s settings, never on this website; provider fees and limits may apply.</p></details>
+        <details><summary>How do I update AVARA?</summary><p>Follow the release-specific instructions in AVARA’s in-app update notice. The storefront setup and FAQ contain conflicting uninstall and overwrite steps that are being checked against real platform behavior. Until verified, do not use third-party cleanup tools or remove AVARA’s data folder; contact support if the update notice does not explain your next step.</p></details>
         <details><summary>I have a new computer or reinstalled Windows.</summary><p>Install AVARA and sign in with the same email: your plan moves to the new computer by itself (one computer at a time). To bring your settings, API keys and connected accounts too, make a backup first in AVARA → Settings → Backup (tick “Also include my API keys and connected accounts”) and restore it on the new computer.</p></details>
         <details><summary>Is my data private?</summary><p>Your chats, settings and files stay on your computer. For your plan, the AVARA server keeps only what it needs: a hashed code, the plan and its dates. See the <a href="privacy.html">privacy notice</a>.</p></details>
       </div>
@@ -432,6 +461,7 @@
       <div class="account">
         <div id="account-panel">
           <div class="tabs" role="group" aria-label="Account mode"><button type="button" id="login-tab" aria-pressed="true">Sign in</button><button type="button" id="signup-tab" aria-pressed="false">Create account</button></div>
+          <p class="fine">A free AVARA account is required before a download starts.</p>
           <form id="account-form" class="form">
             <label id="name-field" hidden>Your name<input id="name" autocomplete="name" maxlength="100"></label>
             <label>Email<input id="email" type="email" autocomplete="username" required maxlength="254"></label>
@@ -460,8 +490,8 @@
 <footer>
   <div class="wrap foot">
     <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a>
-    <nav aria-label="Footer"><a href="setup.html">Setup guide</a><a href="reviews.html">Reviews</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a></nav>
-    <p class="fine">Plans become active only after the owner approves your code. AI features require Ollama or compatible provider API keys.</p>
+    <nav aria-label="Footer"><a href="#help">Help</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a></nav>
+    <p class="fine">Plans become active only after the owner approves your code. AI features depend on the release and configured services. <strong>Terms and Privacy Notice are drafts and need owner review before commercial use.</strong></p>
   </div>
 </footer>
 
@@ -496,6 +526,19 @@ function authMode(createAccount) {
   field('login-tab').setAttribute('aria-pressed', String(!signup));
   field('auth-submit').textContent = signup ? 'Create account' : 'Sign in';
 }
+for (const button of document.querySelectorAll('[data-term]')) {
+  button.addEventListener('click', () => {
+    const term = button.dataset.term;
+    document.querySelectorAll('[data-term]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    document.querySelectorAll('[data-term-panel]').forEach(panel => { panel.hidden = panel.dataset.termPanel !== term; });
+  });
+}
+document.querySelectorAll('.nav-menu a').forEach(link => link.addEventListener('click', () => { link.closest('details').open = false; }));
+field('sample-answer-button').addEventListener('click', event => {
+  const answer = field('sample-answer'), open = answer.hidden;
+  answer.hidden = !open; event.currentTarget.setAttribute('aria-expanded', String(open));
+  event.currentTarget.textContent = open ? 'Hide answer' : 'Show answer';
+});
 async function loadInstallations() {
   const list = field('installations-list'); list.textContent = 'Loading your plan…';
   try {
@@ -517,6 +560,7 @@ function showSession(name, confirm) {
   signedInName = name || null;
   field('confirm-email-form').hidden = !(name && confirm);
   if (name && pendingDownload && !confirm) startDownload(pendingDownload);  // they signed in to download: start it now
+  field('download-retry').hidden = !(pendingDownload && !name);
   field('account-panel').hidden = Boolean(name);
   field('my-avara').hidden = !name;
   field('signed-in').hidden = !name;
@@ -588,6 +632,10 @@ async function confirmEmail(code) {
 }
 field('confirm-email-form').onsubmit = event => { event.preventDefault(); confirmEmail(field('email-code').value.trim()); };
 field('resend-code').onclick = () => confirmEmail('');
+field('download-retry').addEventListener('click', event => {
+  if (!pendingDownload) return;
+  event.preventDefault(); askToSignIn(pendingDownload);
+});
 field('link-form').onsubmit = async event => {
   event.preventDefault();
   try { const result = await api('/api/account/link-installation', {code: field('link-code').value}); field('link-code').value = ''; notice(result.message); loadInstallations(); }
@@ -602,11 +650,16 @@ field('link-form').onsubmit = async event => {
   const select = form.elements.preferred_plan;
   const submit = form.querySelector('button[type="submit"]');
   const setStatus = (message, kind = '') => { status.textContent = message; status.className = 'form-status' + (kind ? ' ' + kind : ''); };
-  fetch('/api/early-access/status', {headers: {'Accept': 'application/json'}}).then(response => response.json()).then(result => {
-    if (!result.ready) { setStatus('Early access registration is being prepared. Please check back soon.'); return; }
+  submit.disabled = true;
+  fetch('/api/early-access/status', {headers: {'Accept': 'application/json', 'Cache-Control': 'no-cache'}}).then(response => {
+    if (!response.ok) throw new Error('status');
+    return response.json();
+  }).then(result => {
+    if (!result.ready) { setStatus('The early-access list is closed right now. Please check back later.'); return; }
     buttons.forEach(button => { button.disabled = false; button.removeAttribute('aria-disabled'); button.textContent = 'Join Early Access'; });
+    submit.disabled = false;
     setStatus('Early access registration is open.');
-  }).catch(() => setStatus('Early access registration is temporarily unavailable.'));
+  }).catch(() => setStatus('We could not check early-access availability. Please refresh or try again later.', 'error'));
   buttons.forEach(button => button.addEventListener('click', () => {
     select.value = button.dataset.earlyPlan || 'free'; form.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); form.elements.name.focus({preventScroll: true});
   }));
