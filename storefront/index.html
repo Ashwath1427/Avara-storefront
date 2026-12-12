@@ -334,7 +334,7 @@
         <span class="pill">PERSONAL AI FOR WINDOWS AND MAC</span>
         <h1>Your desktop.<span>Your AI.</span></h1>
         <p class="hero-lead">Hold one key and talk. AVARA opens your apps, plays your music, sets reminders, reads the files you drop in — even videos — and locks your PC when it’s time to focus.</p>
-        <div class="hero-actions"><a class="btn" href="/download?platform=windows">Get AVARA · available now</a><a class="btn ghost" href="/early-access.html">Join 1.3.3 early access</a></div>
+        <div class="hero-actions"><a class="btn" href="/download?platform=windows">Get AVARA · available now</a><a class="btn ghost" href="/early-access.html">Join 1.3.4 early access</a></div>
         <div class="platforms"><span>Windows 1.2.9 · available now</span><span>Apple silicon Mac 1.2.8 · available now</span><span>Mac 1.2.9 · in development</span><span>AVARA 1.3.3 · in development</span></div>
       </div>
       <figure class="preview" aria-label="Preview of the AVARA app">
@@ -448,7 +448,7 @@
 
   <section id="early-access" aria-labelledby="early-access-title">
     <div class="wrap">
-      <div class="section-head center"><span class="eyebrow">Coming soon · AVARA 1.3.3</span><h2 id="early-access-title">Get updates on what’s next.</h2><p>AVARA Free, new Basic and Pro plans, a planned seven-day Pro trial and referral rewards are in development. Joining the list does not pay for a plan, activate a trial or provide a 1.3.3 download.</p></div>
+      <div class="section-head center"><span class="eyebrow">Coming soon · AVARA 1.3.4</span><h2 id="early-access-title">Get updates on what’s next.</h2><p>AVARA 1.3.4 is in development. Join the list for release updates. Joining does not pay for a plan, activate a trial or provide an AVARA 1.3.4 download.</p></div>
       <div class="early-access"><div><span class="eyebrow">Early access</span><h3>One update list. No commitment.</h3><p>We’ll use your details for AVARA early-access updates. Unsupported operating systems are interest only; this does not indicate a supported release.</p></div><div class="early-access-actions"><a class="btn" href="/early-access.html">Join the early-access list</a></div></div>
       <form id="early-access-form" class="early-access-form" novalidate>
         <div class="section-head"><span class="eyebrow">Private early-access list</span><h3>Tell us where to send the launch note.</h3><p>We will use your details only for AVARA early-access updates and support.</p></div>
@@ -750,7 +750,9 @@ function applyWindowsRelease(result) {
   const plansIntro = document.querySelector('#pricing .section-head p');
   if (plansIntro) plansIntro.textContent = 'Start with Free using your own API key, or choose Basic or Pro inside AVARA. Existing purchases stay valid. The eligible Basic free week remains separate from the seven-day Pro trial.';
   const platforms = document.querySelectorAll('.platforms span');
-  platforms.forEach(item => { if (item.textContent === 'AVARA 1.3.3 · in development') item.hidden = true; });
+  platforms.forEach(item => {
+    if (item.textContent === 'AVARA 1.3.3 · in development') item.textContent = 'AVARA 1.3.4 · in development';
+  });
   const earlyIntro = document.querySelector('#early-access .section-head p');
   if (earlyIntro) earlyIntro.textContent = 'Get AVARA news and future release updates. Joining this list does not purchase a plan, activate a trial or start a download.';
   const earlyEyebrow = document.querySelector('#early-access .eyebrow');
@@ -772,7 +774,7 @@ function applyWindowsRelease(result) {
     }
   });
   document.querySelectorAll('a[href="#early-access"]').forEach(link => {
-    if (link.textContent.includes('1.3.3 early access')) link.textContent = 'Get AVARA updates';
+    if (link.textContent.includes('1.3.4 early access')) link.textContent = 'Get AVARA updates';
   });
 }
 function askToSignIn(platform) {

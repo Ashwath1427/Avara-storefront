@@ -262,6 +262,9 @@ def db():
       CREATE INDEX IF NOT EXISTS early_access_status_idx ON early_access_registrations(status);
       CREATE INDEX IF NOT EXISTS early_access_plan_idx ON early_access_registrations(preferred_plan);''')
     for column, kind in (
+        # Existing wait-list rows were collected for 1.3.3. Keep their
+        # programme identity while new submissions explicitly select 1.3.4.
+        ('program_version', "TEXT NOT NULL DEFAULT '1.3.3'"),
         ('sheets_status', "TEXT NOT NULL DEFAULT 'pending'"),
         ('owner_email_status', "TEXT NOT NULL DEFAULT 'pending'"),
         ('customer_email_status', "TEXT NOT NULL DEFAULT 'pending'"),
@@ -1074,9 +1077,9 @@ def _public_storefront_page(page_key: str) -> str:
                 home_modals += (
                 '<dialog id="early-access-dialog" class="site-modal" aria-modal="true" aria-labelledby="early-access-modal-title">'
                 '<div class="modal-panel"><button class="modal-close" type="button" aria-label="Close early-access dialog">×</button>'
-                '<div class="modal-heading"><span class="eyebrow">AVARA 1.3.3 · EARLY ACCESS</span>'
+                f'<div class="modal-heading"><span class="eyebrow">AVARA {EARLY_ACCESS_PROGRAM_VERSION} · EARLY ACCESS</span>'
                 '<h2 id="early-access-modal-title">Join the early-access list</h2>'
-                '<p class="fine">Joining does not pay for a plan, start a trial, or provide a 1.3.3 download.</p></div>'
+                f'<p class="fine">Joining does not pay for a plan, start a trial, or provide an AVARA {EARLY_ACCESS_PROGRAM_VERSION} download.</p></div>'
                 + early_form + '</div></dialog>'
                 )
             if page_key != 'account':
@@ -1396,8 +1399,9 @@ def moderate_review(review_id: int, data: ReviewModeration, request: Request):
     return {'message': 'Review ' + data.status + '.'}
 
 
-# ------------------------------------------------------------------ 1.3.3 early access
+# ------------------------------------------------------------------ 1.3.4 early access
 
+EARLY_ACCESS_PROGRAM_VERSION = '1.3.4'
 EARLY_ACCESS_PLANS = ('free', 'basic-monthly', 'pro-monthly', 'basic-six-month', 'pro-six-month', 'pro-trial')
 EARLY_ACCESS_PLAN_LABELS = {
     'free': 'AVARA Free', 'basic-monthly': 'AVARA Basic', 'pro-monthly': 'AVARA Pro',
@@ -1446,11 +1450,11 @@ def _early_access_delivery(registration: dict):
     payload = {key: _safe_sheet_value(value) for key, value in registration.items() if key != 'ip_hash'}
     _deliver_early_access_part(registration, 'sheets', lambda: _post_early_access_sheet(webhook, payload))
     _deliver_early_access_part(registration, 'owner_email', lambda: _send_text_email(
-        owner, 'New AVARA 1.3.3 early-access registration',
+        owner, f'New AVARA {registration["program_version"]} early-access registration',
         '\n'.join(f'{key}: {value}' for key, value in registration.items() if key != 'ip_hash'), transport))
     _deliver_early_access_part(registration, 'customer_email', lambda: _send_text_email(
-        registration['email'], 'You are on the AVARA 1.3.3 early-access list',
-        'Thanks for your interest in AVARA 1.3.3. We will email you when early access opens.\n\n'
+        registration['email'], f'You are on the AVARA {registration["program_version"]} early-access list',
+        f'Thanks for your interest in AVARA {registration["program_version"]}. We will email you when early access opens.\n\n'
         f"Selected plan: {EARLY_ACCESS_PLAN_LABELS[registration['preferred_plan']]}\n"
         'There is no payment or activation required today.', transport))
 
@@ -1521,30 +1525,33 @@ def _create_early_access_registration(data: EarlyAccessRegistration, background_
         raise HTTPException(400, 'Enter a valid name and email, then agree to receive early-access updates.')
     ip_salt = os.getenv('AVARA_EARLY_ACCESS_IP_SALT', '').strip() or os.getenv('AVARA_STORE_ADMIN_KEY', 'avara')
     ip_hash = hmac.new(ip_salt.encode(), client_ip(request).encode(), hashlib.sha256).hexdigest()
-    registration = {'name': name, 'email': email, 'preferred_plan': data.preferred_plan,
+    registration = {'name': name, 'email': email, 'program_version': EARLY_ACCESS_PROGRAM_VERSION,
+                    'preferred_plan': data.preferred_plan,
                     'operating_system': data.operating_system, 'feedback': data.feedback.strip(),
                     'email_consent': True, 'ip_hash': ip_hash}
     with db() as con:
         try:
             if isinstance(con, sqlite3.Connection):
                 inserted = con.execute(
-                    'INSERT INTO early_access_registrations(name,email,email_key,preferred_plan,operating_system,feedback,email_consent,ip_hash) '
-                    'VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(email_key) DO NOTHING',
-                    (name, email, email, data.preferred_plan, data.operating_system, data.feedback.strip(), 1, ip_hash))
+                    'INSERT INTO early_access_registrations(name,email,email_key,program_version,preferred_plan,operating_system,feedback,email_consent,ip_hash) '
+                    'VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(email_key) DO NOTHING',
+                    (name, email, email, EARLY_ACCESS_PROGRAM_VERSION, data.preferred_plan,
+                     data.operating_system, data.feedback.strip(), 1, ip_hash))
             else:
                 inserted = con.execute(
-                    'INSERT INTO early_access_registrations(name,email,preferred_plan,operating_system,feedback,email_consent,ip_hash) '
-                    'VALUES(?,?,?,?,?,?,?) ON CONFLICT(email_key) DO NOTHING',
-                    (name, email, data.preferred_plan, data.operating_system, data.feedback.strip(), True, ip_hash))
+                    'INSERT INTO early_access_registrations(name,email,program_version,preferred_plan,operating_system,feedback,email_consent,ip_hash) '
+                    'VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(email_key) DO NOTHING',
+                    (name, email, EARLY_ACCESS_PROGRAM_VERSION, data.preferred_plan,
+                     data.operating_system, data.feedback.strip(), True, ip_hash))
         except Exception as exc:
             logger.warning('Early-access registration write failed: %s', type(exc).__name__)
             raise HTTPException(503, 'Registration is temporarily unavailable. Please try again shortly.') from None
         if not inserted.rowcount:
-            raise HTTPException(409, 'That email is already on the AVARA 1.3.3 early-access list.')
+            raise HTTPException(409, 'That email is already on an AVARA early-access list.')
         row = con.execute('SELECT id,created_at FROM early_access_registrations WHERE email_key=?', (email,)).fetchone()
     registration['id'], registration['created_at'] = row[0], row[1]
     background_tasks.add_task(_early_access_delivery, registration)
-    return {'message': 'Thanks — you are on the AVARA 1.3.3 early-access list.'}
+    return {'message': f'Thanks — you are on the AVARA {EARLY_ACCESS_PROGRAM_VERSION} early-access list.'}
 
 
 class EarlyAccessRetry(BaseModel):
@@ -1558,26 +1565,26 @@ def owner_retry_early_access(registration_id: int, data: EarlyAccessRetry, reque
     if not set(data.targets) <= allowed:
         raise HTTPException(400, 'Unknown delivery target.')
     with db() as con:
-        row = con.execute('SELECT id,created_at,name,email,preferred_plan,operating_system,feedback,email_consent,ip_hash,'
+        row = con.execute('SELECT id,created_at,name,email,program_version,preferred_plan,operating_system,feedback,email_consent,ip_hash,'
                           'sheets_status,owner_email_status,customer_email_status FROM early_access_registrations WHERE id=?',
                           (registration_id,)).fetchone()
     if not row:
         raise HTTPException(404, 'Registration not found.')
-    statuses = dict(zip(('sheets','owner_email','customer_email'), row[9:12]))
+    statuses = dict(zip(('sheets','owner_email','customer_email'), row[10:13]))
     for target in data.targets:
         if statuses[target] == 'sent':
             raise HTTPException(409, f'{target} was already recorded as sent; retry refused to prevent duplicates.')
-    registration = dict(zip(('id','created_at','name','email','preferred_plan','operating_system','feedback','email_consent','ip_hash'), row[:9]))
+    registration = dict(zip(('id','created_at','name','email','program_version','preferred_plan','operating_system','feedback','email_consent','ip_hash'), row[:10]))
     webhook, transport, owner = (os.getenv('AVARA_EARLY_ACCESS_SHEETS_WEBHOOK','').strip(), email_transport(), early_access_owner_email())
     if not early_access_integrations_configured():
         raise HTTPException(503, 'Early-access integrations are not configured.')
     payload = {key: _safe_sheet_value(value) for key, value in registration.items() if key != 'ip_hash'}
     actions = {
         'sheets': lambda: _post_early_access_sheet(webhook, payload),
-        'owner_email': lambda: _send_text_email(owner, 'New AVARA 1.3.3 early-access registration',
+        'owner_email': lambda: _send_text_email(owner, f'New AVARA {registration["program_version"]} early-access registration',
             '\n'.join(f'{key}: {value}' for key, value in registration.items() if key != 'ip_hash'), transport),
-        'customer_email': lambda: _send_text_email(registration['email'], 'You are on the AVARA 1.3.3 early-access list',
-            'Thanks for your interest in AVARA 1.3.3. We will email you when early access opens.\n\n'
+        'customer_email': lambda: _send_text_email(registration['email'], f'You are on the AVARA {registration["program_version"]} early-access list',
+            f'Thanks for your interest in AVARA {registration["program_version"]}. We will email you when early access opens.\n\n'
             f"Selected plan: {EARLY_ACCESS_PLAN_LABELS[registration['preferred_plan']]}\nThere is no payment or activation required today.", transport),
     }
     for target in data.targets:
