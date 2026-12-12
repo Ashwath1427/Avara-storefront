@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /api/
+Disallow: /owner
+Disallow: /drive-picker
+
+Sitemap: https://avara-storefront.onrender.com/sitemap.xml
