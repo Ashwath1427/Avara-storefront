@@ -35,7 +35,8 @@
     /* ---------- base ---------- */
     *, *::before, *::after { box-sizing: border-box; }
     [hidden] { display: none !important; }
-    html { scroll-behavior: smooth; scroll-padding-top: 88px; }
+    html { scroll-behavior: smooth; scroll-padding-top: 96px; }
+    section[id], .hero[id], #faq { scroll-margin-top: 96px; }
     body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
     h1, h2, h3, h4 { margin: 0; line-height: 1.12; letter-spacing: -.025em; font-weight: 800; }
     p { margin: 0; }
@@ -168,6 +169,7 @@
     .plan-switch button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
     .start-here { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5); margin-top: var(--s6); }
     .starter-card { display: grid; gap: var(--s3); align-content: start; padding: var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+    .starter-card video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: #0f0d17; }
     .sample-quiz { display: grid; gap: var(--s2); padding: var(--s4); border-radius: var(--r-md); background: var(--bg); }
     .sample-quiz button { width: fit-content; min-height: 40px; padding: 0 var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); cursor: pointer; }
     .mobile-download { display: inline-flex !important; }
@@ -189,6 +191,35 @@
     .early-access-form .form-status { min-height: 1.4em; color: var(--muted); }
     .early-access-form .form-status.success { color: var(--pass); }
     .early-access-form .form-status.error { color: var(--warn); }
+    .site-modal { width: min(680px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 40px); padding: 0; overflow-x: hidden; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: transparent; color: var(--text); box-shadow: 0 28px 90px #000b; }
+    #account-dialog { width: min(520px, calc(100vw - 32px)); }
+    .site-modal[open] { animation: modal-in 190ms cubic-bezier(.2,.75,.25,1) both; }
+    .site-modal.is-closing { animation: modal-out 150ms ease-in both; }
+    .site-modal::backdrop { background: #020508bd; backdrop-filter: blur(9px); animation: backdrop-in 190ms ease both; }
+    .site-modal.is-closing::backdrop { animation: backdrop-out 150ms ease both; }
+    .modal-panel { position: relative; padding: 22px 26px 24px; border-radius: inherit; background: color-mix(in srgb, var(--surface) 96%, transparent); overscroll-behavior: contain; }
+    .modal-close { position: absolute; z-index: 2; top: 14px; right: 14px; display: grid; place-items: center; width: 38px; height: 38px; margin: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface-2); color: var(--text); font-size: 1.45rem; cursor: pointer; }
+    .modal-close:hover { border-color: var(--accent); color: var(--accent); }
+    .modal-heading { display: grid; gap: 8px; margin: 0 46px 12px 0; }
+    .modal-heading h2 { font-size: clamp(1.55rem, 3vw, 2rem); }
+    .site-modal .early-access-form { display: grid; clear: both; gap: 10px; margin: 0; padding: 0; border: 0; background: transparent; }
+    .site-modal .early-access-form > .section-head { display: none; }
+    .site-modal .account { clear: both; max-width: none; margin: 0; padding: 0; border: 0; background: transparent; }
+    .site-modal .section-head { max-width: none; gap: 7px; margin: 0 46px 12px 0; }
+    .site-modal .section-head h2 { font-size: clamp(1.55rem, 3vw, 2rem); }
+    .site-modal .section-head p { font-size: .94rem; }
+    .site-modal .tabs button { min-height: 38px; }
+    .site-modal .form { gap: 10px; }
+    .site-modal #account-form { margin-top: 10px; }
+    .site-modal label { gap: 5px; }
+    .site-modal input { min-height: 42px; }
+    .site-modal .early-access-form .form-grid { gap: 10px; }
+    .site-modal .early-access-form textarea { min-height: 70px; }
+    body.modal-open { position: fixed; inset-inline: 0; width: 100%; overflow: hidden; overscroll-behavior: none; }
+    @keyframes modal-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+    @keyframes modal-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(6px) scale(.99); } }
+    @keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes backdrop-out { from { opacity: 1; } to { opacity: 0; } }
     .coming-note { display: inline-flex; align-items: center; gap: var(--s2); margin-top: var(--s3); padding: var(--s2) var(--s3); border: 1px solid #ffd48655; border-radius: var(--r-pill); color: var(--warn); font-size: var(--fs-sm); }
     .coming-note::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 
@@ -216,7 +247,7 @@
     .download-card .checksum code { font-size: .78rem; }
 
     /* ---------- FAQ ---------- */
-    .faq { display: grid; gap: var(--s3); max-width: 820px; margin-inline: auto; }
+    .faq { display: grid; gap: var(--s3); max-width: 820px; margin: var(--s7) auto 0; }
     .faq details { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
     .faq summary { display: flex; justify-content: space-between; align-items: center; gap: var(--s4); min-height: 56px; padding: var(--s3) var(--s5); cursor: pointer; font-weight: 700; list-style: none; }
     .faq summary::-webkit-details-marker { display: none; }
@@ -266,6 +297,9 @@
       .early-access { grid-template-columns: 1fr; padding: var(--s5); }
       .early-access-actions { justify-content: start; }
       .early-access-form .form-grid { grid-template-columns: 1fr; }
+      .site-modal { width: calc(100vw - 20px); max-height: 92dvh; border-radius: 16px; }
+      #account-dialog { width: calc(100vw - 20px); }
+      .modal-panel { padding: 18px; }
       .start-here { grid-template-columns: 1fr; }
       .nav { gap: var(--s2); min-height: 64px; }
       .nav-links { gap: var(--s2); }
@@ -276,6 +310,7 @@
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
       *, *::before, *::after { transition: none !important; }
+      .site-modal[open], .site-modal[open]::backdrop, .site-modal.is-closing, .site-modal.is-closing::backdrop { animation: none !important; }
     }
   </style>
 </head>
@@ -285,9 +320,9 @@
   <nav class="nav wrap" aria-label="Main">
     <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a>
     <div class="nav-links">
-      <a href="#home">Home</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="#early-access">Early Access</a><a href="#help">Help</a>
-      <a class="keep" href="#account">Account</a><a class="btn mobile-download" href="#download">Download</a>
-      <details class="nav-menu"><summary aria-label="More navigation links">☰</summary><nav class="menu-panel" aria-label="More pages"><a href="#home">Home</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="#early-access">Early Access</a><a href="#help">Help</a><a href="setup.html">Setup</a><a href="#faq">FAQ</a><a href="reviews.html">Reviews</a><a href="#support">Support</a><a href="#account">Account</a></nav></details>
+      <a href="/#home">Home</a><a href="/#features">Features</a><a href="/#pricing">Pricing</a><a href="/early-access.html">Early Access</a><a href="/#help">Help</a>
+      <a class="keep" href="/account.html">Account</a><a class="btn mobile-download" href="/download">Download</a>
+      <details class="nav-menu"><summary aria-label="More navigation links">☰</summary><nav class="menu-panel" aria-label="More pages"><a href="/#home">Home</a><a href="/#features">Features</a><a href="/#pricing">Pricing</a><a href="/early-access.html">Early Access</a><a href="/#help">Help</a><a href="setup.html">Setup</a><a href="/#faq">FAQ</a><a href="reviews.html">Reviews</a><a href="/#support">Support</a><a href="/account.html">Account / Login</a></nav></details>
     </div>
   </nav>
 </header>
@@ -299,7 +334,7 @@
         <span class="pill">PERSONAL AI FOR WINDOWS AND MAC</span>
         <h1>Your desktop.<span>Your AI.</span></h1>
         <p class="hero-lead">Hold one key and talk. AVARA opens your apps, plays your music, sets reminders, reads the files you drop in — even videos — and locks your PC when it’s time to focus.</p>
-        <div class="hero-actions"><a class="btn" href="#download">Get AVARA · available now</a><a class="btn ghost" href="#early-access">Join 1.3.3 early access</a></div>
+        <div class="hero-actions"><a class="btn" href="/download?platform=windows">Get AVARA · available now</a><a class="btn ghost" href="/early-access.html">Join 1.3.3 early access</a></div>
         <div class="platforms"><span>Windows 1.2.9 · available now</span><span>Apple silicon Mac 1.2.8 · available now</span><span>Mac 1.2.9 · in development</span><span>AVARA 1.3.3 · in development</span></div>
       </div>
       <figure class="preview" aria-label="Preview of the AVARA app">
@@ -340,8 +375,8 @@
     <div class="wrap">
       <div class="section-head"><span class="eyebrow">Start here</span><h2 id="start-title">Try a small study example</h2><p>Explore a sample quiz, then download the current release and try the eligible Basic free week.</p></div>
       <div class="start-here">
-        <article class="starter-card"><h3>Windows notes-to-quiz</h3><p class="fine">A real product clip is not available in this preview. This card is a clearly marked placeholder; no video is being implied.</p><div class="notice" role="note">Clip placeholder · waiting for an approved real Windows recording.</div><a href="#download">Get Windows AVARA 1.2.9</a></article>
-        <article class="starter-card"><h3>View a sample quiz</h3><p class="fine">Illustrative example of a study question.</p><div class="sample-quiz"><strong>Which process lets plants turn light into stored chemical energy?</strong><button type="button" id="sample-answer-button" aria-expanded="false" aria-controls="sample-answer">Show answer</button><p id="sample-answer" hidden>Photosynthesis.</p></div><a class="btn ghost" href="#download">Get AVARA and try the Basic free week</a><p class="fine">The existing 7-day Basic trial is available only to eligible accounts in the current app.</p></article>
+        <article class="starter-card"><h3>Windows Study Mode · quiz setup</h3><p class="fine">Real AVARA footage showing the quiz setup screen. The recording ends before any questions are generated.</p><video controls playsinline preload="metadata" poster="/media/avara-study-quiz-setup-poster.jpg" aria-label="AVARA Study Mode quiz setup preview; no generated questions are shown"><source src="/media/avara-study-quiz-setup.mp4" type="video/mp4">Your browser does not support embedded video. <a href="/media/avara-study-quiz-setup.mp4">Open the quiz setup preview</a>.</video><p class="fine">Preview only: choose 5, 10, or 15 questions and a difficulty, then start the quiz. Generated questions are not shown in this clip.</p><a href="/download?platform=windows">Get Windows AVARA 1.2.9</a></article>
+        <article class="starter-card"><h3>View a sample quiz</h3><p class="fine">Illustrative example of a study question.</p><div class="sample-quiz"><strong>Which process lets plants turn light into stored chemical energy?</strong><button type="button" id="sample-answer-button" aria-expanded="false" aria-controls="sample-answer">Show answer</button><p id="sample-answer" hidden>Photosynthesis.</p></div><a class="btn ghost" href="/download?platform=windows">Get AVARA and try the Basic free week</a><p class="fine">The existing 7-day Basic trial is available only to eligible accounts in the current app.</p></article>
       </div>
     </div>
   </section>
@@ -369,17 +404,17 @@
   <section id="pricing" aria-labelledby="plans-title">
     <span id="plans" aria-hidden="true"></span>
     <div class="wrap">
-      <div class="section-head center"><span class="eyebrow">Plans · AVARA 1.2.9</span><h2 id="plans-title">Choose your plan</h2><p>Current plans are purchased inside AVARA. Eligible accounts can start the existing 7-day Basic free week in the app. That is separate from any upcoming 1.3.3 trial.</p><a class="btn ghost" href="#download">Get the current release</a></div>
-      <article class="plan" id="free-133-plan" hidden aria-labelledby="free-133-title"><span class="eyebrow">Free forever · AVARA 1.3.3</span><h3 id="free-133-title">AVARA Free</h3><div class="price">₹0<small>/ month</small></div><ul><li>Use your own Groq or Gemini API key; provider charges may apply</li><li>3 website generations, 3 presentations and 30 screen actions each license month</li><li>No hosted AVARA AI, Google write actions, Agent Mode or remote control</li></ul><a class="btn secondary" href="#download">Get AVARA Free</a></article>
+      <div class="section-head center"><span class="eyebrow">Plans · AVARA 1.2.9</span><h2 id="plans-title">Choose your plan</h2><p>Current plans are purchased inside AVARA. Eligible accounts can start the existing 7-day Basic free week in the app. That is separate from any upcoming 1.3.3 trial.</p><a class="btn ghost" href="/download">Get the current release</a></div>
+        <article class="plan" id="free-133-plan" hidden aria-labelledby="free-133-title"><span class="eyebrow">Free forever · AVARA 1.3.3</span><h3 id="free-133-title">AVARA Free</h3><div class="price">₹0<small>/ month</small></div><ul><li>Use your own Groq or Gemini API key; provider charges may apply</li><li>3 website generations, 3 presentations and 30 screen actions each license month</li><li>No hosted AVARA AI, Google write actions, Agent Mode or remote control</li></ul><a class="btn secondary" href="/download">Get AVARA Free</a></article>
       <p class="fine plans-note" id="trial-133-note" hidden>Eligible confirmed accounts can start a seven-day Pro trial once per account and computer. It returns to Free when it ends, without a charge. Referral rewards give the referrer one Basic month after a referred account's first qualifying paid purchase. Free registrations and trials do not qualify; active Pro access is not downgraded. Check your plan and referral status inside AVARA.</p>
       <div class="plan-switch" role="group" aria-label="Plan duration"><button type="button" data-term="monthly" aria-pressed="true">Monthly</button><button type="button" data-term="six" aria-pressed="false">6 months</button></div>
       <div class="plans current-plans" data-term-panel="monthly" aria-label="Monthly plans">
-        <article class="plan"><span class="eyebrow">Basic · monthly</span><h3>AVARA Basic</h3><div class="price">₹150<small>/ month</small></div><ul><li>Desktop assistant and chat</li><li>Tasks, local calendar, reminders and day planner</li><li>Study tools, scripts and workout tracking</li><li>Phone remote through a secure connection</li><li>Standard AI usage allowance</li><li data-ai-on hidden>AVARA AI chat: 100 messages a week; no provider key needed for chat.</li></ul><a class="btn secondary" href="#download">Get AVARA</a></article>
-        <article class="plan pro"><span class="eyebrow">Pro · monthly</span><h3>AVARA Pro</h3><div class="price">₹200<small>/ month</small></div><ul><li>Everything in Basic</li><li>Website and presentation creation</li><li>Google Workspace connections when configured</li><li>Higher AI and voice usage allowance</li><li>Priority support, where available</li><li data-ai-on hidden>AVARA AI chat: 250 messages a week; no provider key needed for chat.</li></ul><a class="btn" href="#download">Get AVARA</a></article>
+        <article class="plan"><span class="eyebrow">Basic · monthly</span><h3>AVARA Basic</h3><div class="price">₹150<small>/ month</small></div><ul><li>Desktop assistant and chat</li><li>Tasks, local calendar, reminders and day planner</li><li>Study tools, scripts and workout tracking</li><li>Phone remote through a secure connection</li><li>Standard AI usage allowance</li><li data-ai-on hidden>AVARA AI chat: 100 messages a week; no provider key needed for chat.</li></ul><a class="btn secondary" href="/download?platform=windows">Get AVARA</a></article>
+        <article class="plan pro"><span class="eyebrow">Pro · monthly</span><h3>AVARA Pro</h3><div class="price">₹200<small>/ month</small></div><ul><li>Everything in Basic</li><li>Website and presentation creation</li><li>Google Workspace connections when configured</li><li>Higher AI and voice usage allowance</li><li>Priority support, where available</li><li data-ai-on hidden>AVARA AI chat: 250 messages a week; no provider key needed for chat.</li></ul><a class="btn" href="/download?platform=windows">Get AVARA</a></article>
       </div>
       <div class="plans current-plans" data-term-panel="six" aria-label="Six-month plans" hidden>
-        <article class="plan"><span class="eyebrow">6 months · one payment</span><h3>6-Month Basic</h3><div class="price">₹1,000<small>/ 180 days</small></div><ul><li>Basic plan for 180 days</li><li>Double Basic screen, website and presentation allowances</li><li>Your configured AI option and provider remain yours to choose</li></ul><a class="btn secondary" href="#download">Get AVARA</a></article>
-        <article class="plan pro"><span class="eyebrow">6 months · one payment</span><h3>6-Month Pro</h3><div class="price">₹1,400<small>/ 180 days</small></div><ul><li>Pro plan for 180 days</li><li>The current Pro configuration has no AVARA usage cap for screen, website or presentation tasks</li></ul><a class="btn" href="#download">Get AVARA</a></article>
+        <article class="plan"><span class="eyebrow">6 months · one payment</span><h3>6-Month Basic</h3><div class="price">₹1,000<small>/ 180 days</small></div><ul><li>Basic plan for 180 days</li><li>Double Basic screen, website and presentation allowances</li><li>Your configured AI option and provider remain yours to choose</li></ul><a class="btn secondary" href="/download?platform=windows">Get AVARA</a></article>
+        <article class="plan pro"><span class="eyebrow">6 months · one payment</span><h3>6-Month Pro</h3><div class="price">₹1,400<small>/ 180 days</small></div><ul><li>Pro plan for 180 days</li><li>The current Pro configuration has no AVARA usage cap for screen, website or presentation tasks</li></ul><a class="btn" href="/download?platform=windows">Get AVARA</a></article>
       </div>
       <p class="fine plans-note">Six monthly payments total ₹900 for Basic and ₹1,200 for Pro. The six-month prices are not discounts: 6-Month Basic doubles the Basic screen, website and presentation allowances; 6-Month Pro keeps the Pro entitlement active for 180 days. Payment is arranged by cash or UPI with the owner. A request becomes active only after payment is confirmed and the owner approves it.</p>
       <p class="fine plans-note" data-ai-off>Payment is by cash or UPI to the AVARA owner. AI features use your own Groq or Gemini keys or a local Ollama model; provider charges are separate.</p>
@@ -414,7 +449,7 @@
   <section id="early-access" aria-labelledby="early-access-title">
     <div class="wrap">
       <div class="section-head center"><span class="eyebrow">Coming soon · AVARA 1.3.3</span><h2 id="early-access-title">Get updates on what’s next.</h2><p>AVARA Free, new Basic and Pro plans, a planned seven-day Pro trial and referral rewards are in development. Joining the list does not pay for a plan, activate a trial or provide a 1.3.3 download.</p></div>
-      <div class="early-access"><div><span class="eyebrow">Early access</span><h3>One update list. No commitment.</h3><p>We’ll use your details for AVARA early-access updates. Unsupported operating systems are interest only; this does not indicate a supported release.</p></div><div class="early-access-actions"><a class="btn" href="#early-access-form">Join the early-access list</a></div></div>
+      <div class="early-access"><div><span class="eyebrow">Early access</span><h3>One update list. No commitment.</h3><p>We’ll use your details for AVARA early-access updates. Unsupported operating systems are interest only; this does not indicate a supported release.</p></div><div class="early-access-actions"><a class="btn" href="/early-access.html">Join the early-access list</a></div></div>
       <form id="early-access-form" class="early-access-form" novalidate>
         <div class="section-head"><span class="eyebrow">Private early-access list</span><h3>Tell us where to send the launch note.</h3><p>We will use your details only for AVARA early-access updates and support.</p></div>
         <div class="form-grid"><label>Name<input name="name" autocomplete="name" required maxlength="100"></label><label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label>Interested in<select name="preferred_plan" required><option value="free">AVARA Free · planned</option><option value="basic-monthly">AVARA Basic · ₹150/month</option><option value="pro-monthly">AVARA Pro · ₹200/month</option><option value="basic-six-month">AVARA Basic · six months · ₹1,000</option><option value="pro-six-month">AVARA Pro · six months · ₹1,400</option><option value="pro-trial">Planned AVARA Pro seven-day trial</option></select></label><label>Your computer<select name="operating_system" required><option value="windows">Windows</option><option value="mac">Apple silicon Mac</option><option value="linux">Linux (interest only)</option><option value="other">Other (interest only)</option></select></label></div>
@@ -428,7 +463,7 @@
 
   <section id="download" class="download-band" aria-labelledby="download-title">
     <div class="wrap">
-      <div class="section-head center"><span class="eyebrow">Download</span><h2 id="download-title">Get AVARA</h2><p><strong>Sign in or create a free account to download.</strong> Your plan is chosen inside AVARA after installing. The selected computer is kept while you sign in or confirm your email.</p><p class="fine">Current downloads: Windows 1.2.9 and Apple silicon Mac 1.2.8. Mac 1.2.9 is still in development.</p><a href="#account" id="download-retry" hidden>Already signed in? Retry your selected download</a></div>
+      <div class="section-head center"><span class="eyebrow">Download</span><h2 id="download-title">Get AVARA</h2><p><strong>Sign in or create a free account to download.</strong> Your plan is chosen inside AVARA after installing. The selected computer is kept while you sign in or confirm your email.</p><p class="fine">Current downloads: Windows 1.2.9 and Apple silicon Mac 1.2.8. Mac 1.2.9 is still in development.</p><a href="/account.html" id="download-retry" hidden>Already signed in? Retry your selected download</a></div>
       <div class="downloads">
         <article class="download-card" data-platform="windows"><span class="eyebrow">Windows</span><h3>AVARA for Windows</h3><p class="fine">Windows 10 or 11 (64-bit)</p><a class="btn" href="/download/windows" aria-disabled="true">Checking availability…</a><p class="fine detail"></p></article>
         <article class="download-card" data-platform="mac"><span class="eyebrow">Mac</span><h3>AVARA for Mac</h3><p class="fine">Apple Silicon Mac, macOS 14 or later</p><a class="btn" href="/download/mac" aria-disabled="true">Checking availability…</a><p class="fine detail"></p></article>
@@ -495,16 +530,17 @@
 <footer>
   <div class="wrap foot">
     <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a>
-    <nav aria-label="Footer"><a href="#help">Help</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a></nav>
+    <nav aria-label="Footer"><a href="/#help">Help</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a><a href="/account.html">Login</a></nav>
     <p class="fine">Plans become active only after the owner approves your code. AI features depend on the release and configured services. <strong>Terms and Privacy Notice are drafts and need owner review before commercial use.</strong></p>
   </div>
 </footer>
 
 <script>
 const field = id => document.getElementById(id);
+const storefrontPage = document.body.dataset.storefrontPage || 'home';
 let signup = false;
-try { const referral = new URLSearchParams(location.search).get('ref'); if (referral && /^[A-Za-z0-9-]{8,32}$/.test(referral)) field('referral-code').value = referral; } catch {}
-function notice(message) { field('notice').textContent = message || ''; }
+try { const referral = new URLSearchParams(location.search).get('ref'); if (referral && field('referral-code') && /^[A-Za-z0-9-]{8,32}$/.test(referral)) field('referral-code').value = referral; } catch {}
+function notice(message) { if (field('notice')) field('notice').textContent = message || ''; }
 async function api(path, body) {
   if (location.protocol === 'file:') throw new Error('Open the hosted website to use accounts.');
   const options = {cache: 'no-store', signal: AbortSignal.timeout(15000)};
@@ -525,6 +561,7 @@ function item(title, status, detail) {
 }
 const day = seconds => new Date(seconds * 1000).toLocaleDateString(undefined, {dateStyle: 'long'});
 function authMode(createAccount) {
+  if (!field('signup-tab') || !field('login-tab') || !field('auth-submit')) return;
   signup = createAccount;
   for (const id of ['name', 'confirm']) { field(id + '-field').hidden = !signup; field(id).required = signup; }
   field('referral-field').hidden = !signup;
@@ -540,14 +577,14 @@ for (const button of document.querySelectorAll('[data-term]')) {
     document.querySelectorAll('[data-term-panel]').forEach(panel => { panel.hidden = panel.dataset.termPanel !== term; });
   });
 }
-document.querySelectorAll('.nav-menu a').forEach(link => link.addEventListener('click', () => { link.closest('details').open = false; }));
-field('sample-answer-button').addEventListener('click', event => {
+document.querySelectorAll('.nav-menu a').forEach(link => link.addEventListener('click', () => { const menu = link.closest('details'); if (menu) menu.open = false; }));
+field('sample-answer-button')?.addEventListener('click', event => {
   const answer = field('sample-answer'), open = answer.hidden;
   answer.hidden = !open; event.currentTarget.setAttribute('aria-expanded', String(open));
   event.currentTarget.textContent = open ? 'Hide answer' : 'Show answer';
 });
 async function loadInstallations() {
-  const list = field('installations-list'); list.textContent = 'Loading your plan…';
+  const list = field('installations-list'); if (!list) return; list.textContent = 'Loading your plan…';
   try {
     const result = await api('/api/account/installations'); list.textContent = '';
     const labels = {active: 'Active', paused: 'Paused', cancelled: 'Cancelled', expired: 'Expired'};
@@ -561,12 +598,102 @@ async function loadInstallations() {
     if (!list.children.length) list.textContent = 'No computer is linked yet. Enter the code shown in AVARA below to see its plan here.';
   } catch (error) { list.textContent = error.message; }
 }
-let signedInName = null, pendingDownload = null;
-function startDownload(platform) { pendingDownload = null; location.href = '/download/' + platform; }
+const pageParams = new URLSearchParams(location.search);
+let signedInName = null;
+let pendingDownload = ['windows', 'mac'].includes(pageParams.get('download')) ? pageParams.get('download') : (['windows', 'mac'].includes(pageParams.get('platform')) ? pageParams.get('platform') : null);
+const returnToDownload = pageParams.get('next') === 'download-page' || Boolean(pendingDownload);
+let pendingDownloadRequest = returnToDownload;
+function startDownload(platform) { location.href = '/download?platform=' + encodeURIComponent(platform); }
+let modalReturnFocus = null, modalScrollY = 0, modalCloseTimer = 0;
+function openSiteModal(id, focusId) {
+  const dialog = field(id);
+  if (!dialog || typeof dialog.showModal !== 'function') {
+    const alreadyDedicated = (id === 'early-access-dialog' && location.pathname === '/early-access.html') ||
+      (id === 'account-dialog' && location.pathname === '/account.html');
+    if (!alreadyDedicated) location.href = id === 'early-access-dialog' ? '/early-access.html' : '/account.html';
+    return;
+  }
+  if (dialog.open) return;
+  modalReturnFocus = document.activeElement;
+  modalScrollY = window.scrollY;
+  document.body.classList.add('modal-open');
+  document.body.style.top = `-${modalScrollY}px`;
+  dialog.classList.remove('is-closing');
+  dialog.showModal();
+  requestAnimationFrame(() => (field(focusId) || dialog.querySelector('.modal-close, input, button, a, select, textarea')).focus({preventScroll: true}));
+}
+function closeSiteModal(dialog) {
+  if (!dialog?.open || dialog.dataset.closing === 'true') return;
+  dialog.dataset.closing = 'true';
+  dialog.classList.add('is-closing');
+  clearTimeout(modalCloseTimer);
+  modalCloseTimer = setTimeout(() => {
+    dialog.close(); dialog.dataset.closing = 'false'; dialog.classList.remove('is-closing');
+    document.body.classList.remove('modal-open'); document.body.style.top = '';
+    window.scrollTo({top: modalScrollY, behavior: 'instant'});
+    if (modalReturnFocus?.isConnected) modalReturnFocus.focus({preventScroll: true});
+  }, 155);
+}
+function openAccountModal() { openSiteModal('account-dialog', 'email'); }
+function openEarlyAccessModal(plan) {
+  const select = document.querySelector('#early-access-dialog select[name="preferred_plan"]');
+  if (select && [...select.options].some(option => option.value === plan)) select.value = plan;
+  openSiteModal('early-access-dialog', '');
+  requestAnimationFrame(() => document.querySelector('#early-access-dialog input[name="name"]')?.focus({preventScroll: true}));
+}
+document.querySelectorAll('.site-modal').forEach(dialog => {
+  dialog.querySelector('.modal-close')?.addEventListener('click', () => closeSiteModal(dialog));
+  dialog.addEventListener('cancel', event => { event.preventDefault(); closeSiteModal(dialog); });
+  dialog.addEventListener('click', event => { if (event.target === dialog) closeSiteModal(dialog); });
+  dialog.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    const focusable = [...dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter(item => item.tabIndex >= 0 && !item.closest('[hidden], [aria-hidden="true"]') && item.getClientRects().length);
+    if (!focusable.length) { event.preventDefault(); dialog.focus(); return; }
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+  });
+});
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[href]');
+  if (!link) return;
+  const target = new URL(link.href, location.href);
+  if (target.origin !== location.origin) return;
+  if (target.pathname === '/early-access.html') {
+    event.preventDefault(); openEarlyAccessModal(target.searchParams.get('plan') || ''); return;
+  }
+  if (target.pathname === '/account.html') {
+    event.preventDefault(); openAccountModal(); return;
+  }
+  if (target.pathname === '/download' || target.pathname === '/download/') {
+    if (signedInName) return;
+    event.preventDefault();
+    pendingDownload = ['windows', 'mac'].includes(target.searchParams.get('platform')) ? target.searchParams.get('platform') : null;
+    pendingDownloadRequest = true;
+    openAccountModal();
+  }
+  if (target.pathname === '/' && target.hash === '#account') { event.preventDefault(); openAccountModal(); }
+  if (target.pathname === '/' && target.hash === '#download') {
+    if (signedInName) return;
+    event.preventDefault(); pendingDownload = ['windows', 'mac'].includes(target.searchParams.get('platform')) ? target.searchParams.get('platform') : null; pendingDownloadRequest = true;
+    openAccountModal();
+  }
+});
 function showSession(name, confirm) {
   signedInName = name || null;
+  if (!field('account-panel')) return;
+  if (name && returnToDownload && !confirm) {
+    const query = pendingDownload ? '?platform=' + encodeURIComponent(pendingDownload) : '';
+    location.replace('/download-page.html' + query);
+    return;
+  }
   field('confirm-email-form').hidden = !(name && confirm);
-  if (name && pendingDownload && !confirm) startDownload(pendingDownload);  // they signed in to download: start it now
+  if (name && pendingDownloadRequest && !confirm) {
+    pendingDownloadRequest = false;
+    if (pendingDownload) startDownload(pendingDownload); else location.href = '/download';
+    return;
+  }
   field('download-retry').hidden = !(pendingDownload && !name);
   field('account-panel').hidden = Boolean(name);
   field('my-avara').hidden = !name;
@@ -578,7 +705,7 @@ function showSession(name, confirm) {
 async function loadDownloads() {
   try {
     const result = await api('/api/downloads');
-    applyWindowsRelease(result);
+    if (field('free-133-plan')) applyWindowsRelease(result);
     for (const card of document.querySelectorAll('.download-card')) {
       const info = result.platforms[card.dataset.platform] || {};
       const link = card.querySelector('.btn'), detail = card.querySelector('.detail');
@@ -600,6 +727,7 @@ async function loadDownloads() {
   }
 }
 function applyWindowsRelease(result) {
+  if (!field('free-133-plan') || !field('trial-133-note')) return;
   const windows = result.platforms?.windows;
   const parts = String(windows?.version || '').split('.').map(Number);
   const released = windows?.available && parts.length === 3 && parts.every(Number.isFinite) &&
@@ -627,7 +755,7 @@ function applyWindowsRelease(result) {
   if (earlyIntro) earlyIntro.textContent = 'Get AVARA news and future release updates. Joining this list does not purchase a plan, activate a trial or start a download.';
   const earlyEyebrow = document.querySelector('#early-access .eyebrow');
   if (earlyEyebrow) earlyEyebrow.textContent = 'AVARA updates';
-  field('early-access-title').textContent = 'Get AVARA updates';
+  if (field('early-access-title')) field('early-access-title').textContent = 'Get AVARA updates';
   const howIntro = document.querySelector('#how .section-head p');
   if (howIntro) howIntro.textContent = 'Install AVARA, sign in, then choose Free with your own API key, a paid plan or an eligible trial inside the app.';
   document.querySelectorAll('#early-access-form select[name="preferred_plan"] option').forEach(option => {
@@ -649,10 +777,9 @@ function applyWindowsRelease(result) {
 }
 function askToSignIn(platform) {
   pendingDownload = platform;
-  authMode(false);
-  notice('Sign in, or create an account, to download AVARA. The download starts as soon as you are signed in.');
-  field('account').scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
-  field('email').focus({preventScroll: true});
+  pendingDownloadRequest = true;
+  if (document.body.dataset.storefrontPage !== 'account') { openAccountModal(); return; }
+  location.href = '/account.html?next=download-page&platform=' + encodeURIComponent(platform) + '&download=' + encodeURIComponent(platform);
 }
 for (const link of document.querySelectorAll('.download-card .btn')) {
   link.addEventListener('click', event => {
@@ -662,10 +789,10 @@ for (const link of document.querySelectorAll('.download-card .btn')) {
     if (signedInName) startDownload(platform); else askToSignIn(platform);
   });
 }
-field('refresh-installations').onclick = loadInstallations;
-field('signup-tab').onclick = () => { authMode(true); notice(''); };
-field('login-tab').onclick = () => { authMode(false); notice(''); };
-field('account-form').onsubmit = async event => {
+if (field('refresh-installations')) field('refresh-installations').onclick = loadInstallations;
+if (field('signup-tab')) field('signup-tab').onclick = () => { authMode(true); notice(''); };
+if (field('login-tab')) field('login-tab').onclick = () => { authMode(false); notice(''); };
+if (field('account-form')) field('account-form').onsubmit = async event => {
   event.preventDefault();
   const button = field('auth-submit'); if (button.disabled) return;
   const data = {email: field('email').value, password: field('password').value};
@@ -686,13 +813,13 @@ async function confirmEmail(code) {
     if (!result.confirm) showSession(signedInName);
   } catch (error) { notice(error.message); }
 }
-field('confirm-email-form').onsubmit = event => { event.preventDefault(); confirmEmail(field('email-code').value.trim()); };
-field('resend-code').onclick = () => confirmEmail('');
-field('download-retry').addEventListener('click', event => {
+if (field('confirm-email-form')) field('confirm-email-form').onsubmit = event => { event.preventDefault(); confirmEmail(field('email-code').value.trim()); };
+if (field('resend-code')) field('resend-code').onclick = () => confirmEmail('');
+field('download-retry')?.addEventListener('click', event => {
   if (!pendingDownload) return;
   event.preventDefault(); askToSignIn(pendingDownload);
 });
-field('link-form').onsubmit = async event => {
+if (field('link-form')) field('link-form').onsubmit = async event => {
   event.preventDefault();
   try { const result = await api('/api/account/link-installation', {code: field('link-code').value}); field('link-code').value = ''; notice(result.message); loadInstallations(); }
   catch (error) { if (error.status === 401) showSession(null); notice(error.message); }
@@ -749,11 +876,15 @@ field('link-form').onsubmit = async event => {
   });
 })();
 if (location.protocol !== 'file:') {
-  loadDownloads();
-  const wanted = new URLSearchParams(location.search).get('download');
-  if (wanted === 'windows' || wanted === 'mac') { pendingDownload = wanted; history.replaceState(null, '', location.pathname + location.hash); }
-  api('/api/session').then(result => { if (!field('auth-submit').disabled) showSession(result.name, result.confirm); })
-    .catch(() => { if (pendingDownload) askToSignIn(pendingDownload); });
+  if (storefrontPage === 'home' || storefrontPage === 'download-page') loadDownloads();
+  if (['home', 'account', 'early-access', 'download-page'].includes(storefrontPage)) {
+    api('/api/session').then(result => showSession(result.name, result.confirm))
+      .catch(() => { if (returnToDownload && pendingDownload) notice('Sign in or create an account to continue to your selected download.'); });
+  }
+  if (storefrontPage === 'home' && location.pathname === '/') {
+    if (location.hash === '#account') openAccountModal();
+    if (location.hash === '#download') { pendingDownloadRequest = true; openAccountModal(); }
+  }
 }
 </script>
 <script>

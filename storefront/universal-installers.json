@@ -1,42 +1,46 @@
 {
-  "enabled": true,
-  "version": "1.2.9",
+  "enabled": false,
+  "version": "1.3.3",
   "platforms": {
     "windows": {
-      "enabled": true,
-      "version": "1.2.9",
-      "filename": "AVARA-1.2.9-windows-setup.exe",
-      "size": 160841783,
-      "sha256": "e258a6bf6cba6cc75f06a7cf89ada9b756a54f8cea47f1de40ab787f204c4aec",
+      "enabled": false,
+      "version": "1.3.3",
+      "filename": "AVARA-1.3.3-windows-setup.exe",
+      "size": 162977961,
+      "sha256": "a4c17997b81a22c952e36ca504c2c3469e54c48442888cf8e7fd1550736d6977",
       "parts": [
         {
-          "name": "AVARA-1.2.9-windows-setup.exe.part01",
+          "name": "AVARA-1.3.3-windows-setup.exe.part01",
           "size": 41943040,
-          "sha256": "874375abb3f986e57462af84823791f30cfc349c4201443732a3316720a542bb"
+          "sha256": "468e015c3c789ce1a495728a63010b68632a7bfb0c7d48c34d0f75ce8efc5b3c"
         },
         {
-          "name": "AVARA-1.2.9-windows-setup.exe.part02",
+          "name": "AVARA-1.3.3-windows-setup.exe.part02",
           "size": 41943040,
-          "sha256": "f1d3807bcc4fb56206d047afde04d9b37b3aaa706b8c420fc824c5c4f22b7e93"
+          "sha256": "7cad9c183a80404ad0ec09ce71237663d3236ae0f17c06d986afff1686de9147"
         },
         {
-          "name": "AVARA-1.2.9-windows-setup.exe.part03",
+          "name": "AVARA-1.3.3-windows-setup.exe.part03",
           "size": 41943040,
-          "sha256": "f3102e36e3e03520a4a8a501b2fbccbd6a9acbc68d9f3d41fcac9630398ea74b"
+          "sha256": "4a8587ccdee5166fa7f64e5ad61d77cc11e3ccfb511f31b320a3918b34c30cf4"
         },
         {
-          "name": "AVARA-1.2.9-windows-setup.exe.part04",
-          "size": 35012663,
-          "sha256": "bd114a6826c917b99b311edcc5f11fa4c4b195312f8ec22e1938741ad730f56d"
+          "name": "AVARA-1.3.3-windows-setup.exe.part04",
+          "size": 37148841,
+          "sha256": "0933a490b576d81b3ee191a311dac98a4af10c8231944da1be2fd52c5bd5c0e6"
         }
       ],
       "github": {
-        "tag": "v1.2.9",
-        "asset": "AVARA-1.2.9-windows-setup.exe"
+        "tag": "v1.3.3",
+        "asset": "AVARA-1.3.3-windows-setup.exe"
       },
       "requirement": "Windows 10 or 11 (64-bit)",
       "edition": "customer",
-      "signature": "PRJ9u_MO3JE3xUlw1t4t9fadVs7n6SE6C5Hgdg4rtf09g-Yj0--vud-zgkW9He8GcbpVw0P-DraUadgCBy35DA"
+      "notes": [
+        "AVARA 1.3.3: Free BYOK plan, seven-day Pro trial and referral support (requires matching server rollout).",
+        "Clearer AI setup and voice settings, Google Calendar routing fixes and remote input improvements."
+      ],
+      "signature": "o4Zts1NLW6U1im0l9crQsTYhD93f0jm0yzfUw7dF8uzKz3oUe-GYcA6mXtOqwTkc_twDug7NTg8ZI4sqH2ueDA"
     },
     "mac-arm64": {
       "enabled": true,
