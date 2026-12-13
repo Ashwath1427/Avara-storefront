@@ -4801,6 +4801,7 @@ def public_download_status(response: Response):
 GITHUB_API = 'https://api.github.com'
 DOWNLOADS_PER_ACCOUNT_PER_DAY = 10
 _asset_cache: dict[tuple, tuple[float, int | None]] = {}
+_asset_repo_by_id: dict[int, str] = {}
 
 
 def download_source() -> str:
@@ -4809,6 +4810,13 @@ def download_source() -> str:
 
 def _releases_repo() -> str:
     repo = os.getenv('AVARA_RELEASES_REPO', '').strip()
+    return repo if re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+', repo) else ''
+
+
+def _release_repo(release=None) -> str:
+    """Resolve an asset's repository override, falling back to the shared legacy repository."""
+    info = (release or {}).get('github') or {}
+    repo = str(info.get('repo') or _releases_repo()).strip()
     return repo if re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+', repo) else ''
 
 
@@ -4831,12 +4839,14 @@ _github_opener = urllib.request.build_opener(_KeepRedirect)
 def github_asset_id(release) -> int | None:
     """The release asset's id (cached 10 minutes; failures 1 minute). None when not set up or not found."""
     info = release.get('github') or {}
-    repo, token = _releases_repo(), os.getenv('AVARA_RELEASES_TOKEN', '').strip()
+    repo, token = _release_repo(release), os.getenv('AVARA_RELEASES_TOKEN', '').strip()
     if not (repo and token and info.get('tag') and info.get('asset')):
         return None
     key = (repo, info['tag'], info['asset'], release.get('size'))
     cached = _asset_cache.get(key)
     if cached and cached[0] > time.monotonic():
+        if cached[1] is not None:
+            _asset_repo_by_id[cached[1]] = repo
         return cached[1]
     asset_id = None
     try:
@@ -4854,12 +4864,17 @@ def github_asset_id(release) -> int | None:
     except (OSError, ValueError, KeyError, TypeError) as error:
         logger.warning('Download: GitHub release lookup failed: %s', type(error).__name__)
     _asset_cache[key] = (time.monotonic() + (600 if asset_id else 60), asset_id)
+    if asset_id is not None:
+        _asset_repo_by_id[asset_id] = repo
     return asset_id
 
 
 def github_download_link(asset_id: int) -> tuple[str, str | None]:
     """('redirect', signed link) | ('busy', None) when GitHub would stream the file through us | ('unavailable', None)."""
-    url = f'{GITHUB_API}/repos/{_releases_repo()}/releases/assets/{int(asset_id)}'
+    repo = _asset_repo_by_id.get(int(asset_id)) or _releases_repo()
+    if not repo:
+        return 'unavailable', None
+    url = f'{GITHUB_API}/repos/{repo}/releases/assets/{int(asset_id)}'
     try:
         response = _github_opener.open(_github_request(url, 'application/octet-stream'), timeout=10)
     except HTTPError as error:
