@@ -4756,6 +4756,8 @@ def universal_platform(platform: str):
 def storage_parts_ready(release) -> bool:
     cached = _parts_ready_cache.get(release['sha256'])
     if cached and cached[0] > time.monotonic():
+        if cached[1] is not None:
+            _asset_repo_by_id[cached[1]] = repo
         return cached[1]
     ready = True
     for part in release['parts']:
@@ -4801,6 +4803,7 @@ def public_download_status(response: Response):
 GITHUB_API = 'https://api.github.com'
 DOWNLOADS_PER_ACCOUNT_PER_DAY = 10
 _asset_cache: dict[tuple, tuple[float, int | None]] = {}
+_asset_repo_by_id: dict[int, str] = {}
 
 
 def download_source() -> str:
@@ -4861,12 +4864,14 @@ def github_asset_id(release) -> int | None:
     except (OSError, ValueError, KeyError, TypeError) as error:
         logger.warning('Download: GitHub release lookup failed: %s', type(error).__name__)
     _asset_cache[key] = (time.monotonic() + (600 if asset_id else 60), asset_id)
+    if asset_id is not None:
+        _asset_repo_by_id[asset_id] = repo
     return asset_id
 
 
-def github_download_link(asset_id: int, release=None) -> tuple[str, str | None]:
+def github_download_link(asset_id: int) -> tuple[str, str | None]:
     """('redirect', signed link) | ('busy', None) when GitHub would stream the file through us | ('unavailable', None)."""
-    repo = _release_repo(release)
+    repo = _asset_repo_by_id.get(int(asset_id)) or _releases_repo()
     if not repo:
         return 'unavailable', None
     url = f'{GITHUB_API}/repos/{repo}/releases/assets/{int(asset_id)}'
@@ -4931,7 +4936,7 @@ def public_download(platform: str, request: Request, background_tasks: Backgroun
     rate_limit(f'download-account:{user_id}', DOWNLOADS_PER_ACCOUNT_PER_DAY, 86400)
     if download_source() == 'github':
         asset_id = github_asset_id(release)
-        outcome, link = github_download_link(asset_id, release) if asset_id else ('unavailable', None)
+        outcome, link = github_download_link(asset_id) if asset_id else ('unavailable', None)
         if outcome == 'redirect':  # the download really starts: send this platform's setup guide (once) afterwards
             background_tasks.add_task(send_setup_guide, user_id, platform, release['filename'])
             return RedirectResponse(link, status_code=302, headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
@@ -5026,7 +5031,7 @@ def update_link(data: UpdateLinkRequest, request: Request, response: Response):
     if download_source() != 'github':  # the Supabase fallback streams through Render: website downloads only
         raise HTTPException(503, 'Updates are paused right now. Try again later.')
     asset_id = github_asset_id(entry)
-    outcome, link = github_download_link(asset_id, entry) if asset_id else ('unavailable', None)
+    outcome, link = github_download_link(asset_id) if asset_id else ('unavailable', None)
     if outcome != 'redirect':
         raise HTTPException(503, 'The update download is busy. AVARA will try again.')
     return {'url': link}
