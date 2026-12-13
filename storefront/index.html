@@ -718,6 +718,13 @@ document.addEventListener('click',event=>{
   }
 });
 
+// Resolve legacy homepage hash links (including Reviews sign-in) into the dialogs,
+// because the server removes the old embedded account section from the homepage.
+if (storefrontPage === 'home' && ['#account','#download'].includes(location.hash)) {
+  if (location.hash === '#download') { pendingDownload = 'windows'; pendingDownloadRequest = true; }
+  requestAnimationFrame(() => openAvaraModal('account-dialog','#email'));
+}
+
 async function loadDownloads() {
   try {
     const result = await api('/api/downloads');
