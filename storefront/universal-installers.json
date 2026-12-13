@@ -32,7 +32,8 @@
       ],
       "github": {
         "tag": "v1.3.3",
-        "asset": "AVARA-1.3.3-windows-setup.exe"
+        "asset": "AVARA-1.3.3-windows-setup.exe",
+        "repo": "Ashwath1427/Avara-storefront"
       },
       "requirement": "Windows 10 or 11 (64-bit)",
       "edition": "customer",
