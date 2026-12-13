@@ -4756,8 +4756,6 @@ def universal_platform(platform: str):
 def storage_parts_ready(release) -> bool:
     cached = _parts_ready_cache.get(release['sha256'])
     if cached and cached[0] > time.monotonic():
-        if cached[1] is not None:
-            _asset_repo_by_id[cached[1]] = repo
         return cached[1]
     ready = True
     for part in release['parts']:
@@ -4847,6 +4845,8 @@ def github_asset_id(release) -> int | None:
     key = (repo, info['tag'], info['asset'], release.get('size'))
     cached = _asset_cache.get(key)
     if cached and cached[0] > time.monotonic():
+        if cached[1] is not None:
+            _asset_repo_by_id[cached[1]] = repo
         return cached[1]
     asset_id = None
     try:
