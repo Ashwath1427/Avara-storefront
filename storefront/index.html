@@ -598,12 +598,12 @@ const pageParams = new URLSearchParams(location.search);
 let signedInName = null;
 let pendingDownload = ['windows','mac'].includes(pageParams.get('platform') || pageParams.get('download'))
   ? (pageParams.get('platform') || pageParams.get('download')) : null;
-let pendingDownloadRequest = pageParams.get('next') === 'download-page' || Boolean(pendingDownload);
+let pendingDownloadRequest = storefrontPage !== 'download-page' && (pageParams.get('next') === 'download-page' || Boolean(pendingDownload));
 let accountReadyForDownload = false;
 function startDownload(platform) {
   pendingDownload = null;
   pendingDownloadRequest = false;
-  location.href = '/download?platform=' + encodeURIComponent(platform);
+  location.href = '/download/' + encodeURIComponent(platform);
 }
 function showSession(name, confirm) {
   signedInName = name || null;
@@ -611,7 +611,7 @@ function showSession(name, confirm) {
   if (name && pendingDownloadRequest && !confirm) {
     pendingDownloadRequest = false;
     const platform = pendingDownload || pageParams.get('platform') || pageParams.get('download');
-    location.href = '/download' + (['windows','mac'].includes(platform) ? '?platform=' + encodeURIComponent(platform) : '');
+    location.href = '/download-page.html' + (['windows','mac'].includes(platform) ? '?platform=' + encodeURIComponent(platform) : '');
     return;
   }
   if (!field('account-panel')) return;
