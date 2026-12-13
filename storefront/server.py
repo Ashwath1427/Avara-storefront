@@ -4958,7 +4958,7 @@ class UpdateRequest(BaseModel):
     app_version: str = Field(default='', max_length=40, pattern=r'^[0-9A-Za-z.+_-]*$')
 
 
-def update_release(edition: str, platform: str):
+def update_release(edition: str, platform: str, app_version: str = ''):
     """(release entry, notes) for an edition + platform, or (None, []) when there is nothing signed to offer."""
     feed = UNIVERSAL_RELEASE if edition == 'customer' else UNIVERSAL_RELEASE.get('test') or {}
     if not (public_downloads_enabled() if edition == 'customer' else feed.get('enabled')):
@@ -4966,7 +4966,7 @@ def update_release(edition: str, platform: str):
     entry = (feed.get('platforms') or {}).get(platform) or {}
     if not entry.get('enabled', True) or not entry.get('signature') or entry.get('edition', 'customer') != edition:
         return None, []
-    notes = entry.get('notes') or feed.get('notes') or []
+    # The Windows Customer 1.3.3 in-app upgrade is supported only from 1.2.9.\n    # Older installs must use the official website's manual download.\n    if (edition == 'customer' and platform == 'windows'\n            and str(entry.get('version') or UNIVERSAL_RELEASE.get('version') or '') == '1.3.3'\n            and app_version != '1.2.9'):\n        return None, []\n    notes = entry.get('notes') or feed.get('notes') or []
     return entry, [str(line)[:300] for line in notes if str(line).strip()][:12]
 
 
@@ -4985,7 +4985,7 @@ def update_check(data: UpdateRequest, request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
     if not _update_account(data, request):
         return {'status': 'signin'}
-    entry, notes = update_release(data.edition, data.platform)
+    entry, notes = update_release(data.edition, data.platform, data.app_version)
     if not entry:
         return {'status': 'none'}
     return {'status': 'ok', 'edition': data.edition, 'platform': data.platform,
@@ -5004,7 +5004,7 @@ def update_link(data: UpdateLinkRequest, request: Request, response: Response):
     if not _update_account(data, request):
         raise HTTPException(401, 'Sign in to AVARA to get updates.')
     rate_limit(f'update-link:{licensing.installation_id(data.token)}', 30, 86400)
-    entry, _ = update_release(data.edition, data.platform)
+    entry, _ = update_release(data.edition, data.platform, data.app_version)
     if not entry or str(entry.get('version')) != data.version:
         raise HTTPException(404, 'That update is no longer offered.')
     if download_source() != 'github':  # the Supabase fallback streams through Render: website downloads only
