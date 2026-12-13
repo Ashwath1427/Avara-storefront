@@ -42,6 +42,20 @@ def install(app, store):
             return None
         return row[0] if row else None
 
+    def pc_has_remote_access(token: str) -> bool:
+        """Require a live non-Free entitlement before opening the PC side of the relay."""
+        try:
+            inst = store.licensing.installation_id(token)
+            with store.db() as con:
+                if not store.licensing_ready(con):
+                    return False
+                row = con.execute("SELECT plan_id FROM entitlements WHERE installation_id=? AND state='active' AND expires_at>?",
+                                  (inst, int(time.time()))).fetchone()
+            return bool(row and row[0] not in ('free', 'free_week'))
+        except Exception:
+            logger.warning('remote: plan check failed')
+            return False
+
     async def tell(websocket, message: dict) -> None:
         try:
             await websocket.send_text(json.dumps(message))
@@ -116,6 +130,8 @@ def install(app, store):
         token = await first(websocket)
         if len(token) != 64 or any(c not in '0123456789abcdef' for c in token):
             return await refused(websocket, 'Not an AVARA computer.')
+        if not await asyncio.to_thread(pc_has_remote_access, token):
+            return await refused(websocket, 'Phone remote control requires an active Basic or Pro plan.')
         await relay(websocket, store.licensing.installation_id(token), 'pc')
 
     @app.websocket('/api/v2/remote/phone')

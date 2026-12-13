@@ -41,6 +41,12 @@ DATABASE_URL = os.environ.get('AVARA_STORE_DATABASE_URL', '').strip()
 SUPABASE_CA_PATH = ROOT / 'supabase-ca.crt'
 SESSION_SECONDS = 14 * 86400
 logger = logging.getLogger('uvicorn.error')
+FREE_PLAN = {'id': 'free', 'name': 'AVARA Free', 'tier': 'basic', 'price_inr': 0, 'term_days': 30,
+             'six_month': False, 'sort': 90, 'legacy_label': 'AVARA Free — BYOK'}
+PRO_TRIAL = {'id': 'pro_trial', 'name': 'Pro trial', 'tier': 'pro', 'price_inr': 0, 'term_days': 7,
+             'six_month': False, 'sort': 91, 'legacy_label': 'AVARA Pro trial — 7 days'}
+FREE_MONTH_SECONDS = 30 * 86400
+FREE_FEATURE_LIMITS = {'website': 3, 'presentation': 3, 'screen': 30}
 
 
 def database_failure_hint(exc):
@@ -256,6 +262,9 @@ def db():
       CREATE INDEX IF NOT EXISTS early_access_status_idx ON early_access_registrations(status);
       CREATE INDEX IF NOT EXISTS early_access_plan_idx ON early_access_registrations(preferred_plan);''')
     for column, kind in (
+        # Existing wait-list rows were collected for 1.3.3. Keep their
+        # programme identity while new submissions explicitly select 1.3.4.
+        ('program_version', "TEXT NOT NULL DEFAULT '1.3.3'"),
         ('sheets_status', "TEXT NOT NULL DEFAULT 'pending'"),
         ('owner_email_status', "TEXT NOT NULL DEFAULT 'pending'"),
         ('customer_email_status', "TEXT NOT NULL DEFAULT 'pending'"),
@@ -276,6 +285,11 @@ def db():
     if 'deleted_at' not in columns:
         con.execute('ALTER TABLE orders ADD COLUMN deleted_at INTEGER')
     con.executescript(SQLITE_LICENSING_SCHEMA)
+    entitlement_columns = {row[1] for row in con.execute('PRAGMA table_info(entitlements)')}
+    if 'source_referral_reward_id' not in entitlement_columns:
+        con.execute('ALTER TABLE entitlements ADD COLUMN source_referral_reward_id INTEGER')
+    if 'referral_epoch' not in entitlement_columns:
+        con.execute('ALTER TABLE entitlements ADD COLUMN referral_epoch INTEGER NOT NULL DEFAULT 0')
     install_columns = {row[1] for row in con.execute('PRAGMA table_info(app_installations)')}
     for column, kind in (('usage_json', 'TEXT'), ('usage_at', 'INTEGER')):
         if column not in install_columns:  # SQLite stores made before the usage report
@@ -285,6 +299,12 @@ def db():
         'VALUES (?,?,?,?,?,?,1,?,?) ON CONFLICT(id) DO NOTHING',
         [(p['id'], p['name'], p['tier'], p['price_inr'], p['term_days'], int(p['six_month']), p['sort'], p['legacy_label'])
          for p in licensing.DEFAULT_PLANS],
+    )
+    con.executemany(
+        'INSERT INTO plans(id,name,tier,price_inr,term_days,six_month,active,sort,legacy_label) '
+        'VALUES (?,?,?,?,?,?,0,?,?) ON CONFLICT(id) DO NOTHING',
+        [(p['id'], p['name'], p['tier'], p['price_inr'], p['term_days'], int(p['six_month']), p['sort'], p['legacy_label'])
+         for p in (FREE_PLAN, PRO_TRIAL)],
     )
     con.commit()
     return con
@@ -322,6 +342,7 @@ CREATE TABLE IF NOT EXISTS entitlements (
   state TEXT NOT NULL CHECK(state IN ('active','paused','cancelled')),
   starts_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, paused_at INTEGER,
   source_order_id INTEGER REFERENCES license_orders(id), legacy_order_id INTEGER REFERENCES orders(id),
+  source_referral_reward_id INTEGER,
   updated_at INTEGER NOT NULL, CHECK(installation_id IS NOT NULL OR legacy_code IS NOT NULL));
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
@@ -337,6 +358,58 @@ CREATE TABLE IF NOT EXISTS ai_owner_computers (installation_id TEXT PRIMARY KEY,
 CREATE TABLE IF NOT EXISTS email_confirm (
   user_id INTEGER PRIMARY KEY, code_hash TEXT, expires INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
   confirmed_at INTEGER);
+CREATE TABLE IF NOT EXISTS free_usage (
+  installation_id TEXT NOT NULL REFERENCES app_installations(id), period_start INTEGER NOT NULL,
+  feature TEXT NOT NULL CHECK(feature IN ('website','presentation','screen')),
+  count INTEGER NOT NULL DEFAULT 0 CHECK(count >= 0), PRIMARY KEY(installation_id,period_start,feature));
+CREATE TABLE IF NOT EXISTS free_plan_claims (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id), installation_id TEXT NOT NULL REFERENCES app_installations(id),
+  machine_hash TEXT UNIQUE, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS pro_trial_claims (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id), installation_id TEXT NOT NULL REFERENCES app_installations(id),
+  machine_hash TEXT UNIQUE, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS referral_codes (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id), code TEXT NOT NULL UNIQUE, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS referral_attributions (
+  referred_user_id INTEGER PRIMARY KEY REFERENCES users(id), referrer_user_id INTEGER NOT NULL REFERENCES users(id),
+  code TEXT NOT NULL, created INTEGER NOT NULL, UNIQUE(referrer_user_id,referred_user_id));
+CREATE TABLE IF NOT EXISTS referral_rewards (
+  id INTEGER PRIMARY KEY, referrer_user_id INTEGER NOT NULL REFERENCES users(id),
+  referred_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id), source_order_id INTEGER UNIQUE REFERENCES license_orders(id),
+  source_legacy_order_id INTEGER UNIQUE REFERENCES orders(id),
+  status TEXT NOT NULL DEFAULT 'earned' CHECK(status IN ('earned','redeemed','reversed')),
+  created INTEGER NOT NULL, redeemed_at INTEGER, redeemed_installation_id TEXT REFERENCES app_installations(id),
+  CHECK((source_order_id IS NULL) <> (source_legacy_order_id IS NULL)));
+CREATE TABLE IF NOT EXISTS account_free_usage (
+  user_id INTEGER NOT NULL REFERENCES users(id), period_start INTEGER NOT NULL,
+  feature TEXT NOT NULL CHECK(feature IN ('website','presentation','screen')),
+  count INTEGER NOT NULL DEFAULT 0 CHECK(count>=0), PRIMARY KEY(user_id,period_start,feature));
+CREATE TABLE IF NOT EXISTS free_usage_imports (
+  installation_id TEXT NOT NULL, period_start INTEGER NOT NULL, feature TEXT NOT NULL,
+  PRIMARY KEY(installation_id,period_start,feature));
+CREATE TABLE IF NOT EXISTS entitlement_history (
+  id INTEGER PRIMARY KEY, entitlement_id INTEGER NOT NULL, at INTEGER NOT NULL,
+  reason TEXT NOT NULL, snapshot TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS referral_purchase_refunds (
+  source_kind TEXT NOT NULL CHECK(source_kind IN ('legacy','license')), source_id INTEGER NOT NULL,
+  created INTEGER NOT NULL, PRIMARY KEY(source_kind,source_id));
+CREATE TABLE IF NOT EXISTS referral_credit_grants (
+  reward_id INTEGER PRIMARY KEY REFERENCES referral_rewards(id),
+  entitlement_id INTEGER NOT NULL REFERENCES entitlements(id), epoch INTEGER NOT NULL,
+  starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)));
+CREATE TABLE IF NOT EXISTS referral_credit_ledger (
+  id INTEGER PRIMARY KEY, reward_id INTEGER NOT NULL REFERENCES referral_rewards(id),
+  user_id INTEGER NOT NULL REFERENCES users(id), event TEXT NOT NULL CHECK(event IN ('redeem','refund')),
+  seconds INTEGER NOT NULL, debt_delta INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL,
+  UNIQUE(reward_id,event));
+CREATE TRIGGER IF NOT EXISTS referral_ledger_no_update BEFORE UPDATE ON referral_credit_ledger
+  BEGIN SELECT RAISE(ABORT,'Referral ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS referral_ledger_no_delete BEFORE DELETE ON referral_credit_ledger
+  BEGIN SELECT RAISE(ABORT,'Referral ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS entitlement_history_no_update BEFORE UPDATE ON entitlement_history
+  BEGIN SELECT RAISE(ABORT,'Entitlement history is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS entitlement_history_no_delete BEFORE DELETE ON entitlement_history
+  BEGIN SELECT RAISE(ABORT,'Entitlement history is append-only'); END;
 CREATE TABLE IF NOT EXISTS rate_limits (
   bucket TEXT NOT NULL, window_start INTEGER NOT NULL, hits INTEGER NOT NULL, PRIMARY KEY(bucket, window_start));
 CREATE TABLE IF NOT EXISTS email_log (
@@ -350,6 +423,7 @@ class Credentials(BaseModel):
 
 class Account(Credentials):
     name: str = Field(min_length=1, max_length=100)
+    referral_code: str = Field(default='', max_length=32)
 
 class Order(BaseModel):
     plan: str
@@ -930,9 +1004,157 @@ def contact_page(name: str, media_type: str = 'text/html', **kwargs) -> Response
     return Response(text, media_type=media_type, **kwargs)
 
 
+def _element_span_by_id(markup: str, tag: str, element_id: str):
+    """Return the source span for a balanced HTML element, without a parser dependency."""
+    opening = re.search(rf'<{tag}\b(?=[^>]*\bid=["\']{re.escape(element_id)}["\'])[^>]*>', markup, re.I)
+    if not opening:
+        return None
+    depth = 1
+    tokens = re.finditer(rf'</?{tag}\b[^>]*>', markup[opening.end():], re.I)
+    for token in tokens:
+        value = token.group(0)
+        if value.startswith('</'):
+            depth -= 1
+        elif not value.rstrip().endswith('/>'):
+            depth += 1
+        if depth == 0:
+            return opening.start(), opening.end() + token.end()
+    return None
+
+
+def _section_spans(markup: str):
+    spans = []
+    depth = 0
+    current_start = None
+    current_id = None
+    for token in re.finditer(r'</?section\b[^>]*>', markup, re.I):
+        value = token.group(0)
+        if value.startswith('</'):
+            depth -= 1
+            if depth == 0 and current_start is not None:
+                spans.append((current_id, current_start, token.end()))
+                current_start = current_id = None
+        else:
+            if depth == 0:
+                current_start = token.start()
+                found_id = re.search(r'\bid=["\']([^"\']+)', value, re.I)
+                current_id = found_id.group(1) if found_id else None
+            if not value.rstrip().endswith('/>'):
+                depth += 1
+    return spans
+
+
+def _public_storefront_page(page_key: str) -> str:
+    """Render only the requested public page sections from the shared branded shell."""
+    markup = contact_page('index.html').body.decode('utf-8')
+    main_open = re.search(r'<main\b[^>]*>', markup, re.I)
+    main_close = markup.lower().rfind('</main>')
+    if not main_open or main_close < main_open.end():
+        raise RuntimeError('Storefront main content is missing.')
+    inner_start, inner_end = main_open.end(), main_close
+    inner = markup[inner_start:inner_end]
+    home_modals = ''
+    if page_key in {'home', 'account', 'early-access', 'download-page'}:
+        # Reuse the real, validated forms in accessible dialogs across public
+        # routes; their dedicated URLs still render the original full pages.
+        account_span = _element_span_by_id(inner, 'section', 'account')
+        early_form_span = _element_span_by_id(inner, 'form', 'early-access-form')
+        account_markup = inner[account_span[0]:account_span[1]] if account_span else ''
+        early_form = inner[early_form_span[0]:early_form_span[1]] if early_form_span else ''
+        if account_markup:
+            # The page section's large vertical padding and max-width wrapper
+            # are useful on the full page, but waste modal space. Keep its
+            # labelled heading, account panel, confirmation and dashboard.
+            account_markup = re.sub(
+                r'^\s*<section\b[^>]*>\s*<div class="wrap">\s*',
+                '', account_markup, count=1, flags=re.I,
+            )
+            account_markup = re.sub(
+                r'\s*</div>\s*</section>\s*$', '', account_markup, count=1, flags=re.I,
+            )
+        if account_markup and early_form:
+            if page_key != 'early-access':
+                home_modals += (
+                '<dialog id="early-access-dialog" class="site-modal" aria-modal="true" aria-labelledby="early-access-modal-title">'
+                '<div class="modal-panel"><button class="modal-close" type="button" aria-label="Close early-access dialog">×</button>'
+                f'<div class="modal-heading"><span class="eyebrow">AVARA {EARLY_ACCESS_PROGRAM_VERSION} · EARLY ACCESS</span>'
+                '<h2 id="early-access-modal-title">Join the early-access list</h2>'
+                f'<p class="fine">Joining does not pay for a plan, start a trial, or provide an AVARA {EARLY_ACCESS_PROGRAM_VERSION} download.</p></div>'
+                + early_form + '</div></dialog>'
+                )
+            if page_key != 'account':
+                home_modals += (
+                '<dialog id="account-dialog" class="site-modal" aria-modal="true" aria-labelledby="account-title">'
+                '<div class="modal-panel"><button class="modal-close" type="button" aria-label="Close account dialog">×</button>'
+                + account_markup + '</div></dialog>'
+                )
+    desired = {'account': 'account', 'early-access': 'early-access', 'download-page': 'download'}.get(page_key)
+    remove = []
+    for section_id, start, end in _section_spans(inner):
+        if page_key == 'home':
+            if section_id in {'account', 'download'}:
+                remove.append((start, end))
+        elif section_id != desired:
+            remove.append((start, end))
+    for start, end in reversed(remove):
+        inner = inner[:start] + inner[end:]
+    if page_key != 'home':
+        hero = _element_span_by_id(inner, 'div', 'home')
+        if hero:
+            inner = inner[:hero[0]] + inner[hero[1]:]
+    else:
+        form = _element_span_by_id(inner, 'form', 'early-access-form')
+        if form:
+            inner = inner[:form[0]] + inner[form[1]:]
+    inner = re.sub(r'<hr\b[^>]*class=["\']divider["\'][^>]*>', '', inner, flags=re.I)
+    markup = markup[:inner_start] + inner + markup[inner_end:]
+    if home_modals:
+        markup = markup.replace('</main>', home_modals + '</main>', 1)
+    markup = markup.replace('<body>', f'<body data-storefront-page="{page_key}">', 1)
+    route_titles = {'account': 'Account', 'early-access': 'Early Access', 'download-page': 'Download'}
+    if page_key in route_titles:
+        markup = re.sub(r'<title>.*?</title>', f'<title>AVARA | {route_titles[page_key]}</title>', markup, count=1, flags=re.I | re.S)
+    return markup
+
+
 @app.get('/')
-def home():
-    return contact_page('index.html', headers={'Cache-Control': 'no-store'})
+def home(request: Request):
+    legacy_download = request.query_params.get('download', '')
+    if legacy_download in PUBLIC_PLATFORMS:
+        return download_entry(request, legacy_download)
+    return HTMLResponse(_public_storefront_page('home'), headers={'Cache-Control': 'no-store'})
+
+
+def _account_download_url(platform: str | None) -> str:
+    query = {'next': 'download-page'}
+    if platform:
+        query['platform'] = platform
+        query['download'] = platform
+    return '/account.html?' + urllib.parse.urlencode(query)
+
+
+@app.get('/download')
+def download_entry(request: Request, platform: str = ''):
+    platform = platform if platform in PUBLIC_PLATFORMS else ''
+    destination = '/download-page.html' + (f'?platform={platform}' if platform else '')
+    try:
+        user_id = session(request)[0]
+    except HTTPException:
+        return RedirectResponse(_account_download_url(platform), status_code=303, headers={'Cache-Control': 'no-store'})
+    with db() as con:
+        if email_unconfirmed(con, user_id):
+            return RedirectResponse(_account_download_url(platform), status_code=303, headers={'Cache-Control': 'no-store'})
+    return RedirectResponse(destination, status_code=303, headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/account')
+def account_page_alias():
+    return RedirectResponse('/account.html', status_code=308)
+
+
+@app.get('/early-access')
+def early_access_page_alias():
+    return RedirectResponse('/early-access.html', status_code=308)
 
 
 @app.api_route('/sitemap.xml', methods=['GET', 'HEAD'])
@@ -960,8 +1182,34 @@ def setup_guide_file():
 def reward_script():
     return FileResponse(ROOT / 'reward.js', media_type='text/javascript', headers={'Cache-Control': 'no-store'})
 
+
+@app.get('/media/avara-study-quiz-setup.mp4')
+def study_quiz_setup_video():
+    return FileResponse(ROOT / 'media' / 'avara-study-quiz-setup.mp4', media_type='video/mp4',
+                        headers={'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff'})
+
+
+@app.get('/media/avara-study-quiz-setup-poster.jpg')
+def study_quiz_setup_poster():
+    return FileResponse(ROOT / 'media' / 'avara-study-quiz-setup-poster.jpg', media_type='image/jpeg',
+                        headers={'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff'})
+
 @app.get('/{page}.html')
-def page(page: str):
+def page(page: str, request: Request):
+    if page in ('account', 'early-access'):
+        key = page
+        return HTMLResponse(_public_storefront_page(key), headers={'Cache-Control': 'no-store'})
+    if page == 'download-page':
+        platform = request.query_params.get('platform', '')
+        platform = platform if platform in PUBLIC_PLATFORMS else ''
+        try:
+            user_id = session(request)[0]
+        except HTTPException:
+            return RedirectResponse(_account_download_url(platform or None), status_code=303, headers={'Cache-Control': 'no-store'})
+        with db() as con:
+            if email_unconfirmed(con, user_id):
+                return RedirectResponse(_account_download_url(platform or None), status_code=303, headers={'Cache-Control': 'no-store'})
+        return HTMLResponse(_public_storefront_page('download-page'), headers={'Cache-Control': 'no-store'})
     if page not in ('terms', 'privacy', 'setup', 'reviews'):
         raise HTTPException(404)
     return contact_page(page + '.html')
@@ -1151,8 +1399,9 @@ def moderate_review(review_id: int, data: ReviewModeration, request: Request):
     return {'message': 'Review ' + data.status + '.'}
 
 
-# ------------------------------------------------------------------ 1.3.3 early access
+# ------------------------------------------------------------------ 1.3.4 early access
 
+EARLY_ACCESS_PROGRAM_VERSION = '1.3.4'
 EARLY_ACCESS_PLANS = ('free', 'basic-monthly', 'pro-monthly', 'basic-six-month', 'pro-six-month', 'pro-trial')
 EARLY_ACCESS_PLAN_LABELS = {
     'free': 'AVARA Free', 'basic-monthly': 'AVARA Basic', 'pro-monthly': 'AVARA Pro',
@@ -1201,11 +1450,11 @@ def _early_access_delivery(registration: dict):
     payload = {key: _safe_sheet_value(value) for key, value in registration.items() if key != 'ip_hash'}
     _deliver_early_access_part(registration, 'sheets', lambda: _post_early_access_sheet(webhook, payload))
     _deliver_early_access_part(registration, 'owner_email', lambda: _send_text_email(
-        owner, 'New AVARA 1.3.3 early-access registration',
+        owner, f'New AVARA {registration["program_version"]} early-access registration',
         '\n'.join(f'{key}: {value}' for key, value in registration.items() if key != 'ip_hash'), transport))
     _deliver_early_access_part(registration, 'customer_email', lambda: _send_text_email(
-        registration['email'], 'You are on the AVARA 1.3.3 early-access list',
-        'Thanks for your interest in AVARA 1.3.3. We will email you when early access opens.\n\n'
+        registration['email'], f'You are on the AVARA {registration["program_version"]} early-access list',
+        f'Thanks for your interest in AVARA {registration["program_version"]}. We will email you when early access opens.\n\n'
         f"Selected plan: {EARLY_ACCESS_PLAN_LABELS[registration['preferred_plan']]}\n"
         'There is no payment or activation required today.', transport))
 
@@ -1276,30 +1525,33 @@ def _create_early_access_registration(data: EarlyAccessRegistration, background_
         raise HTTPException(400, 'Enter a valid name and email, then agree to receive early-access updates.')
     ip_salt = os.getenv('AVARA_EARLY_ACCESS_IP_SALT', '').strip() or os.getenv('AVARA_STORE_ADMIN_KEY', 'avara')
     ip_hash = hmac.new(ip_salt.encode(), client_ip(request).encode(), hashlib.sha256).hexdigest()
-    registration = {'name': name, 'email': email, 'preferred_plan': data.preferred_plan,
+    registration = {'name': name, 'email': email, 'program_version': EARLY_ACCESS_PROGRAM_VERSION,
+                    'preferred_plan': data.preferred_plan,
                     'operating_system': data.operating_system, 'feedback': data.feedback.strip(),
                     'email_consent': True, 'ip_hash': ip_hash}
     with db() as con:
         try:
             if isinstance(con, sqlite3.Connection):
                 inserted = con.execute(
-                    'INSERT INTO early_access_registrations(name,email,email_key,preferred_plan,operating_system,feedback,email_consent,ip_hash) '
-                    'VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(email_key) DO NOTHING',
-                    (name, email, email, data.preferred_plan, data.operating_system, data.feedback.strip(), 1, ip_hash))
+                    'INSERT INTO early_access_registrations(name,email,email_key,program_version,preferred_plan,operating_system,feedback,email_consent,ip_hash) '
+                    'VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(email_key) DO NOTHING',
+                    (name, email, email, EARLY_ACCESS_PROGRAM_VERSION, data.preferred_plan,
+                     data.operating_system, data.feedback.strip(), 1, ip_hash))
             else:
                 inserted = con.execute(
-                    'INSERT INTO early_access_registrations(name,email,preferred_plan,operating_system,feedback,email_consent,ip_hash) '
-                    'VALUES(?,?,?,?,?,?,?) ON CONFLICT(email_key) DO NOTHING',
-                    (name, email, data.preferred_plan, data.operating_system, data.feedback.strip(), True, ip_hash))
+                    'INSERT INTO early_access_registrations(name,email,program_version,preferred_plan,operating_system,feedback,email_consent,ip_hash) '
+                    'VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(email_key) DO NOTHING',
+                    (name, email, EARLY_ACCESS_PROGRAM_VERSION, data.preferred_plan,
+                     data.operating_system, data.feedback.strip(), True, ip_hash))
         except Exception as exc:
             logger.warning('Early-access registration write failed: %s', type(exc).__name__)
             raise HTTPException(503, 'Registration is temporarily unavailable. Please try again shortly.') from None
         if not inserted.rowcount:
-            raise HTTPException(409, 'That email is already on the AVARA 1.3.3 early-access list.')
+            raise HTTPException(409, 'That email is already on an AVARA early-access list.')
         row = con.execute('SELECT id,created_at FROM early_access_registrations WHERE email_key=?', (email,)).fetchone()
     registration['id'], registration['created_at'] = row[0], row[1]
     background_tasks.add_task(_early_access_delivery, registration)
-    return {'message': 'Thanks — you are on the AVARA 1.3.3 early-access list.'}
+    return {'message': f'Thanks — you are on the AVARA {EARLY_ACCESS_PROGRAM_VERSION} early-access list.'}
 
 
 class EarlyAccessRetry(BaseModel):
@@ -1313,26 +1565,26 @@ def owner_retry_early_access(registration_id: int, data: EarlyAccessRetry, reque
     if not set(data.targets) <= allowed:
         raise HTTPException(400, 'Unknown delivery target.')
     with db() as con:
-        row = con.execute('SELECT id,created_at,name,email,preferred_plan,operating_system,feedback,email_consent,ip_hash,'
+        row = con.execute('SELECT id,created_at,name,email,program_version,preferred_plan,operating_system,feedback,email_consent,ip_hash,'
                           'sheets_status,owner_email_status,customer_email_status FROM early_access_registrations WHERE id=?',
                           (registration_id,)).fetchone()
     if not row:
         raise HTTPException(404, 'Registration not found.')
-    statuses = dict(zip(('sheets','owner_email','customer_email'), row[9:12]))
+    statuses = dict(zip(('sheets','owner_email','customer_email'), row[10:13]))
     for target in data.targets:
         if statuses[target] == 'sent':
             raise HTTPException(409, f'{target} was already recorded as sent; retry refused to prevent duplicates.')
-    registration = dict(zip(('id','created_at','name','email','preferred_plan','operating_system','feedback','email_consent','ip_hash'), row[:9]))
+    registration = dict(zip(('id','created_at','name','email','program_version','preferred_plan','operating_system','feedback','email_consent','ip_hash'), row[:10]))
     webhook, transport, owner = (os.getenv('AVARA_EARLY_ACCESS_SHEETS_WEBHOOK','').strip(), email_transport(), early_access_owner_email())
     if not early_access_integrations_configured():
         raise HTTPException(503, 'Early-access integrations are not configured.')
     payload = {key: _safe_sheet_value(value) for key, value in registration.items() if key != 'ip_hash'}
     actions = {
         'sheets': lambda: _post_early_access_sheet(webhook, payload),
-        'owner_email': lambda: _send_text_email(owner, 'New AVARA 1.3.3 early-access registration',
+        'owner_email': lambda: _send_text_email(owner, f'New AVARA {registration["program_version"]} early-access registration',
             '\n'.join(f'{key}: {value}' for key, value in registration.items() if key != 'ip_hash'), transport),
-        'customer_email': lambda: _send_text_email(registration['email'], 'You are on the AVARA 1.3.3 early-access list',
-            'Thanks for your interest in AVARA 1.3.3. We will email you when early access opens.\n\n'
+        'customer_email': lambda: _send_text_email(registration['email'], f'You are on the AVARA {registration["program_version"]} early-access list',
+            f'Thanks for your interest in AVARA {registration["program_version"]}. We will email you when early access opens.\n\n'
             f"Selected plan: {EARLY_ACCESS_PLAN_LABELS[registration['preferred_plan']]}\nThere is no payment or activation required today.", transport),
     }
     for target in data.targets:
@@ -1351,7 +1603,18 @@ def account(data: Account, background_tasks: BackgroundTasks, request: Request):
         raise HTTPException(400, 'Enter a valid name and email address.')
     salt = secrets.token_bytes(16)
     hashed = hashlib.scrypt(data.password.encode(), salt=salt, n=16384, r=8, p=1)
+    referral = normalize_referral_code(data.referral_code)
     with db() as con:
+        referrer_id = None
+        if data.referral_code.strip():
+            if not feature_tables_ready(con, ('referral_codes','referral_attributions')):
+                raise HTTPException(503, 'Referrals are being prepared. Please try again shortly.')
+            if not referral:
+                raise HTTPException(400, 'Enter a valid AVARA referral code.')
+            found = con.execute('SELECT user_id FROM referral_codes WHERE code=?', (referral,)).fetchone()
+            if not found:
+                raise HTTPException(400, 'That AVARA referral code was not found. Check it and try again.')
+            referrer_id = found[0]
         inserted = con.execute(
             'INSERT INTO users(name,email,salt,password) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING',
             (name, email, salt, hashed),
@@ -1359,6 +1622,8 @@ def account(data: Account, background_tasks: BackgroundTasks, request: Request):
         if inserted.rowcount:
             user_id = con.execute('SELECT id FROM users WHERE email=?', (email,)).fetchone()[0]
             record_new_account(con, user_id, client_ip(request))
+            if referrer_id is not None:
+                add_referral_attribution(con, user_id, referrer_id, referral, int(time.time()))
         else:
             user_id = reclaim_account(con, email, name, salt, hashed)
             if not user_id:
@@ -1369,6 +1634,60 @@ def account(data: Account, background_tasks: BackgroundTasks, request: Request):
     background_tasks.add_task(_sync_supabase_account, email, name)
     return {'message': 'Account created. Please sign in, then enter the code we emailed you.' if code
             else 'Account created. Please sign in.'}
+
+
+def normalize_referral_code(value: str) -> str | None:
+    code = str(value or '').strip().upper().removeprefix('AVR-')
+    return code if re.fullmatch(r'[A-F0-9]{8}', code) else None
+
+
+def add_referral_attribution(con, referred_user_id: int, referrer_user_id: int, code: str, now: int) -> bool:
+    if referred_user_id == referrer_user_id:
+        raise HTTPException(400, 'You cannot use your own referral code.')
+    inserted = con.execute('INSERT INTO referral_attributions(referred_user_id,referrer_user_id,code,created) '
+                           'VALUES (?,?,?,?) ON CONFLICT(referred_user_id) DO NOTHING',
+                           (referred_user_id, referrer_user_id, code, now))
+    return inserted.rowcount > 0
+
+
+def ensure_referral_code(con, user_id: int, now: int) -> str:
+    row = con.execute('SELECT code FROM referral_codes WHERE user_id=?', (user_id,)).fetchone()
+    if row:
+        return row[0]
+    for _ in range(5):
+        code = secrets.token_hex(4).upper()
+        inserted = con.execute('INSERT INTO referral_codes(user_id,code,created) VALUES (?,?,?) '
+                               'ON CONFLICT DO NOTHING', (user_id, code, now))
+        row = con.execute('SELECT code FROM referral_codes WHERE user_id=?', (user_id,)).fetchone()
+        if row:
+            return row[0]
+        if inserted.rowcount:
+            return code
+    raise HTTPException(503, 'Could not create a referral code. Please try again.')
+
+
+def referral_status_for_user(con, user_id: int, now: int, base_url: str = '') -> dict:
+    code = ensure_referral_code(con, user_id, now)
+    rows = con.execute('SELECT status,COUNT(*) FROM referral_rewards WHERE referrer_user_id=? GROUP BY status',
+                       (user_id,)).fetchall()
+    counts = {state: int(count) for state, count in rows}
+    root = (os.getenv('AVARA_STORE_PUBLIC_URL', '').strip().rstrip('/') or base_url.rstrip('/')
+            or 'https://avara-storefront.onrender.com')
+    return {'code': 'AVR-' + code, 'link': root + '/?ref=' + code,
+            'earned': counts.get('earned', 0), 'redeemed': counts.get('redeemed', 0),
+            'reversed': counts.get('reversed', 0),
+            'referred_accounts': con.execute('SELECT COUNT(*) FROM referral_attributions WHERE referrer_user_id=?',
+                                             (user_id,)).fetchone()[0],
+            'reward_rule': 'One Basic month after a referred account’s first approved paid purchase. Free registrations and trials do not qualify.'}
+
+
+@app.get('/api/account/referrals')
+def account_referrals(request: Request):
+    user_id, _, _ = session(request)
+    with db() as con:
+        if not feature_tables_ready(con, ('referral_codes','referral_attributions','referral_rewards')):
+            raise HTTPException(503, 'Referrals are being prepared. Please try again shortly.')
+        return referral_status_for_user(con, user_id, int(time.time()), str(request.base_url))
 
 @app.post('/api/login')
 def login(data: Credentials, background_tasks: BackgroundTasks, request: Request):
@@ -1592,6 +1911,7 @@ def delete_order(order_id: int, request: Request):
         if not con.execute('SELECT 1 FROM orders WHERE id=?', (order_id,)).fetchone():
             raise HTTPException(404, 'Order not found.')
         con.execute('UPDATE orders SET deleted_at=? WHERE id=? AND deleted_at IS NULL', (int(time.time()), order_id))
+        _reverse_referral_for_legacy_order(con, order_id, int(time.time()))
         sync_legacy_order(con, order_id)
         audit(con, actor, 'legacy_order_deleted', f'order:{order_id}', None, client_ip(request))
     return {'message': f'Order #{order_id} deleted. Downloads and activation are blocked. You can restore it from Show deleted orders.'}
@@ -1605,6 +1925,9 @@ def restore_order(order_id: int, request: Request):
             raise HTTPException(404, 'Order not found.')
         con.execute('UPDATE orders SET deleted_at=NULL WHERE id=?', (order_id,))
         sync_legacy_order(con, order_id)
+        approved = con.execute("SELECT user_id,status FROM orders WHERE id=?", (order_id,)).fetchone()
+        if approved and approved[1] == 'approved':
+            _award_referral_reward(con, int(approved[0]), int(time.time()), source_legacy_order_id=order_id)
         audit(con, actor, 'legacy_order_restored', f'order:{order_id}', None, client_ip(request))
     return {'message': f'Order #{order_id} restored. Its previous approval and subscription dates are unchanged.'}
 
@@ -1617,12 +1940,12 @@ def approve_order(order_id: int, request: Request, background_tasks: BackgroundT
         raise HTTPException(503, 'Customer email delivery is not configured.')
     with db() as con:
         row = con.execute(
-            'SELECT orders.plan,orders.status,users.name,users.email,orders.platform FROM orders JOIN users ON users.id=orders.user_id WHERE orders.id=? AND orders.deleted_at IS NULL',
+            'SELECT orders.plan,orders.status,users.name,users.email,orders.platform,orders.user_id FROM orders JOIN users ON users.id=orders.user_id WHERE orders.id=? AND orders.deleted_at IS NULL',
             (order_id,),
         ).fetchone()
         if not row:
             raise HTTPException(404, 'Order not found.')
-        plan, status, name, email, platform = row
+        plan, status, name, email, platform, user_id = row
         if status == 'approved':
             return {'message': f'Order #{order_id} is already approved.', 'status': status}
         if not plan_bundle_ready(plan, platform):
@@ -1634,6 +1957,7 @@ def approve_order(order_id: int, request: Request, background_tasks: BackgroundT
         )
         if not updated.rowcount:
             return {'message': f'Order #{order_id} is already approved.', 'status': 'approved'}
+        _award_referral_reward(con, int(user_id), approved_at, source_legacy_order_id=order_id)
         audit(con, actor, 'legacy_order_approved', f'order:{order_id}', {'plan': plan}, client_ip(request))
     public_url = os.getenv('AVARA_STORE_PUBLIC_URL', '').strip().rstrip('/') or str(request.base_url).rstrip('/')
     if not deleted_placeholder(email):  # the customer deleted their account: approve, but there is no one to email
@@ -1891,6 +2215,23 @@ def require_licensing(con):
         raise HTTPException(503, 'Activation service is being upgraded. Try again shortly.')
 
 
+def feature_tables_ready(con, names=('free_usage','free_plan_claims','pro_trial_claims','referral_codes',
+                                      'referral_attributions','referral_rewards')) -> bool:
+    """Check the additive 1.3.3 schema without making an older production deployment break existing flows."""
+    if isinstance(con, sqlite3.Connection):
+        marks = ','.join('?' for _ in names)
+        found = {row[0] for row in con.execute(f"SELECT name FROM sqlite_master WHERE type='table' AND name IN ({marks})", tuple(names))}
+        return found.issuperset(names)
+    rows = con.execute('SELECT ' + ','.join("to_regclass('avara_store." + name + "') IS NOT NULL" for name in names)).fetchone()
+    return bool(rows and all(rows))
+
+
+def legacy_installations_ready(con) -> bool:
+    if isinstance(con, sqlite3.Connection):
+        return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='installations'").fetchone())
+    return bool(con.execute("SELECT to_regclass('avara_store.installations') IS NOT NULL").fetchone()[0])
+
+
 def client_ip(request) -> str:
     headers = getattr(request, 'headers', {}) or {}
     if os.getenv('RENDER') == 'true' or os.getenv('AVARA_TRUST_PROXY_HEADERS') == '1':
@@ -2016,9 +2357,11 @@ def sync_legacy_entitlement(con, code: str):
     """Mirror one legacy installation into entitlements without rewriting the legacy row."""
     if not licensing_ready(con):
         return
-    current = con.execute('SELECT id, source_order_id FROM entitlements WHERE legacy_code=?', (code,)).fetchone()
+    current = con.execute('SELECT id, source_order_id, plan_id FROM entitlements WHERE legacy_code=?', (code,)).fetchone()
     if current and current[1] is not None:
         return  # Renewed through the new flow; the new order is now authoritative.
+    if current and current[2] in ('free', 'pro_trial'):
+        return  # An explicit, archived transition after paid expiry must not be undone by a legacy refresh.
     row = legacy_entitlement_view(con, code)
     now = int(time.time())
     if not row:
@@ -2462,15 +2805,21 @@ def grant_license_order(con, order_id: int, actor: str, method: str = 'manual', 
         "UPDATE license_orders SET status='approved', decided_at=?, decided_by=?, payment_method=?, payment_reference=? "
         "WHERE id=? AND status='pending'", (now, actor[:80], method[:40], reference, order_id),
     )
-    current = con.execute('SELECT id, state, expires_at FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
+    current = con.execute('SELECT id, state, expires_at,paused_at FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
     base = max(now, current[2]) if current and current[1] == 'active' else now
+    if current and current[1] == 'paused':
+        extension = max(0, now - current[3]) if current[3] else 0
+        base = max(now, current[2] + extension)
+        _shift_referral_pause(con, current[0], current[3], extension)
     expires = base + plan['term_days'] * 86400
     if current:
+        _archive_entitlement(con, current[0], now, 'paid_order_approved')
         con.execute(
             '''UPDATE entitlements SET plan_id=?, tier=?, six_month=?, state='active', paused_at=NULL,
+                 referral_epoch=CASE WHEN state IN ('active','paused') AND expires_at>? THEN referral_epoch ELSE referral_epoch+1 END,
                  starts_at=CASE WHEN state='active' AND expires_at>? THEN starts_at ELSE ? END,
                  expires_at=?, source_order_id=?, updated_at=? WHERE id=?''',
-            (plan['id'], plan['tier'], int(plan['six_month']), now, now, expires, order_id, now, current[0]),
+            (plan['id'], plan['tier'], int(plan['six_month']), current[3] or now, now, now, expires, order_id, now, current[0]),
         )
     else:
         con.execute(
@@ -2478,6 +2827,9 @@ def grant_license_order(con, order_id: int, actor: str, method: str = 'manual', 
                VALUES (?,?,?,?,'active',?,?,?,?)''',
             (inst_id, plan['id'], plan['tier'], int(plan['six_month']), now, expires, order_id, now),
         )
+    buyer = con.execute('SELECT user_id FROM app_installations WHERE id=?', (inst_id,)).fetchone()
+    if buyer and buyer[0]:
+        _award_referral_reward(con, int(buyer[0]), now, source_order_id=order_id)
     return {'order_id': order_id, 'installation_id': inst_id, 'plan_id': plan['id'], 'plan_name': plan['name'],
             'expires': expires}
 
@@ -2510,6 +2862,108 @@ def plan_usage(tier: str, six_month, usage_json, usage_at) -> dict:
         items.append({'feature': key, 'label': USAGE_LABELS[key], 'used': count, 'limit': limit,
                       'left': None if limit is None else max(0, limit - count)})
     return {'items': items, 'reported_at': usage_at}
+
+
+def _award_referral_reward(con, referred_user_id: int, now: int, *, source_order_id: int | None = None,
+                           source_legacy_order_id: int | None = None) -> bool:
+    """Award only for the account's first approved, non-refunded paid purchase; uniqueness makes retries safe."""
+    if not feature_tables_ready(con, ('referral_attributions','referral_rewards','referral_purchase_refunds')):
+        return False
+    if not referred_user_id or bool(source_order_id) == bool(source_legacy_order_id):
+        return False
+    if not isinstance(con, sqlite3.Connection) or not con.in_transaction:
+        con.execute('BEGIN IMMEDIATE')
+    if con.execute('SELECT 1 FROM referral_purchase_refunds WHERE source_kind=? AND source_id=?',
+                   ('license' if source_order_id else 'legacy', source_order_id or source_legacy_order_id)).fetchone():
+        return False  # A late/duplicate approval cannot resurrect a refunded purchase.
+    if source_order_id:
+        purchase = con.execute("SELECT o.status,o.price_inr,o.plan_id,i.user_id FROM license_orders o "
+                                "JOIN app_installations i ON i.id=o.installation_id WHERE o.id=?", (source_order_id,)).fetchone()
+        valid = bool(purchase and purchase[0] == 'approved' and purchase[1] > 0 and purchase[2] not in ('free','free_week','pro_trial')
+                     and purchase[3] == referred_user_id and not con.execute(
+                         "SELECT 1 FROM entitlements WHERE source_order_id=? AND state='cancelled'", (source_order_id,)).fetchone())
+    else:
+        purchase = con.execute('SELECT status,plan,user_id,deleted_at FROM orders WHERE id=?', (source_legacy_order_id,)).fetchone()
+        cancelled = (legacy_installations_ready(con) and con.execute(
+            "SELECT 1 FROM installations WHERE order_id=? AND state='cancelled' LIMIT 1", (source_legacy_order_id,)).fetchone())
+        valid = bool(purchase and purchase[0] == 'approved' and purchase[2] == referred_user_id and purchase[3] is None
+                     and licensing.legacy_plan_id(purchase[1]) and not cancelled)
+    if not valid:
+        return False
+    prior_license = con.execute("SELECT 1 FROM license_orders o JOIN app_installations i ON i.id=o.installation_id "
+                                 "WHERE i.user_id=? AND o.status='approved' AND o.price_inr>0 AND o.plan_id NOT IN ('free','free_week','pro_trial') "
+                                 "AND NOT EXISTS (SELECT 1 FROM entitlements e WHERE e.source_order_id=o.id AND e.state='cancelled') "
+                                 + ('AND o.id<>?' if source_order_id else 'LIMIT 1'),
+                                 (referred_user_id, source_order_id) if source_order_id else (referred_user_id,)).fetchone()
+    cancelled_clause = "AND NOT EXISTS (SELECT 1 FROM installations i WHERE i.order_id=orders.id AND i.state='cancelled') " if legacy_installations_ready(con) else ''
+    prior_legacy = con.execute("SELECT 1 FROM orders WHERE user_id=? AND status='approved' AND deleted_at IS NULL "
+                               "AND plan IN ('Basic — ₹150/month','Pro — ₹200/month','6-Month Basic — ₹1,000/6 months','6-Month Pro — ₹1,400/6 months') "
+                               + cancelled_clause
+                               + ('AND id<>?' if source_legacy_order_id else 'LIMIT 1'),
+                               (referred_user_id, source_legacy_order_id) if source_legacy_order_id else (referred_user_id,)).fetchone()
+    if prior_license or prior_legacy:
+        return False
+    attribution = con.execute('SELECT referrer_user_id FROM referral_attributions WHERE referred_user_id=?',
+                              (referred_user_id,)).fetchone()
+    if not attribution or attribution[0] == referred_user_id:
+        return False
+    values = (attribution[0], referred_user_id, source_order_id, source_legacy_order_id, now)
+    inserted = con.execute("INSERT INTO referral_rewards(referrer_user_id,referred_user_id,source_order_id,source_legacy_order_id,created) "
+                           "VALUES (?,?,?,?,?) ON CONFLICT(referred_user_id) DO NOTHING", values)
+    return inserted.rowcount > 0
+
+
+def _reverse_referral_for_legacy_order(con, order_id: int, now: int) -> bool:
+    if not feature_tables_ready(con, ('referral_rewards',)):
+        return False
+    return _reverse_referral_purchase(con, 'legacy', order_id, now)
+
+
+def _reverse_referral_for_license_order(con, order_id: int, now: int) -> bool:
+    if not feature_tables_ready(con, ('referral_rewards',)):
+        return False
+    return _reverse_referral_purchase(con, 'license', order_id, now)
+
+
+def _reverse_referral_purchase(con, kind: str, order_id: int, now: int) -> bool:
+    """Monotone refund tombstone + one auditable reversal per reward, in one transaction.
+
+    Remove only this grant's unconsumed service. Already consumed credit becomes a
+    referral-only debt offset against future rewards, never against purchased time.
+    """
+    if not isinstance(con, sqlite3.Connection) or not con.in_transaction:
+        con.execute('BEGIN IMMEDIATE')
+    con.execute('INSERT INTO referral_purchase_refunds(source_kind,source_id,created) VALUES (?,?,?) '
+                'ON CONFLICT(source_kind,source_id) DO NOTHING', (kind, order_id, now))
+    column = 'source_order_id' if kind == 'license' else 'source_legacy_order_id'
+    row = con.execute(f'SELECT id,status,referrer_user_id FROM referral_rewards WHERE {column}=?', (order_id,)).fetchone()
+    if not row or row[1] == 'reversed':
+        return False
+    removed = 0
+    if row[1] == 'redeemed':
+        grant = con.execute('SELECT g.entitlement_id,g.epoch,g.starts_at,g.ends_at,e.referral_epoch,e.state,e.expires_at,e.paused_at '
+                            'FROM referral_credit_grants g JOIN entitlements e ON e.id=g.entitlement_id '
+                            'WHERE g.reward_id=? AND g.revoked=0', (row[0],)).fetchone()
+        if grant and grant[1] == grant[4] and grant[5] in ('active','paused'):
+            effective_now = int(grant[7]) if grant[5] == 'paused' and grant[7] else now
+            removed = min(max(0, grant[3] - max(effective_now, grant[2])), max(0, grant[6] - effective_now))
+            if removed:
+                _archive_entitlement(con, grant[0], now, 'referral_refund')
+                expires = grant[6] - removed
+                state = grant[5] if expires > effective_now else 'cancelled'
+                con.execute('UPDATE entitlements SET expires_at=?,state=?,updated_at=? WHERE id=?',
+                            (expires, state, now, grant[0]))
+                # Close the removed interval so subsequent independent credits keep their full duration.
+                con.execute('UPDATE referral_credit_grants SET starts_at=starts_at-?,ends_at=ends_at-? '
+                            'WHERE entitlement_id=? AND epoch=? AND reward_id<>? AND revoked=0 AND starts_at>=?',
+                            (removed, removed, grant[0], grant[1], row[0], grant[3]))
+        con.execute('UPDATE referral_credit_grants SET revoked=1 WHERE reward_id=?', (row[0],))
+    con.execute('INSERT INTO referral_credit_ledger(reward_id,user_id,event,seconds,debt_delta,created) '
+                "VALUES (?,?,'refund',?,?,?) ON CONFLICT(reward_id,event) DO NOTHING",
+                (row[0], row[2], -FREE_MONTH_SECONDS if row[1] == 'redeemed' else 0,
+                 FREE_MONTH_SECONDS - removed if row[1] == 'redeemed' else 0, now))
+    con.execute("UPDATE referral_rewards SET status='reversed' WHERE id=?", (row[0],))
+    return True
 
 
 class InstallationStatusRequest(BaseModel):
@@ -2559,6 +3013,7 @@ class InstallationAccount(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=12, max_length=128)
     name: str | None = Field(default=None, max_length=100)
+    referral_code: str = Field(default='', max_length=32)
     platform: str = Field(default='unknown', pattern=r'^(windows|mac|linux|unknown)$')
     app_version: str = Field(default='', max_length=40, pattern=r'^[0-9A-Za-z.+_-]*$')
     allow_similar: bool = False  # set after the customer confirms a look-alike email really is theirs
@@ -2623,6 +3078,17 @@ def installation_sign_in(mode: str, data: InstallationAccount, request: Request,
             name = (data.name or '').strip()
             if not name:
                 raise HTTPException(400, 'Enter your name.')
+            referrer_id = None
+            referral = normalize_referral_code(data.referral_code)
+            if data.referral_code.strip():
+                if not feature_tables_ready(con, ('referral_codes','referral_attributions')):
+                    raise HTTPException(503, 'Referrals are being prepared. Please try again shortly.')
+                if not referral:
+                    raise HTTPException(400, 'Enter a valid AVARA referral code.')
+                found = con.execute('SELECT user_id FROM referral_codes WHERE code=?', (referral,)).fetchone()
+                if not found:
+                    raise HTTPException(400, 'That AVARA referral code was not found. Check it and try again.')
+                referrer_id = found[0]
             similar = _similar_account_email(con, email) if not data.allow_similar else None
             if similar and not con.execute('SELECT 1 FROM users WHERE email=?', (email,)).fetchone():
                 # A one-letter typo silently created a second account before; stop and ask.
@@ -2635,6 +3101,8 @@ def installation_sign_in(mode: str, data: InstallationAccount, request: Request,
                                    (name, email, salt, hashed))
             if inserted.rowcount:
                 user_id = con.execute('SELECT id FROM users WHERE email=?', (email,)).fetchone()[0]
+                if referrer_id is not None:
+                    add_referral_attribution(con, user_id, referrer_id, referral, now)
             else:
                 user_id = reclaim_account(con, email, name, salt, hashed)
                 if not user_id:
@@ -2767,23 +3235,35 @@ def carry_plan_to_installation(con, user_id: int, inst_id: str, now: int):
     An active or paused, unexpired plan on another installation of the same account moves here with its exact
     dates. One computer at a time, so one plan can't be shared. Returns the installation it came from, or None.
     """
-    if con.execute("SELECT 1 FROM entitlements WHERE installation_id=? AND state IN ('active','paused') AND expires_at>?",
-                   (inst_id, now)).fetchone():
+    own_working = con.execute("SELECT plan_id FROM entitlements WHERE installation_id=? AND (state='paused' OR (state='active' AND expires_at>?))",
+                             (inst_id, now)).fetchone()
+    if own_working and own_working[0] not in ('free','pro_trial','free_week'):
         return None  # this computer already has a working plan
     source = con.execute(
         "SELECT e.id, e.installation_id, e.plan_id, e.tier, e.six_month, e.state, e.starts_at, e.expires_at, "
-        "e.paused_at, e.source_order_id FROM entitlements e JOIN app_installations i ON i.id=e.installation_id "
-        "WHERE i.user_id=? AND e.installation_id<>? AND e.state IN ('active','paused') AND e.expires_at>? "
-        "ORDER BY e.expires_at DESC LIMIT 1", (user_id, inst_id, now)).fetchone()
+        "e.paused_at, e.source_order_id, e.source_referral_reward_id, e.legacy_order_id, e.referral_epoch FROM entitlements e JOIN app_installations i ON i.id=e.installation_id "
+        "WHERE i.user_id=? AND e.installation_id<>? AND (e.state='paused' OR (e.state='active' AND e.expires_at>?)) "
+        "ORDER BY CASE WHEN e.plan_id IN ('free','pro_trial','free_week') THEN 1 ELSE 0 END,e.expires_at DESC LIMIT 1", (user_id, inst_id, now)).fetchone()
     if not source:
+        return None
+    if own_working and source[2] in ('free','pro_trial','free_week'):
         return None
     own = con.execute('SELECT id FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
     if own:  # an old expired/cancelled plan row on this computer: refresh it from the moving plan
+        _archive_entitlement(con, own[0], now, 'carry_plan_destination')
+        _archive_entitlement(con, source[0], now, 'carry_plan_source')
+        # Use a fresh destination epoch; old credits must never revoke unrelated access.
+        epoch = con.execute('SELECT referral_epoch FROM entitlements WHERE id=?', (own[0],)).fetchone()[0] + 1
         con.execute('UPDATE entitlements SET plan_id=?, tier=?, six_month=?, state=?, starts_at=?, expires_at=?, '
-                    'paused_at=?, source_order_id=?, updated_at=? WHERE id=?', (*tuple(source[2:10]), now, own[0]))
+                    'paused_at=?, source_order_id=?, source_referral_reward_id=?, legacy_order_id=?, referral_epoch=?, updated_at=? WHERE id=?',
+                    (*tuple(source[2:12]), epoch, now, own[0]))
+        con.execute('UPDATE referral_credit_grants SET entitlement_id=?,epoch=? WHERE entitlement_id=? AND epoch=? AND revoked=0',
+                    (own[0], epoch, source[0], source[12]))
         con.execute("UPDATE entitlements SET state='cancelled', expires_at=?, updated_at=? WHERE id=?", (now, now, source[0]))
     else:
         con.execute('UPDATE entitlements SET installation_id=?, updated_at=? WHERE id=?', (inst_id, now, source[0]))
+    for table in ('free_plan_claims', 'pro_trial_claims'):
+        con.execute(f'UPDATE {table} SET installation_id=? WHERE user_id=? AND installation_id=?', (inst_id, user_id, source[1]))
     return source[1]
 
 
@@ -2808,9 +3288,418 @@ def activation_status_v2(data: InstallationStatusRequest, request: Request, resp
             audit(con, 'app:' + known, 'legacy_installation_linked', known, None, ip)
         if known:
             store_usage(con, known, data.usage, now)
+            refresh_expired_pro_trial(con, known, now)
+            refresh_free_period(con, known, now)
         payload, code_info = installation_status(con, known, data.token, now)
         account = installation_account(con, known)
     return signed_status(payload, code_info, account)
+
+
+class FreePlanRequest(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+    machine: str = Field(default='', pattern=r'^([a-f0-9]{64})?$')
+
+
+class FeatureUseRequest(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+    feature: str = Field(min_length=1, max_length=32)
+
+
+class TokenRequest(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+def _upsert_hidden_plan(con, plan: dict) -> None:
+    con.execute('INSERT INTO plans(id,name,tier,price_inr,term_days,six_month,active,sort,legacy_label) '
+                'VALUES (?,?,?,?,?,?,0,?,?) ON CONFLICT(id) DO NOTHING',
+                (plan['id'], plan['name'], plan['tier'], plan['price_inr'], plan['term_days'],
+                 int(plan['six_month']), plan['sort'], plan['legacy_label']))
+
+
+def _account_for_installation(con, inst_id: str) -> tuple[int, str] | None:
+    row = con.execute('SELECT u.id,u.email FROM app_installations i JOIN users u ON u.id=i.user_id WHERE i.id=?',
+                      (inst_id,)).fetchone()
+    return (int(row[0]), row[1]) if row else None
+
+
+def _archive_entitlement(con, entitlement_id: int, now: int, reason: str) -> None:
+    """Keep the complete previous billing/entitlement row before an explicit transition."""
+    cursor = con.execute('SELECT * FROM entitlements WHERE id=?', (entitlement_id,))
+    row = cursor.fetchone()
+    if row:
+        snapshot = dict(zip((column[0] for column in cursor.description), row))
+        con.execute('INSERT INTO entitlement_history(entitlement_id,at,reason,snapshot) VALUES (?,?,?,?)',
+                    (entitlement_id, now, reason, json.dumps(snapshot, sort_keys=True)))
+
+
+def _shift_referral_pause(con, entitlement_id: int, paused_at: int | None, extension: int) -> None:
+    if paused_at and extension:
+        con.execute('UPDATE referral_credit_grants SET starts_at=CASE WHEN starts_at>=? THEN starts_at+? ELSE starts_at END, '
+                    'ends_at=ends_at+? WHERE entitlement_id=? AND revoked=0 AND ends_at>? '
+                    'AND epoch=(SELECT referral_epoch FROM entitlements WHERE id=?)',
+                    (paused_at, extension, extension, entitlement_id, paused_at, entitlement_id))
+
+
+def _reject_recoverable_paid_plan(con, user_id: int, now: int) -> None:
+    # A paused subscription retains its remaining time even after its original expiry.
+    # Check the entire account, including linked legacy billing, before any free transition.
+    row = con.execute("SELECT 1 FROM entitlements e LEFT JOIN app_installations i ON i.id=e.installation_id "
+                      "LEFT JOIN orders o ON o.id=e.legacy_order_id WHERE (i.user_id=? OR o.user_id=?) "
+                      "AND e.plan_id NOT IN ('free','pro_trial','free_week') "
+                      "AND (e.state='paused' OR (e.state='active' AND e.expires_at>?)) LIMIT 1",
+                      (user_id, user_id, now)).fetchone()
+    legacy = None
+    if legacy_installations_ready(con):
+        legacy = con.execute("SELECT 1 FROM installations i JOIN orders o ON o.id=i.order_id WHERE o.user_id=? "
+                             "AND o.deleted_at IS NULL AND o.plan IN ('Basic — ₹150/month','Pro — ₹200/month',"
+                             "'6-Month Basic — ₹1,000/6 months','6-Month Pro — ₹1,400/6 months') "
+                             "AND (i.state='paused' OR (i.state='active' AND i.expires>?)) LIMIT 1", (user_id, now)).fetchone()
+    if row or legacy:
+        raise HTTPException(409, 'Your paid plan is preserved. Resume or move it before choosing Free or a trial.')
+
+
+def _account_free_period(con, user_id: int, now: int) -> int:
+    """Stable account anchor, never the client clock or an installation's new start date."""
+    row = con.execute('SELECT created FROM free_plan_claims WHERE user_id=?', (user_id,)).fetchone()
+    if not row:
+        raise HTTPException(503, 'Free allowance accounting is unavailable. Please contact AVARA support.')
+    anchor = int(row[0])
+    return anchor + max(0, (now - anchor) // FREE_MONTH_SECONDS) * FREE_MONTH_SECONDS
+
+
+def _import_free_usage(con, user_id: int) -> None:
+    """One-time import of existing server counters, not client-reported usage.
+
+    Called under BEGIN IMMEDIATE / the PostgreSQL transaction advisory lock.
+    Normalize every old installation period onto the original account month.
+    """
+    anchor = con.execute('SELECT created FROM free_plan_claims WHERE user_id=?', (user_id,)).fetchone()[0]
+    rows = con.execute('SELECT f.installation_id,f.period_start,f.feature,f.count FROM free_usage f '
+                       'JOIN app_installations i ON i.id=f.installation_id WHERE i.user_id=? '
+                       'AND NOT EXISTS (SELECT 1 FROM free_usage_imports x WHERE x.installation_id=f.installation_id '
+                       'AND x.period_start=f.period_start AND x.feature=f.feature)', (user_id,)).fetchall()
+    for inst, started, feature, count in rows:
+        period = anchor + max(0, (started - anchor) // FREE_MONTH_SECONDS) * FREE_MONTH_SECONDS
+        con.execute('INSERT INTO account_free_usage(user_id,period_start,feature,count) VALUES (?,?,?,?) '
+                    'ON CONFLICT(user_id,period_start,feature) DO UPDATE SET count=account_free_usage.count+excluded.count',
+                    (user_id, period, feature, count))
+        con.execute('INSERT INTO free_usage_imports(installation_id,period_start,feature) VALUES (?,?,?)',
+                    (inst, started, feature))
+
+
+def _claim_free_plan(con, inst_id: str, user_id: int, machine: str, now: int, *, replace_expired=True) -> None:
+    _reject_recoverable_paid_plan(con, user_id, now)
+    current = con.execute('SELECT id,plan_id,state,expires_at FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
+    if current and current[2] == 'active' and current[3] > now:
+        if current[1] == 'free':
+            return
+        raise HTTPException(409, 'An active AVARA plan is already on this computer.')
+    claim = con.execute('SELECT installation_id,machine_hash FROM free_plan_claims WHERE user_id=?', (user_id,)).fetchone()
+    if claim and claim[0] != inst_id:
+        old = con.execute('SELECT id,plan_id,state FROM entitlements WHERE installation_id=?', (claim[0],)).fetchone()
+        if old and old[1] not in ('free','pro_trial') and old[2] == 'active':
+            raise HTTPException(409, 'This account already has an active paid plan on another computer. Use that installation or contact AVARA support to move it.')
+        if old and old[1] == 'free' and old[2] == 'active':
+            con.execute("UPDATE entitlements SET state='cancelled',expires_at=?,updated_at=? WHERE id=?", (now, now, old[0]))
+    if machine:
+        machine_owner = con.execute('SELECT user_id FROM free_plan_claims WHERE machine_hash=?', (machine,)).fetchone()
+        if machine_owner and machine_owner[0] != user_id:
+            raise HTTPException(409, 'This computer has already claimed AVARA Free with another account.')
+    _upsert_hidden_plan(con, FREE_PLAN)
+    con.execute('INSERT INTO free_plan_claims(user_id,installation_id,machine_hash,created) VALUES (?,?,?,?) '
+                'ON CONFLICT(user_id) DO NOTHING', (user_id, inst_id, machine or None, now))
+    started = _account_free_period(con, user_id, now)
+    expires = started + FREE_MONTH_SECONDS
+    if current:
+        _archive_entitlement(con, current[0], now, 'claim_free')
+        con.execute("UPDATE entitlements SET plan_id='free',tier='basic',six_month=0,state='active',starts_at=?,expires_at=?,paused_at=NULL,source_order_id=NULL,legacy_order_id=NULL,source_referral_reward_id=NULL,referral_epoch=referral_epoch+1,updated_at=? WHERE id=?",
+                    (started, expires, now, current[0]))
+    else:
+        con.execute("INSERT INTO entitlements(installation_id,plan_id,tier,six_month,state,starts_at,expires_at,updated_at) VALUES (?,'free','basic',0,'active',?,?,?)",
+                    (inst_id, started, expires, now))
+    con.execute('INSERT INTO free_plan_claims(user_id,installation_id,machine_hash,created) VALUES (?,?,?,?) '
+                'ON CONFLICT(user_id) DO UPDATE SET installation_id=excluded.installation_id, '
+                'machine_hash=COALESCE(excluded.machine_hash,free_plan_claims.machine_hash)', (user_id, inst_id, machine or None, now))
+
+
+def refresh_expired_pro_trial(con, inst_id: str, now: int) -> bool:
+    """An expired Pro trial returns to Free; it never renews or charges."""
+    row = con.execute("SELECT id FROM entitlements WHERE installation_id=? AND plan_id='pro_trial' AND state='active' AND expires_at<=?",
+                      (inst_id, now)).fetchone()
+    if not row:
+        return False
+    account = _account_for_installation(con, inst_id)
+    if not account:
+        return False
+    _claim_free_plan(con, inst_id, account[0], '', now)
+    return True
+
+
+def refresh_free_period(con, inst_id: str, now: int) -> bool:
+    row = con.execute("SELECT id,starts_at,expires_at FROM entitlements WHERE installation_id=? AND plan_id='free' AND state='active'",
+                      (inst_id,)).fetchone()
+    if not row or row[2] > now:
+        return False
+    account = _account_for_installation(con, inst_id)
+    if not account:
+        return False
+    period_start = _account_free_period(con, account[0], now)
+    con.execute('UPDATE entitlements SET starts_at=?,expires_at=?,updated_at=? WHERE id=?',
+                (period_start, period_start + FREE_MONTH_SECONDS, now, row[0]))
+    return True
+
+
+@app.post('/api/v2/free/start')
+def start_free_plan(data: FreePlanRequest, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    signing_key()
+    now, ip, inst_id = int(time.time()), client_ip(request), licensing.installation_id(data.token)
+    rate_limit(f'free-start-ip:{ip}', 10, 3600)
+    rate_limit(f'free-start-install:{inst_id}', 4, 3600)
+    with db() as con:
+        require_licensing(con)
+        if not feature_tables_ready(con, ('free_plan_claims','account_free_usage','entitlement_history')):
+            raise HTTPException(503, 'AVARA Free is being prepared. Please try again shortly.')
+        con.execute('BEGIN IMMEDIATE')
+        known = upsert_installation(con, data.token, 'unknown', '', now)
+        account = _account_for_installation(con, known)
+        if not account:
+            raise HTTPException(403, 'Sign in to your confirmed AVARA account before starting Free.')
+        user_id = account[0]
+        if email_unconfirmed(con, user_id):
+            raise HTTPException(403, CONFIRM_FIRST)
+        _claim_free_plan(con, known, user_id, data.machine, now)
+        payload, code_info = installation_status(con, known, data.token, now)
+        account_info = installation_account(con, known)
+    return signed_status(payload, code_info, account_info)
+
+
+@app.post('/api/v2/pro-trial/start')
+def start_pro_trial(data: FreePlanRequest, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    signing_key()
+    now, ip, inst_id = int(time.time()), client_ip(request), licensing.installation_id(data.token)
+    # Device-level repeat prevention depends on the stable, scrambled machine ID
+    # supplied by the desktop client. Fail closed if that platform lookup fails.
+    if not data.machine:
+        raise HTTPException(400, 'AVARA could not verify this computer for the Pro trial. Please update AVARA and try again.')
+    rate_limit(f'pro-trial-ip:{ip}', 5, 86400)
+    rate_limit(f'pro-trial-install:{inst_id}', 3, 86400)
+    with db() as con:
+        require_licensing(con)
+        if not feature_tables_ready(con, ('free_plan_claims','pro_trial_claims','account_free_usage','entitlement_history')):
+            raise HTTPException(503, 'The Pro trial is being prepared. Please try again shortly.')
+        con.execute('BEGIN IMMEDIATE')
+        known = upsert_installation(con, data.token, 'unknown', '', now)
+        account = _account_for_installation(con, known)
+        if not account:
+            raise HTTPException(403, 'Sign in to your confirmed AVARA account before starting the Pro trial.')
+        user_id = account[0]
+        if email_unconfirmed(con, user_id):
+            raise HTTPException(403, CONFIRM_FIRST)
+        current = con.execute('SELECT id,plan_id,state,expires_at FROM entitlements WHERE installation_id=?', (known,)).fetchone()
+        _reject_recoverable_paid_plan(con, user_id, now)
+        if current and current[1] not in ('free','pro_trial') and current[2] == 'active' and current[3] > now:
+            raise HTTPException(409, 'The Pro trial is available after your current paid plan ends.')
+        if current and current[1] == 'pro_trial' and current[2] == 'active' and current[3] > now:
+            payload, code_info = installation_status(con, known, data.token, now)
+            account_info = installation_account(con, known)
+        else:
+            prior = con.execute('SELECT 1 FROM pro_trial_claims WHERE user_id=?', (user_id,)).fetchone()
+            machine_owner = con.execute('SELECT user_id FROM pro_trial_claims WHERE machine_hash=?', (data.machine,)).fetchone() if data.machine else None
+            if prior or (machine_owner and machine_owner[0] != user_id):
+                raise HTTPException(409, 'This account or computer has already used the seven-day Pro trial.')
+            if not current or current[1] != 'free' or current[2] != 'active' or current[3] <= now:
+                _claim_free_plan(con, known, user_id, data.machine, now)
+                current = con.execute('SELECT id,plan_id,state,expires_at FROM entitlements WHERE installation_id=?', (known,)).fetchone()
+            _upsert_hidden_plan(con, PRO_TRIAL)
+            expires = now + 7 * 86400
+            _archive_entitlement(con, current[0], now, 'start_pro_trial')
+            con.execute("UPDATE entitlements SET plan_id='pro_trial',tier='pro',six_month=0,state='active',starts_at=?,expires_at=?,paused_at=NULL,source_order_id=NULL,updated_at=? WHERE id=?",
+                        (now, expires, now, current[0]))
+            con.execute('INSERT INTO pro_trial_claims(user_id,installation_id,machine_hash,created) VALUES (?,?,?,?)',
+                        (user_id, known, data.machine or None, now))
+            audit(con, 'app:' + known, 'pro_trial_started', f'user:{user_id}', {'expires': expires}, ip)
+            payload, code_info = installation_status(con, known, data.token, now)
+            account_info = installation_account(con, known)
+    return signed_status(payload, code_info, account_info)
+
+
+def _free_usage_view(con, inst_id: str, now: int) -> dict:
+    row = con.execute("SELECT starts_at FROM entitlements WHERE installation_id=? AND plan_id='free' AND state='active' AND expires_at>?",
+                      (inst_id, now)).fetchone()
+    if not row:
+        return {'plan': None, 'period_start': None, 'features': {}}
+    account = _account_for_installation(con, inst_id)
+    if not account:
+        return {'plan': None, 'period_start': None, 'features': {}}
+    period_start = _account_free_period(con, account[0], now)
+    _import_free_usage(con, account[0])
+    counts = {feature: 0 for feature in FREE_FEATURE_LIMITS}
+    counts.update({feature: int(count) for feature, count in con.execute(
+        'SELECT feature,count FROM account_free_usage WHERE user_id=? AND period_start=?', (account[0], period_start)).fetchall()})
+    return {'plan': 'free', 'period_start': period_start,
+            'features': {key: {'used': counts[key], 'limit': limit, 'remaining': max(0, limit-counts[key])}
+                         for key, limit in FREE_FEATURE_LIMITS.items()}}
+
+
+@app.post('/api/v2/feature/consume')
+def consume_feature(data: FeatureUseRequest, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    now, ip, inst_id = int(time.time()), client_ip(request), licensing.installation_id(data.token)
+    feature = data.feature.strip().lower()
+    if feature not in (*FREE_FEATURE_LIMITS, 'google_write', 'agent_mode', 'remote_control', 'avara_ai'):
+        raise HTTPException(400, 'Unknown plan feature.')
+    rate_limit(f'feature-ip:{ip}', 300, 600)
+    rate_limit(f'feature-install:{inst_id}', 1200, 600)
+    with db() as con:
+        require_licensing(con)
+        con.execute('BEGIN IMMEDIATE')
+        refresh_free_period(con, inst_id, now)
+        row = con.execute("SELECT e.plan_id,e.tier,e.six_month,e.state,e.expires_at,e.starts_at,i.user_id FROM entitlements e "
+                          "JOIN app_installations i ON i.id=e.installation_id WHERE e.installation_id=?", (inst_id,)).fetchone()
+        if not row or row[3] != 'active' or row[4] <= now:
+            raise HTTPException(403, 'An active AVARA plan is required for this feature.')
+        plan_id, tier, six_month = row[0], row[1], bool(row[2])
+        if plan_id == 'free':
+            if not feature_tables_ready(con, ('account_free_usage','free_usage_imports')):
+                raise HTTPException(503, 'AVARA Free usage tracking is being prepared. Please try again shortly.')
+            if feature in ('google_write','agent_mode','remote_control','avara_ai'):
+                raise HTTPException(403, 'This feature is not included with AVARA Free. Choose Basic or Pro to upgrade.')
+            if not row[6] or email_unconfirmed(con, row[6]):
+                raise HTTPException(403, 'Sign in to your confirmed AVARA account to use Free.')
+            period_start = _account_free_period(con, row[6], now)
+            _import_free_usage(con, row[6])
+            limit = FREE_FEATURE_LIMITS[feature]
+            used = con.execute('INSERT INTO account_free_usage(user_id,period_start,feature,count) VALUES (?,?,?,1) '
+                               'ON CONFLICT(user_id,period_start,feature) DO UPDATE SET count=account_free_usage.count+1 '
+                               'WHERE account_free_usage.count<? RETURNING count',
+                               (row[6], period_start, feature, limit)).fetchone()
+            if not used:
+                raise HTTPException(429, f'Your AVARA Free allowance for {feature.replace("_", " ")} is used for this license month. It resets automatically next month.')
+            count = int(used[0])
+            return {'ok': True, 'plan': 'free', 'feature': feature, 'used': count, 'limit': limit,
+                    'remaining': max(0, limit-count), 'period_start': period_start}
+        if feature == 'google_write' and tier != 'pro':
+            raise HTTPException(403, 'Google Workspace changes require AVARA Pro.')
+        if feature in ('agent_mode','remote_control') and plan_id == 'free_week':
+            raise HTTPException(403, 'This feature is not included with the Basic free week.')
+        return {'ok': True, 'plan': plan_id, 'feature': feature}
+
+
+@app.post('/api/v2/free/usage')
+def free_usage(data: TokenRequest, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    inst_id, now = licensing.installation_id(data.token), int(time.time())
+    rate_limit(f'free-usage-ip:{client_ip(request)}', 600, 600)
+    with db() as con:
+        require_licensing(con)
+        if not feature_tables_ready(con, ('account_free_usage','free_usage_imports')):
+            raise HTTPException(503, 'AVARA Free usage tracking is being prepared. Please try again shortly.')
+        con.execute('BEGIN IMMEDIATE')
+        refresh_free_period(con, inst_id, now)
+        return _free_usage_view(con, inst_id, now)
+
+
+class ReferralStatusRequest(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+@app.post('/api/v2/referrals/status')
+def app_referrals_status(data: ReferralStatusRequest, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    inst_id, now = licensing.installation_id(data.token), int(time.time())
+    rate_limit(f'referrals-ip:{client_ip(request)}', 60, 3600)
+    with db() as con:
+        require_licensing(con)
+        if not feature_tables_ready(con, ('referral_codes','referral_attributions','referral_rewards')):
+            raise HTTPException(503, 'Referrals are being prepared. Please try again shortly.')
+        account = _account_for_installation(con, inst_id)
+        if not account:
+            raise HTTPException(403, 'Sign in to your AVARA account to view referrals.')
+        if email_unconfirmed(con, account[0]):
+            raise HTTPException(403, CONFIRM_FIRST)
+        status = referral_status_for_user(con, account[0], now, str(request.base_url))
+        rewards = con.execute('SELECT id,status,created,redeemed_at FROM referral_rewards WHERE referrer_user_id=? ORDER BY id DESC LIMIT 50',
+                              (account[0],)).fetchall()
+        status['rewards'] = [{'id': row[0], 'status': row[1], 'earned_at': row[2], 'redeemed_at': row[3],
+                              'description': 'One month of AVARA Basic'} for row in rewards]
+        return status
+
+
+class ReferralRedeemRequest(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+    reward_id: int = Field(gt=0)
+
+
+@app.post('/api/v2/referrals/redeem')
+def redeem_referral_reward(data: ReferralRedeemRequest, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    now, ip, inst_id = int(time.time()), client_ip(request), licensing.installation_id(data.token)
+    rate_limit(f'referral-redeem-ip:{ip}', 10, 3600)
+    with db() as con:
+        require_licensing(con)
+        if not feature_tables_ready(con, ('referral_rewards','referral_credit_ledger','referral_credit_grants','referral_purchase_refunds')):
+            raise HTTPException(503, 'Referral rewards are being prepared. Please try again shortly.')
+        con.execute('BEGIN IMMEDIATE')
+        account = _account_for_installation(con, inst_id)
+        if not account:
+            raise HTTPException(403, 'Sign in to the account that earned this reward.')
+        reward = con.execute("SELECT id,status,source_order_id,source_legacy_order_id FROM referral_rewards WHERE id=? AND referrer_user_id=?",
+                             (data.reward_id, account[0])).fetchone()
+        if not reward or reward[1] != 'earned':
+            raise HTTPException(409, 'This referral reward is no longer available.')
+        if reward[2]:
+            valid_purchase = con.execute("SELECT 1 FROM license_orders WHERE id=? AND status='approved' AND price_inr>0",
+                                         (reward[2],)).fetchone()
+        else:
+            valid_purchase = con.execute("SELECT 1 FROM orders WHERE id=? AND status='approved' AND deleted_at IS NULL",
+                                         (reward[3],)).fetchone()
+        if con.execute('SELECT 1 FROM referral_purchase_refunds WHERE source_kind=? AND source_id=?',
+                       ('license' if reward[2] else 'legacy', reward[2] or reward[3])).fetchone():
+            valid_purchase = None
+        if not valid_purchase:
+            _reverse_referral_purchase(con, 'license' if reward[2] else 'legacy', reward[2] or reward[3], now)
+            response.status_code = 409
+            return {'detail': 'The qualifying purchase is no longer active; this reward cannot be redeemed.'}
+        current = con.execute('SELECT id,plan_id,tier,state,expires_at,referral_epoch,paused_at FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
+        if con.execute("SELECT 1 FROM entitlements e JOIN app_installations i ON i.id=e.installation_id WHERE i.user_id=? "
+                       "AND e.tier='pro' AND (e.state='paused' OR (e.state='active' AND e.expires_at>?))",
+                       (account[0], now)).fetchone():
+            raise HTTPException(409, 'Your current Pro access stays in place. You can redeem this Basic month after it ends.')
+        plan = plan_row(con, 'basic', active_only=False)
+        if not plan:
+            raise HTTPException(503, 'Basic plan details are unavailable; the reward was not changed.')
+        debt = max(0, int(con.execute('SELECT COALESCE(SUM(debt_delta),0) FROM referral_credit_ledger WHERE user_id=?', (account[0],)).fetchone()[0]))
+        settled = min(FREE_MONTH_SECONDS, debt)
+        duration = FREE_MONTH_SECONDS - settled
+        preserve = current and current[1] not in ('free','pro_trial','free_week') and (
+            current[3] == 'paused' or (current[3] == 'active' and current[4] > now))
+        effective_now = current[6] if preserve and current[3] == 'paused' else now
+        starts = max(effective_now, current[4]) if preserve else now
+        expires = starts + duration
+        if preserve:
+            _archive_entitlement(con, current[0], now, 'referral_extend_paid')
+            con.execute('UPDATE entitlements SET expires_at=?,updated_at=? WHERE id=?', (expires, now, current[0]))
+        elif current and duration:
+            _archive_entitlement(con, current[0], now, 'referral_start_basic')
+            con.execute("UPDATE entitlements SET plan_id='basic',tier='basic',six_month=0,state='active',starts_at=?,expires_at=?,paused_at=NULL,source_order_id=NULL,legacy_order_id=NULL,source_referral_reward_id=?,referral_epoch=referral_epoch+1,updated_at=? WHERE id=?",
+                        (starts, expires, data.reward_id, now, current[0]))
+        elif current:
+            pass  # All credit offsets previous refunded/consumed rewards; existing access is unchanged.
+        else:
+            con.execute("INSERT INTO entitlements(installation_id,plan_id,tier,six_month,state,starts_at,expires_at,source_referral_reward_id,updated_at) VALUES (?,'basic','basic',0,?,?,?,?,?)",
+                        (inst_id, 'active' if duration else 'cancelled', starts, expires, data.reward_id, now))
+        entitlement = con.execute('SELECT id,referral_epoch FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
+        con.execute('INSERT INTO referral_credit_grants(reward_id,entitlement_id,epoch,starts_at,ends_at) VALUES (?,?,?,?,?)',
+                    (data.reward_id, entitlement[0], entitlement[1], starts, expires if duration else starts))
+        con.execute("INSERT INTO referral_credit_ledger(reward_id,user_id,event,seconds,debt_delta,created) VALUES (?,?,'redeem',?,?,?)",
+                    (data.reward_id, account[0], FREE_MONTH_SECONDS, -settled, now))
+        con.execute("UPDATE referral_rewards SET status='redeemed',redeemed_at=?,redeemed_installation_id=? WHERE id=? AND status='earned'",
+                    (now, inst_id, data.reward_id))
+        payload, code_info = installation_status(con, inst_id, data.token, now)
+        account_info = installation_account(con, inst_id)
+    return signed_status(payload, code_info, account_info)
 
 
 # ------------------------------------------------------------- one free week (Basic, once per account and per PC)
@@ -3333,6 +4222,9 @@ def owner_delete_entitlement(entitlement_id: int, request: Request):
             raise HTTPException(404, 'Installation plan not found.')
         if row[0] != 'cancelled':
             raise HTTPException(409, 'Only a cancelled plan can be deleted. Cancel it first.')
+        if feature_tables_ready(con, ('referral_credit_grants',)) and con.execute(
+                'SELECT 1 FROM referral_credit_grants WHERE entitlement_id=?', (entitlement_id,)).fetchone():
+            raise HTTPException(409, 'This plan has referral accounting history and must be retained for reconciliation.')
         con.execute('DELETE FROM entitlements WHERE id=?', (entitlement_id,))
         audit(con, actor, 'entitlement_deleted', f'entitlement:{entitlement_id}',
               {'installation_id': row[1], 'plan_name': row[2], 'expires_at': row[3]}, client_ip(request))
@@ -3594,10 +4486,10 @@ def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, reque
     with db() as con:
         require_licensing(con)
         con.execute('BEGIN IMMEDIATE')
-        row = con.execute('SELECT plan_id, state, expires_at, paused_at, installation_id FROM entitlements WHERE id=?', (entitlement_id,)).fetchone()
+        row = con.execute('SELECT plan_id, state, expires_at, paused_at, installation_id, source_order_id, legacy_order_id FROM entitlements WHERE id=?', (entitlement_id,)).fetchone()
         if not row:
             raise HTTPException(404, 'Installation plan not found.')
-        plan_id, state, expires, paused_at, inst_id = row
+        plan_id, state, expires, paused_at, inst_id, source_order_id, legacy_order_id = row
         contact = customer_contact(con, inst_id)
         plan_name = (plan_row(con, plan_id, active_only=False) or {}).get('name', 'AVARA')
         if state == 'cancelled':
@@ -3614,11 +4506,16 @@ def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, reque
                 raise HTTPException(409, 'Only a paused plan can be resumed.')
             extension = max(0, now - paused_at) if paused_at else 0
             expires = expires + extension
+            _shift_referral_pause(con, entitlement_id, paused_at, extension)
             con.execute("UPDATE entitlements SET state='active', paused_at=NULL, expires_at=?, updated_at=? WHERE id=?",
                         (expires, now, entitlement_id))
             message = 'Resumed. The paused time was added back to the expiry.'
         elif data.action == 'cancel':
             con.execute("UPDATE entitlements SET state='cancelled', paused_at=?, updated_at=? WHERE id=?", (now, now, entitlement_id))
+            if source_order_id:
+                _reverse_referral_for_license_order(con, source_order_id, now)
+            if legacy_order_id:
+                _reverse_referral_for_legacy_order(con, legacy_order_id, now)
             message = 'Cancelled for good. AVARA locks within about 30 seconds. To use AVARA again the customer must choose a plan and send a new code.'
         elif data.action == 'change_plan':
             plan = plan_row(con, data.plan_id or '', active_only=False)
@@ -3988,7 +4885,7 @@ def _download_page(status: int, title: str, message: str) -> HTMLResponse:
             'initial-scale=1"><title>AVARA download</title><style>body{font-family:system-ui,sans-serif;background:#000;'
             'color:#eee;display:grid;place-items:center;min-height:100vh;margin:0}main{max-width:28rem;padding:2rem;'
             'text-align:center}a{color:#7dd3c0}</style></head><body><main><h1>' + html.escape(title) + '</h1><p>'
-            + html.escape(message) + '</p><p><a href="/#download">Back to downloads</a></p></main></body></html>')
+            + html.escape(message) + '</p><p><a href="/download">Back to downloads</a></p></main></body></html>')
     return HTMLResponse(page, status_code=status, headers={'Cache-Control': 'no-store'})
 
 
@@ -4015,10 +4912,10 @@ def public_download(platform: str, request: Request, background_tasks: Backgroun
     try:
         user_id = session(request)[0]
     except HTTPException:  # downloads are for signed-in customers: back to the website, sign in, then it starts
-        return RedirectResponse(f'/?download={platform}#account', status_code=303, headers={'Cache-Control': 'no-store'})
+        return RedirectResponse(_account_download_url(platform), status_code=303, headers={'Cache-Control': 'no-store'})
     with db() as con:
         if email_unconfirmed(con, user_id):  # the website shows the code box
-            return RedirectResponse(f'/?download={platform}#account', status_code=303, headers={'Cache-Control': 'no-store'})
+            return RedirectResponse(_account_download_url(platform), status_code=303, headers={'Cache-Control': 'no-store'})
     rate_limit(f'download:{platform}:{client_ip(request)}', 6, 3600)
     rate_limit(f'download-day:{client_ip(request)}', 10, 86400)
     rate_limit(f'download-account:{user_id}', DOWNLOADS_PER_ACCOUNT_PER_DAY, 86400)
@@ -4725,7 +5622,7 @@ def ai_account(con, inst_id: str, now: int):
                       'AND expires_at>?', (inst_id, now)).fetchone()
     if not row:
         return who, 'none', 0, week
-    label = 'free_week' if row[0] == FREE_WEEK['id'] else row[1]
+    label = 'free' if row[0] == FREE_PLAN['id'] else 'pro_trial' if row[0] == PRO_TRIAL['id'] else 'free_week' if row[0] == FREE_WEEK['id'] else row[1]
     # the free week is one allowance, even when it runs across a Monday
     return who, label, ai_chat.WEEKLY.get(label, 0), int(row[2]) if label == 'free_week' else week
 
@@ -4803,7 +5700,7 @@ def ai_chat_message(data: AiChatRequest, request: Request):
     if account[1] == 'soon':
         raise HTTPException(403, ai_chat.COMING_SOON)
     if account[2] == 0:
-        raise HTTPException(402, 'AVARA AI comes with the free week, Basic and Pro. Choose a plan, or use your own key.')
+        raise HTTPException(402, 'AVARA AI is not included with AVARA Free. Use your own API key or choose the Basic or Pro plan.')
     rate_limit(f'ai-account:{account[0]}', 120, 600)
     if account[1] == 'free_week':  # all free weeks together: made-up new accounts cannot drain the AI
         try:
