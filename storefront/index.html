@@ -572,7 +572,8 @@ for (const button of document.querySelectorAll('[data-term]')) {
   });
 }
 document.querySelectorAll('.nav-menu a').forEach(link => link.addEventListener('click', () => { link.closest('details').open = false; }));
-field('sample-answer-button').addEventListener('click', event => {
+const sampleAnswerButton = field('sample-answer-button');
+if (sampleAnswerButton) sampleAnswerButton.addEventListener('click', event => {
   const answer = field('sample-answer'), open = answer.hidden;
   answer.hidden = !open; event.currentTarget.setAttribute('aria-expanded', String(open));
   event.currentTarget.textContent = open ? 'Hide answer' : 'Show answer';
