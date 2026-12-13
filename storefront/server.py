@@ -4966,7 +4966,13 @@ def update_release(edition: str, platform: str, app_version: str = ''):
     entry = (feed.get('platforms') or {}).get(platform) or {}
     if not entry.get('enabled', True) or not entry.get('signature') or entry.get('edition', 'customer') != edition:
         return None, []
-    # The Windows Customer 1.3.3 in-app upgrade is supported only from 1.2.9.\n    # Older installs must use the official website's manual download.\n    if (edition == 'customer' and platform == 'windows'\n            and str(entry.get('version') or UNIVERSAL_RELEASE.get('version') or '') == '1.3.3'\n            and app_version != '1.2.9'):\n        return None, []\n    notes = entry.get('notes') or feed.get('notes') or []
+    # The Windows Customer 1.3.3 in-app upgrade is supported only from 1.2.9.
+    # Older installs must use the official website's manual download.
+    if (edition == 'customer' and platform == 'windows'
+            and str(entry.get('version') or UNIVERSAL_RELEASE.get('version') or '') == '1.3.3'
+            and app_version != '1.2.9'):
+        return None, []
+    notes = entry.get('notes') or feed.get('notes') or []
     return entry, [str(line)[:300] for line in notes if str(line).strip()][:12]
 
 
