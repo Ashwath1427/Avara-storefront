@@ -4812,6 +4812,13 @@ def _releases_repo() -> str:
     return repo if re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+', repo) else ''
 
 
+def _release_repo(release=None) -> str:
+    """Resolve an asset's repository override, falling back to the shared legacy repository."""
+    info = (release or {}).get('github') or {}
+    repo = str(info.get('repo') or _releases_repo()).strip()
+    return repo if re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+', repo) else ''
+
+
 def _github_request(url: str, accept: str = 'application/vnd.github+json') -> urllib.request.Request:
     request = urllib.request.Request(url, headers={
         'Authorization': 'Bearer ' + os.getenv('AVARA_RELEASES_TOKEN', '').strip(), 'Accept': accept,
@@ -4831,7 +4838,7 @@ _github_opener = urllib.request.build_opener(_KeepRedirect)
 def github_asset_id(release) -> int | None:
     """The release asset's id (cached 10 minutes; failures 1 minute). None when not set up or not found."""
     info = release.get('github') or {}
-    repo, token = _releases_repo(), os.getenv('AVARA_RELEASES_TOKEN', '').strip()
+    repo, token = _release_repo(release), os.getenv('AVARA_RELEASES_TOKEN', '').strip()
     if not (repo and token and info.get('tag') and info.get('asset')):
         return None
     key = (repo, info['tag'], info['asset'], release.get('size'))
@@ -4857,9 +4864,12 @@ def github_asset_id(release) -> int | None:
     return asset_id
 
 
-def github_download_link(asset_id: int) -> tuple[str, str | None]:
+def github_download_link(asset_id: int, release=None) -> tuple[str, str | None]:
     """('redirect', signed link) | ('busy', None) when GitHub would stream the file through us | ('unavailable', None)."""
-    url = f'{GITHUB_API}/repos/{_releases_repo()}/releases/assets/{int(asset_id)}'
+    repo = _release_repo(release)
+    if not repo:
+        return 'unavailable', None
+    url = f'{GITHUB_API}/repos/{repo}/releases/assets/{int(asset_id)}'
     try:
         response = _github_opener.open(_github_request(url, 'application/octet-stream'), timeout=10)
     except HTTPError as error:
@@ -4921,7 +4931,7 @@ def public_download(platform: str, request: Request, background_tasks: Backgroun
     rate_limit(f'download-account:{user_id}', DOWNLOADS_PER_ACCOUNT_PER_DAY, 86400)
     if download_source() == 'github':
         asset_id = github_asset_id(release)
-        outcome, link = github_download_link(asset_id) if asset_id else ('unavailable', None)
+        outcome, link = github_download_link(asset_id, release) if asset_id else ('unavailable', None)
         if outcome == 'redirect':  # the download really starts: send this platform's setup guide (once) afterwards
             background_tasks.add_task(send_setup_guide, user_id, platform, release['filename'])
             return RedirectResponse(link, status_code=302, headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
@@ -5016,7 +5026,7 @@ def update_link(data: UpdateLinkRequest, request: Request, response: Response):
     if download_source() != 'github':  # the Supabase fallback streams through Render: website downloads only
         raise HTTPException(503, 'Updates are paused right now. Try again later.')
     asset_id = github_asset_id(entry)
-    outcome, link = github_download_link(asset_id) if asset_id else ('unavailable', None)
+    outcome, link = github_download_link(asset_id, entry) if asset_id else ('unavailable', None)
     if outcome != 'redirect':
         raise HTTPException(503, 'The update download is busy. AVARA will try again.')
     return {'url': link}
