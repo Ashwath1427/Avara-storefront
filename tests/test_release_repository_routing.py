@@ -88,11 +88,26 @@ class ReleaseRepositoryRoutingTests(unittest.TestCase):
                     "https://api.github.com/repos/Ashwath1427/avara-releases/releases/assets/728",
                     github.calls,
                 )
+
+                # Cache hits must restore the asset-to-repository mapping used by redirects.
+                server._asset_repo_by_id.clear()
+                self.assertEqual(server.github_asset_id(windows), 733)
+                self.assertEqual(server._asset_repo_by_id[733], "Ashwath1427/Avara-storefront")
         finally:
             server._asset_cache.clear()
             server._asset_cache.update(old_assets)
             server._asset_repo_by_id.clear()
             server._asset_repo_by_id.update(old_repos)
+
+    def test_cached_storage_readiness_remains_independent_of_github_repos(self):
+        key = "synthetic-sha"
+        old = server._parts_ready_cache.copy()
+        try:
+            server._parts_ready_cache[key] = (__import__("time").monotonic() + 60, True)
+            self.assertTrue(server.storage_parts_ready({"sha256": key, "parts": []}))
+        finally:
+            server._parts_ready_cache.clear()
+            server._parts_ready_cache.update(old)
 
     def test_manifest_overrides_windows_only(self):
         with open(server.ROOT / "universal-installers.json", encoding="utf-8") as manifest_file:
