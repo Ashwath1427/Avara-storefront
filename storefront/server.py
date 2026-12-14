@@ -1,5 +1,6 @@
 """Standalone AVARA cash-order service; deploy separately from the desktop app."""
 import asyncio
+import calendar
 import hashlib
 import hmac
 import html
@@ -47,6 +48,11 @@ PRO_TRIAL = {'id': 'pro_trial', 'name': 'Pro trial', 'tier': 'pro', 'price_inr':
              'six_month': False, 'sort': 91, 'legacy_label': 'AVARA Pro trial — 7 days'}
 FREE_MONTH_SECONDS = 30 * 86400
 FREE_FEATURE_LIMITS = {'website': 3, 'presentation': 3, 'screen': 30}
+ASP_COOKIE = 'avara_asp_session'
+ASP_SESSION_SECONDS = 12 * 3600
+ASP_PASSWORD_SALT = secrets.token_bytes(16)
+ASP_PASSWORD_CONFIG = os.getenv('AVARA_ASP_PASSWORD', '')
+ASP_PASSWORD_DIGEST = hashlib.pbkdf2_hmac('sha256', ASP_PASSWORD_CONFIG.encode(), ASP_PASSWORD_SALT, 310_000) if len(ASP_PASSWORD_CONFIG) >= 8 else b''
 
 
 def database_failure_hint(exc):
@@ -285,6 +291,7 @@ def db():
     if 'deleted_at' not in columns:
         con.execute('ALTER TABLE orders ADD COLUMN deleted_at INTEGER')
     con.executescript(SQLITE_LICENSING_SCHEMA)
+    con.executescript(ASP_SQLITE_SCHEMA)
     entitlement_columns = {row[1] for row in con.execute('PRAGMA table_info(entitlements)')}
     if 'source_referral_reward_id' not in entitlement_columns:
         con.execute('ALTER TABLE entitlements ADD COLUMN source_referral_reward_id INTEGER')
@@ -309,6 +316,24 @@ def db():
     con.commit()
     return con
 
+
+# ASP private staff dashboard. Production Postgres uses migration 18 for the same tables.
+ASP_SQLITE_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS asp_sessions (
+  token_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, ip TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS asp_month_settings (
+  month TEXT PRIMARY KEY, join_target INTEGER NOT NULL DEFAULT 0, income_target_paise INTEGER NOT NULL DEFAULT 0,
+  basic_commission_paise INTEGER NOT NULL DEFAULT 0, pro_commission_paise INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS asp_referrals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL, email_key TEXT NOT NULL UNIQUE,
+  plan TEXT NOT NULL CHECK(plan IN ('basic','pro','unsure')), contact_ok INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','joined','paid','not_qualified')),
+  commission_paise INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT 'lavith');
+CREATE INDEX IF NOT EXISTS asp_referrals_created_idx ON asp_referrals(created_at DESC);
+CREATE INDEX IF NOT EXISTS asp_referrals_status_idx ON asp_referrals(status,created_at);
+'''
 
 # Local/test schema. Production Postgres uses storefront/migrations/*.sql, which
 # define the same tables in the private avara_store schema.
@@ -1170,6 +1195,11 @@ def seo_robots():
 @app.get('/owner')
 def owner_page():
     return FileResponse(ROOT / 'owner.html', headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/ASP')
+def asp_page():
+    return FileResponse(ROOT / 'asp.html', headers={'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive'})
 
 
 @app.get('/AVARA_SETUP_GUIDE.md')
@@ -3851,6 +3881,239 @@ def owner_logout(request: Request):
     response = JSONResponse({'message': 'Signed out.'})
     response.delete_cookie(OWNER_COOKIE, path='/', secure=cookie_secure(), httponly=True, samesite='strict')
     return response
+
+
+# ------------------------------------------------------------- AVARA partner portal (ASP)
+
+def asp_csrf(token: str) -> str:
+    return hmac.new(token.encode(), b'avara-asp-csrf-v1', hashlib.sha256).hexdigest()
+
+
+def asp_session(request: Request):
+    token = (getattr(request, 'cookies', None) or {}).get(ASP_COOKIE, '')
+    if not token or len(token) > 128:
+        raise HTTPException(401, 'Please sign in to the partner portal.')
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with db() as con:
+        row = con.execute('SELECT created FROM asp_sessions WHERE token_hash=? AND expires>?',
+                           (digest, int(time.time()))).fetchone()
+    if not row:
+        raise HTTPException(401, 'Your partner session expired. Sign in again.')
+    if str(getattr(request, 'method', 'GET')).upper() not in ('GET', 'HEAD', 'OPTIONS'):
+        supplied = (getattr(request, 'headers', {}) or {}).get('x-csrf-token', '')
+        if not supplied or not hmac.compare_digest(supplied, asp_csrf(token)):
+            raise HTTPException(403, 'Security check failed. Reload the dashboard and try again.')
+    return 'asp:lavith', token
+
+
+class AspLogin(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+@app.post('/api/asp/login')
+def asp_login(data: AspLogin, request: Request):
+    rate_limit(f'asp-login:{client_ip(request)}', 10, 900)
+    if not ASP_PASSWORD_DIGEST:
+        raise HTTPException(503, 'Partner access is not configured on this local preview.')
+    candidate = hashlib.pbkdf2_hmac('sha256', data.password.encode(), ASP_PASSWORD_SALT, 310_000)
+    if not hmac.compare_digest(candidate, ASP_PASSWORD_DIGEST):
+        raise HTTPException(401, 'Password not recognized.')
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    with db() as con:
+        con.execute('DELETE FROM asp_sessions WHERE expires<?', (now,))
+        con.execute('INSERT INTO asp_sessions(token_hash,created,expires,ip) VALUES (?,?,?,?)',
+                    (hashlib.sha256(token.encode()).hexdigest(), now, now + ASP_SESSION_SECONDS, client_ip(request)))
+        audit(con, 'asp:lavith', 'asp_login', None, None, client_ip(request))
+    response = JSONResponse({'csrf': asp_csrf(token), 'expires': now + ASP_SESSION_SECONDS, 'name': 'Lavith'})
+    response.set_cookie(ASP_COOKIE, token, httponly=True, secure=cookie_secure(), samesite='strict',
+                        max_age=ASP_SESSION_SECONDS, path='/')
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.get('/api/asp/session')
+def asp_session_info(request: Request, response: Response):
+    _actor, token = asp_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    return {'actor': 'Lavith', 'csrf': asp_csrf(token)}
+
+
+@app.post('/api/asp/logout')
+def asp_logout(request: Request):
+    actor, token = asp_session(request)
+    with db() as con:
+        con.execute('DELETE FROM asp_sessions WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),))
+        audit(con, actor, 'asp_logout', None, None, client_ip(request))
+    response = JSONResponse({'message': 'Signed out.'})
+    response.delete_cookie(ASP_COOKIE, path='/', secure=cookie_secure(), httponly=True, samesite='strict')
+    return response
+
+
+def _asp_month(now=None):
+    now = int(time.time()) if now is None else int(now)
+    return time.strftime('%Y-%m', time.gmtime(now))
+
+
+def _asp_month_start(month: str):
+    if not re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])', month):
+        raise HTTPException(400, 'Choose a valid calendar month.')
+    return calendar.timegm(time.strptime(month + '-01', '%Y-%m-%d'))
+
+
+def _asp_settings(con, month: str):
+    row = con.execute('SELECT join_target,income_target_paise,basic_commission_paise,pro_commission_paise '
+                      'FROM asp_month_settings WHERE month=?', (month,)).fetchone()
+    return {'join_target': int(row[0]), 'income_target_paise': int(row[1]),
+            'basic_commission_paise': int(row[2]), 'pro_commission_paise': int(row[3])} if row else {
+                'join_target': 0, 'income_target_paise': 0, 'basic_commission_paise': 0, 'pro_commission_paise': 0}
+
+
+def _asp_rows(con):
+    rows = con.execute('SELECT id,name,email,plan,contact_ok,status,commission_paise,created_at '
+                       'FROM asp_referrals ORDER BY created_at DESC,id DESC LIMIT 500').fetchall()
+    return [{'id': int(r[0]), 'name': r[1], 'email': r[2], 'plan': r[3],
+             'plan_name': {'basic': 'Basic', 'pro': 'Pro', 'unsure': 'Not sure yet'}.get(r[3], r[3]),
+             'contact_ok': bool(r[4]), 'status': r[5], 'commission_paise': int(r[6]),
+             'created': int(r[7]), 'created_label': time.strftime('%d %b %Y', time.gmtime(r[7]))} for r in rows]
+
+
+def _asp_dashboard(con, month: str):
+    start = _asp_month_start(month)
+    parsed = time.strptime(month, '%Y-%m')
+    next_year, next_month = (parsed.tm_year + 1, 1) if parsed.tm_mon == 12 else (parsed.tm_year, parsed.tm_mon + 1)
+    end = calendar.timegm((next_year, next_month, 1, 0, 0, 0))
+    settings = _asp_settings(con, month)
+    joined = int(con.execute("SELECT COUNT(*) FROM asp_referrals WHERE status IN ('joined','paid') AND created_at>=? AND created_at<?",
+                             (start, end)).fetchone()[0])
+    pending = int(con.execute("SELECT COUNT(*) FROM asp_referrals WHERE status='pending' AND created_at>=? AND created_at<?",
+                              (start, end)).fetchone()[0])
+    income = int(con.execute("SELECT COALESCE(SUM(commission_paise),0) FROM asp_referrals WHERE status='paid' AND created_at>=? AND created_at<?",
+                             (start, end)).fetchone()[0])
+    return {'month': month, 'settings': settings, 'joined': joined, 'pending': pending,
+            'income_paise': income, 'referrals': _asp_rows(con)}
+
+
+@app.get('/api/asp/dashboard')
+def asp_dashboard(request: Request, response: Response):
+    asp_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    with db() as con:
+        return _asp_dashboard(con, _asp_month())
+
+
+class AspReferralCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: str = Field(min_length=3, max_length=254)
+    plan: str = Field(default='unsure', pattern=r'^(basic|pro|unsure)$')
+    contact_ok: bool = False
+
+
+@app.post('/api/asp/referrals')
+def asp_add_referral(data: AspReferralCreate, request: Request):
+    actor, _token = asp_session(request)
+    name, email = data.name.strip(), data.email.strip()
+    if not name or not re.fullmatch(r'[^@\s<>,;]+@[^@\s<>,;]+\.[A-Za-z]{2,}', email):
+        raise HTTPException(400, 'Enter the person’s name and a valid email address.')
+    now = int(time.time())
+    rate_limit(f'asp-referrals:{actor}', 50, 86400)
+    try:
+        with db() as con:
+            referral_id = con.execute('INSERT INTO asp_referrals(name,email,email_key,plan,contact_ok,status,commission_paise,created_at,updated_at,updated_by) '
+                              "VALUES (?,?,?,?,?,'pending',0,?,?,?) RETURNING id",
+                              (name, email, email.lower(), data.plan, bool(data.contact_ok), now, now, actor)).fetchone()[0]
+            audit(con, actor, 'asp_referral_submitted', f'asp-referral:{referral_id}', {'plan': data.plan}, client_ip(request))
+    except Exception as exc:
+        if not isinstance(exc, sqlite3.IntegrityError) and getattr(exc, 'sqlstate', None) != '23505':
+            raise
+        raise HTTPException(409, 'This email is already on the referral list. Ask the Owner to check the existing entry.') from None
+    return {'message': 'Submitted for Owner review.', 'id': referral_id}
+
+
+class AspReferralEmail(BaseModel):
+    subject: str = Field(min_length=1, max_length=150)
+    message: str = Field(min_length=1, max_length=3000)
+
+
+@app.post('/api/asp/referrals/{referral_id}/email')
+def asp_email_referral(referral_id: int, data: AspReferralEmail, request: Request, background_tasks: BackgroundTasks):
+    actor, _token = asp_session(request)
+    rate_limit(f'asp-email:{actor}', 20, 86400)
+    with db() as con:
+        row = con.execute('SELECT name,email,contact_ok FROM asp_referrals WHERE id=?', (referral_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Referral not found.')
+        if not row[2]:
+            raise HTTPException(403, 'Record contact permission before emailing this person.')
+        account = con.execute('SELECT id,name,email FROM users WHERE lower(email)=?', (row[1].lower(),)).fetchone()
+        contact = tuple(account) if account else (None, row[0], row[1])
+        subject, message = data.subject.strip(), data.message.strip()
+        if not subject or not message:
+            raise HTTPException(400, 'Add an email subject and message.')
+        audit(con, actor, 'asp_referral_email_requested', f'asp-referral:{referral_id}', {'subject': subject[:120]}, client_ip(request))
+    queued = queue_customer_email(background_tasks, contact, 'asp_message', subject=subject,
+                                  body=f"Hello {contact[1] or ''},\n\n{message}\n\nAVARA", ref=f'asp-referral:{referral_id}')
+    return {'queued': bool(queued), 'message': 'Email queued; delivery status is recorded in the Owner email log.' if email_transport()
+            else 'Email recorded, but sending is not configured on this local preview.'}
+
+
+class AspTargetSettings(BaseModel):
+    join_target: int = Field(ge=0, le=100000)
+    income_target_paise: int = Field(ge=0, le=10000000000)
+    basic_commission_paise: int = Field(ge=0, le=1000000000)
+    pro_commission_paise: int = Field(ge=0, le=1000000000)
+
+
+@app.get('/api/owner/asp/dashboard')
+def owner_asp_dashboard(request: Request, response: Response):
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    month = _asp_month()
+    with db() as con:
+        return _asp_dashboard(con, month)
+
+
+@app.put('/api/owner/asp/settings')
+def owner_asp_settings(data: AspTargetSettings, request: Request):
+    actor = owner_session(request)
+    month, now = _asp_month(), int(time.time())
+    with db() as con:
+        con.execute('INSERT INTO asp_month_settings(month,join_target,income_target_paise,basic_commission_paise,pro_commission_paise,updated_at,updated_by) '
+                    'VALUES (?,?,?,?,?,?,?) ON CONFLICT(month) DO UPDATE SET join_target=excluded.join_target,'
+                    'income_target_paise=excluded.income_target_paise,basic_commission_paise=excluded.basic_commission_paise,'
+                    'pro_commission_paise=excluded.pro_commission_paise,updated_at=excluded.updated_at,updated_by=excluded.updated_by',
+                    (month, data.join_target, data.income_target_paise, data.basic_commission_paise,
+                     data.pro_commission_paise, now, actor))
+        audit(con, actor, 'asp_targets_updated', f'asp-month:{month}', {'join_target': data.join_target,
+              'income_target_paise': data.income_target_paise}, client_ip(request))
+    return {'message': 'Monthly targets and commission settings saved.'}
+
+
+class AspReferralReview(BaseModel):
+    status: str = Field(pattern=r'^(joined|paid|not_qualified)$')
+    commission_paise: int | None = Field(default=None, ge=0, le=1000000000)
+
+
+@app.patch('/api/owner/asp/referrals/{referral_id}')
+def owner_asp_review(referral_id: int, data: AspReferralReview, request: Request):
+    actor, now = owner_session(request), int(time.time())
+    with db() as con:
+        row = con.execute('SELECT status,plan FROM asp_referrals WHERE id=?', (referral_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Referral not found.')
+        if data.status == 'paid':
+            if row[0] != 'joined':
+                raise HTTPException(409, 'Confirm the person joined before confirming a paid plan.')
+            if data.commission_paise is None:
+                raise HTTPException(400, 'Set the confirmed commission amount first.')
+            commission = data.commission_paise
+        else:
+            commission = 0
+        con.execute('UPDATE asp_referrals SET status=?,commission_paise=?,updated_at=?,updated_by=? WHERE id=?',
+                    (data.status, commission, now, actor, referral_id))
+        audit(con, actor, 'asp_referral_reviewed', f'asp-referral:{referral_id}',
+              {'from': row[0], 'to': data.status, 'commission_paise': commission}, client_ip(request))
+    return {'message': 'Referral status updated.'}
 
 
 # ------------------------------------------------------------- owner: codes and orders

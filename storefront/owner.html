@@ -65,6 +65,7 @@
     .sw[aria-checked=true]{background:#8be9ff33;border-color:var(--cyan)}.sw[aria-checked=true]::after{transform:translateX(18px);background:var(--cyan)}
     .sw:hover{border-color:var(--cyan)}
     .send-grid{display:grid;grid-template-columns:300px minmax(0,1fr);gap:24px;align-items:start}
+    .asp-settings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end}
     .send-side{display:grid;gap:12px;align-content:start;justify-items:start}.send-side .btn{width:100%}.send-side p{margin:0}
     .fld{display:grid;gap:6px;width:100%;color:var(--muted);font-size:13px;font-weight:600}.fld select{width:100%}
     .stat{display:flex;align-items:baseline;gap:8px}.stat-n{font:700 32px/1 Manrope,"Segoe UI",sans-serif;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
@@ -90,7 +91,8 @@
     .every{margin-top:20px;border-top:1px solid var(--line);padding-top:14px}.every summary{cursor:pointer;color:var(--muted);font-weight:600;font-size:13.5px}.every[open] summary{margin-bottom:10px}
     #confirm-dialog .reach{font:700 20px/1.3 Manrope,"Segoe UI",sans-serif;letter-spacing:-.01em;padding:12px 14px;border:1px solid var(--line-strong);border-radius:12px;background:var(--panel2)}
     #confirm-dialog .row{justify-content:flex-end}
-    @media(max-width:860px){.send-grid{grid-template-columns:1fr}.logt .c-day{width:88px}.logt .c-num,.logt .c-num2{width:64px}.logt th,.logt td{padding:9px 8px}}
+    @media(max-width:860px){.send-grid{grid-template-columns:1fr}.asp-settings{grid-template-columns:repeat(2,minmax(0,1fr))}.logt .c-day{width:88px}.logt .c-num,.logt .c-num2{width:64px}.logt th,.logt td{padding:9px 8px}}
+    @media(max-width:520px){.asp-settings{grid-template-columns:1fr}.asp-settings .btn{width:100%}}
     .code{font:500 16px "DM Mono",monospace;letter-spacing:.06em;color:var(--cyan)}
     .who{color:var(--text);font-weight:600}
     .notice{min-height:22px;margin-top:12px;color:var(--warn)}
@@ -136,6 +138,7 @@
       <button role="tab" data-tab="accounts" aria-selected="false">Accounts</button>
       <button role="tab" data-tab="installs" aria-selected="false">Installations</button>
       <button role="tab" data-tab="reviews" aria-selected="false">Reviews</button>
+      <button role="tab" data-tab="asp" aria-selected="false">ASP partner</button>
       <button role="tab" data-tab="emails" aria-selected="false">Emails</button>
       <button role="tab" data-tab="ai" aria-selected="false">AI</button>
       <button role="tab" data-tab="calls" aria-selected="false">Calls</button>
@@ -182,6 +185,26 @@
     </section>
 
     <section class="panel" data-panel="reviews" hidden><div class="list" id="review-list"></div></section>
+
+    <section class="panel" data-panel="asp" hidden>
+      <div class="ehead"><div><h2>ASP partner · Lavith</h2><p class="meta">Private partner targets, referral review, and confirmed commission. Only available in this Owner dashboard.</p></div><button class="btn secondary" id="asp-refresh" type="button">Refresh</button></div>
+      <div class="stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:18px 0">
+        <article class="panel" style="margin:0"><span class="meta">Verified joins</span><div class="stat-n" id="asp-joined">0</div></article>
+        <article class="panel" style="margin:0"><span class="meta">Confirmed income</span><div class="stat-n" id="asp-income">₹0</div></article>
+        <article class="panel" style="margin:0"><span class="meta">Pending review</span><div class="stat-n" id="asp-pending">0</div></article>
+      </div>
+      <h3>Monthly targets and commission</h3>
+      <form class="asp-settings" id="asp-target-form">
+        <label class="fld">Verified join target<input id="asp-join-target" type="number" min="0" max="100000" required></label>
+        <label class="fld">Income target (₹)<input id="asp-income-target" type="number" min="0" max="100000000" step="1" required></label>
+        <label class="fld">Basic commission (₹)<input id="asp-basic-commission" type="number" min="0" max="10000000" step="1" required></label>
+        <label class="fld">Pro commission (₹)<input id="asp-pro-commission" type="number" min="0" max="10000000" step="1" required></label>
+        <button class="btn" type="submit">Save monthly settings</button>
+      </form>
+      <h3 style="margin-top:24px">Review referrals</h3>
+      <p class="meta">Confirm a real join first. Confirm a paid plan only after payment is verified. Email follow-up remains on Lavith’s portal and requires the person’s contact consent.</p>
+      <div class="scroll"><table><thead><tr><th>Person</th><th>Email</th><th>Plan</th><th>Status</th><th>Contact permission</th><th>Commission</th><th>Review</th></tr></thead><tbody id="asp-referrals"></tbody></table></div>
+    </section>
 
     <section class="panel" data-panel="emails" hidden>
       <div class="ehead"><div><h2>Emails</h2><p class="meta" id="email-config"></p></div><button class="btn secondary" id="email-new" type="button">Write an email</button></div>
@@ -373,9 +396,60 @@ function selectTab(tab) {
   document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
   document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== tab);
   notice('');
-  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, emails: loadEmailsTab, lock: loadLock, audit: loadAudit, ai: loadAi, calls: loadCalls})[tab]();
+  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, asp: loadAsp, emails: loadEmailsTab, lock: loadLock, audit: loadAudit, ai: loadAi, calls: loadCalls})[tab]();
 }
 document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.onclick = () => selectTab(t.dataset.tab));
+
+// --------------------------------------------------------------- ASP partner
+const aspMoney = paise => '₹' + (Number(paise || 0) / 100).toLocaleString('en-IN', {maximumFractionDigits: 0});
+async function loadAsp() {
+  try {
+    const data = await api('/api/owner/asp/dashboard');
+    $('asp-joined').textContent = data.joined;
+    $('asp-income').textContent = aspMoney(data.income_paise);
+    $('asp-pending').textContent = data.pending;
+    $('asp-join-target').value = data.settings.join_target;
+    $('asp-income-target').value = Math.round(data.settings.income_target_paise / 100);
+    $('asp-basic-commission').value = Math.round(data.settings.basic_commission_paise / 100);
+    $('asp-pro-commission').value = Math.round(data.settings.pro_commission_paise / 100);
+    const body = $('asp-referrals'); body.replaceChildren();
+    if (!data.referrals.length) { const row = body.insertRow(); const cell = row.insertCell(); cell.colSpan = 7; cell.className = 'meta'; cell.textContent = 'No referrals have been submitted yet.'; return; }
+    for (const referral of data.referrals) {
+      const row = body.insertRow(); row.dataset.id = referral.id; row.dataset.plan = referral.plan;
+      for (const value of [referral.name, referral.email, referral.plan_name, referral.status,
+        referral.contact_ok ? 'Consent recorded' : 'No contact consent']) row.insertCell().textContent = value;
+      const commission = row.insertCell(); commission.textContent = referral.status === 'paid' ? aspMoney(referral.commission_paise) : '—';
+      const actions = row.insertCell(); actions.className = 'row';
+      if (referral.status === 'pending') {
+        actions.append(button('Confirm joined', '', () => reviewAsp(referral.id, 'joined')),
+          button('Decline', 'secondary', () => reviewAsp(referral.id, 'not_qualified')));
+      } else if (referral.status === 'joined') {
+        const amount = el('input'); amount.type = 'number'; amount.min = '0'; amount.max = '10000000'; amount.step = '1';
+        amount.placeholder = 'Commission ₹'; amount.setAttribute('aria-label', 'Confirmed commission in rupees'); amount.style.width = '145px';
+        const save = button('Confirm paid', '', () => amount.value === '' ? notice('Enter the verified commission amount first.') : reviewAsp(referral.id, 'paid', Math.round(Number(amount.value) * 100)));
+        actions.append(amount, save);
+      }
+    }
+  } catch (error) { notice(error.message); }
+}
+async function reviewAsp(id, status, commission_paise = null) {
+  if (status === 'paid' && (!Number.isFinite(commission_paise) || commission_paise < 0)) return notice('Enter the verified commission amount first.');
+  await api(`/api/owner/asp/referrals/${id}`, 'PATCH', {status, commission_paise});
+  notice(status === 'paid' ? 'Paid plan and commission confirmed.' : status === 'joined' ? 'Join confirmed.' : 'Referral declined.');
+  await loadAsp();
+}
+$('asp-refresh').onclick = loadAsp;
+$('asp-target-form').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    await api('/api/owner/asp/settings', 'PUT', {
+      join_target: Number($('asp-join-target').value), income_target_paise: Number($('asp-income-target').value) * 100,
+      basic_commission_paise: Number($('asp-basic-commission').value) * 100,
+      pro_commission_paise: Number($('asp-pro-commission').value) * 100
+    });
+    notice('ASP monthly targets and commission settings saved.'); await loadAsp();
+  } catch (error) { notice(error.message); }
+};
 
 // ---------------------------------------------------------------- codes & orders
 async function loadCodes(quiet) {
