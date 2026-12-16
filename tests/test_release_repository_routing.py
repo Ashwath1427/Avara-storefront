@@ -109,10 +109,10 @@ class ReleaseRepositoryRoutingTests(unittest.TestCase):
             server._parts_ready_cache.clear()
             server._parts_ready_cache.update(old)
 
-    def test_manifest_overrides_windows_only(self):
+    def test_manifest_serves_installers_from_private_releases_repo_only(self):
         with open(server.ROOT / "universal-installers.json", encoding="utf-8") as manifest_file:
             platforms = json.load(manifest_file)["platforms"]
-        self.assertEqual(platforms["windows"]["github"]["repo"], "Ashwath1427/Avara-storefront")
+        self.assertNotIn("repo", platforms["windows"]["github"])
         self.assertNotIn("repo", platforms["mac-arm64"]["github"])
 
 

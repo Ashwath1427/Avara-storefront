@@ -32,8 +32,7 @@
       ],
       "github": {
         "tag": "v1.3.3",
-        "asset": "AVARA-1.3.3-windows-setup.exe",
-        "repo": "Ashwath1427/Avara-storefront"
+        "asset": "AVARA-1.3.3-windows-setup.exe"
       },
       "requirement": "Windows 10 or 11 (64-bit)",
       "edition": "customer",
@@ -44,50 +43,51 @@
       "signature": "o4Zts1NLW6U1im0l9crQsTYhD93f0jm0yzfUw7dF8uzKz3oUe-GYcA6mXtOqwTkc_twDug7NTg8ZI4sqH2ueDA"
     },
     "mac-arm64": {
+      "platform": "mac-arm64",
       "enabled": true,
-      "version": "1.2.8",
-      "filename": "AVARA-1.2.8-mac-arm64.dmg",
-      "size": 233368091,
-      "sha256": "09e36142565f2bb617f5493e1dd66f96976b77e1b2595ab9e0b0397291e2c9c8",
+      "version": "1.3.3",
+      "filename": "AVARA-1.3.3-mac-arm64.dmg",
+      "size": 237765400,
+      "sha256": "6992bbb5d27c720516597f7a9ac751b545088c34366a4f8959501de16c2e6a3c",
       "parts": [
         {
-          "name": "AVARA-1.2.8-mac-arm64.dmg.part01",
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part01",
           "size": 41943040,
-          "sha256": "788f27f81f10416d44aba8d0b9f252d1a04571ca043b14f8639c49ff01434ccd"
+          "sha256": "6beff8d86252341175e4d1a70f3c87fd5b483ba65caac80f4e9bb0dd1b5a6b81"
         },
         {
-          "name": "AVARA-1.2.8-mac-arm64.dmg.part02",
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part02",
           "size": 41943040,
-          "sha256": "0df1dffd2566bed506546ab7472de21d4b26caede2486ea3802e2620dfedcc58"
+          "sha256": "47467d20b1fc0b64e140b7dd8f24416eec6b1ef7b0cd462ef7c047e7f9883a59"
         },
         {
-          "name": "AVARA-1.2.8-mac-arm64.dmg.part03",
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part03",
           "size": 41943040,
-          "sha256": "9a5265b5e4f04d7422a61a5f165b6bb3cc04119fef9fc9d45a3f62b2b5040d0d"
+          "sha256": "fba4d33fcae7f4fb0e6dcf83d09260c3d0e9ee359cd287364cfed8819cc8e298"
         },
         {
-          "name": "AVARA-1.2.8-mac-arm64.dmg.part04",
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part04",
           "size": 41943040,
-          "sha256": "a96cc2639f275f0526c63eb9990d29f84c55ec761a9ab2fc4370148b535201a8"
+          "sha256": "82ff73c4075b0500bf06a90b77cba22beb414d62ec6f3e22cc7d10fedb4dc936"
         },
         {
-          "name": "AVARA-1.2.8-mac-arm64.dmg.part05",
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part05",
           "size": 41943040,
-          "sha256": "134878867c3a47f2fb318deabe0232cab069f0a8ff56b02b07f53af0f35d4eb9"
+          "sha256": "93ba7fec30bc0cec74a923f2749bd19c16cbb402433535a71eff3793297ed1be"
         },
         {
-          "name": "AVARA-1.2.8-mac-arm64.dmg.part06",
-          "size": 23652891,
-          "sha256": "b2b7749b880a8b4f165f25de9c5759498d3a5b6a00a895584dc3942a62c0b560"
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part06",
+          "size": 28050200,
+          "sha256": "2839017668f33cf962b35db3a6c5b366dce35ee2f4b1b620e9594cbed996c0d1"
         }
       ],
       "github": {
-        "tag": "v1.2.8",
-        "asset": "AVARA-1.2.8-mac-arm64.dmg"
+        "tag": "v1.3.3",
+        "asset": "AVARA-1.3.3-mac-arm64.dmg"
       },
       "requirement": "Apple Silicon, macOS 14 or later",
       "edition": "customer",
-      "signature": "qeESW3CnEBpn5ZoEI6aHk3GwlAnkc2Ita1ftj-DAsP49B43zd0deyfJlzkzGddAKeus7pdKWCUVwnNzj_GpABg"
+      "signature": "IEIBObmAfJV0IvBJOU5Wf5PlECNOzqJ1flU4OoOGLzIL3IlJwuFBQu3bd0xI9itRjKf_i_sEpwtdZ2PgEKdJBw"
     }
   },
   "notes": [
@@ -101,6 +101,6 @@
     "Backups are safer: one-click \"Back up now\" saves to Downloads, AVARA keeps its own automatic backups, and a restore always saves a safety copy first."
   ],
   "email": {
-    "intro": "AVARA 1.3.3 is out for Windows. If you use AVARA 1.2.9, update from inside the app. If you use an older Windows version, download the installer from the official website and install it manually. Apple silicon Mac remains on version 1.2.8."
+    "intro": "AVARA 1.3.3 is out for Windows. If you use AVARA 1.2.9, update from inside the app. If you use an older Windows version, download the installer from the official website and install it manually. AVARA 1.3.3 is also available for Apple silicon Macs."
   }
 }
