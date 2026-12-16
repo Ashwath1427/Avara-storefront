@@ -5,13 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#050a05">
 <link rel="icon" type="image/png" href="/site3d/avara-assets/avara-192.png">
-<title>AVARA | Desktop AI Assistant for Windows &amp; Mac</title>
-<meta name="description" content="Meet AVARA, a desktop AI assistant for Windows and Apple silicon Mac. Explore voice commands, files, reminders and Study Mode.">
+<title>AVARA | Personal Desktop AI Assistant for Windows &amp; Mac</title>
+<meta name="description" content="AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
 <meta property="og:title" content="AVARA — Your desktop. Your AI.">
 <meta property="og:description" content="Meet AVARA, a desktop AI assistant for Windows and Apple silicon Mac. Explore voice commands, files, reminders and Study Mode.">
 <meta property="og:type" content="website">
-<meta property="og:image" content="/site3d/social.jpg">
-<meta property="og:url" content="/">
+<meta property="og:image" content="https://avara-storefront.onrender.com/site3d/social.jpg">
+<meta property="og:url" content="https://avara-storefront.onrender.com/">
+<meta property="og:image:alt" content="AVARA desktop AI assistant">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="AVARA | Personal Desktop AI Assistant">
+<meta name="twitter:description" content="AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac.">
+<meta name="twitter:image" content="https://avara-storefront.onrender.com/site3d/social.jpg">
 <link rel="canonical" href="https://avara-storefront.onrender.com/">
 <meta name="google-site-verification" content="EJ07MIz7-MLJx7ISDg2V_h10CiAhQvd9xGqr5Kh5OQk" />
 <script>
@@ -23,11 +28,79 @@
   if (other || here.indexOf(location.hash) < 0) location.replace('/classic' + location.search + location.hash);
 })();
 </script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"AVARA","applicationCategory":"ProductivityApplication","operatingSystem":["Windows","macOS on Apple silicon"],"description":"A personal desktop AI assistant."}</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://avara-storefront.onrender.com/#organization",
+      "name": "AVARA",
+      "url": "https://avara-storefront.onrender.com/",
+      "logo": {
+        "@type": "ImageObject",
+        "url": "https://avara-storefront.onrender.com/site3d/avara-assets/avara-192.png"
+      }
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://avara-storefront.onrender.com/#website",
+      "url": "https://avara-storefront.onrender.com/",
+      "name": "AVARA",
+      "publisher": { "@id": "https://avara-storefront.onrender.com/#organization" },
+      "inLanguage": "en"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://avara-storefront.onrender.com/#software",
+      "name": "AVARA",
+      "url": "https://avara-storefront.onrender.com/",
+      "applicationCategory": "DesktopEnhancementApplication",
+      "operatingSystem": "Windows 10 or 11 (64-bit); macOS 14 or later on Apple silicon",
+      "description": "AVARA is a desktop AI assistant for Windows and Apple silicon Mac, with voice commands, screen assistance, desktop controls, planning, Study Mode, website creation and integrations.",
+      "publisher": { "@id": "https://avara-storefront.onrender.com/#organization" }
+    }
+  ]
+}
+</script>
   <script type="module" crossorigin src="/site3d/assets/index-D64QyxNS-free.js"></script>
   <link rel="stylesheet" crossorigin href="/site3d/assets/index-Ctt0pHIY.css">
+<style>#seo-fallback{font:16px/1.6 system-ui,sans-serif;color:#fbfdf8;background:#050a05;padding:2rem}#seo-fallback main{max-width:64rem;margin:auto}#seo-fallback a{color:inherit;margin:.25rem}#seo-fallback[hidden]{display:none}</style>
 </head>
 <body style="margin:0;background:#050a05;color:#fbfdf8">
 <div id="root"></div>
+<section id="seo-fallback" aria-label="About AVARA">
+  <main>
+    <h1>AVARA — Your desktop. Your AI.</h1>
+    <p>AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, understand your screen, control desktop apps, plan your day, study and create websites.</p>
+    <nav aria-label="AVARA information"><a href="/classic">Explore AVARA features and plans</a> · <a href="/setup.html">Setup guide</a> · <a href="/reviews.html">Community reviews</a> · <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a> · <a href="/download?platform=windows">Windows download</a></nav>
+  </main>
+</section>
+<script>
+(function () {
+  var root = document.getElementById('root');
+  var fallback = document.getElementById('seo-fallback');
+  if (!root || !fallback || !window.MutationObserver) return;
+  function hideWhenReady() {
+    var hasHero = Array.prototype.some.call(root.querySelectorAll('h1'), function (heading) {
+      var text = heading.textContent || '';
+      return /\bAVARA\b/i.test(text) && /desktop/i.test(text);
+    });
+    var hasDownload = Array.prototype.some.call(root.querySelectorAll('a[href]'), function (link) {
+      return /\/download(?:[?#]|$)/.test(link.getAttribute('href') || '');
+    });
+    var hasCoreSections = ['features', 'integrations', 'plans'].every(function (id) {
+      return !!root.querySelector('[id="' + id + '"]');
+    });
+    if (hasHero && hasDownload && hasCoreSections) {
+      fallback.hidden = true;
+      observer.disconnect();
+    }
+  }
+  var observer = new MutationObserver(hideWhenReady);
+  observer.observe(root, { childList: true, subtree: true, characterData: true });
+  hideWhenReady();
+})();
+</script>
 <noscript>Enable JavaScript for the interactive AVARA website, or open <a href="/classic">the standard site</a>. AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac.</noscript>
 </body></html>
