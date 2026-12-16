@@ -6028,13 +6028,13 @@ def ai_chat_message(data: AiChatRequest, request: Request):
     if account[1] == 'soon':
         raise HTTPException(403, ai_chat.COMING_SOON)
     if account[2] == 0:
-        raise HTTPException(402, 'AVARA AI is not included with AVARA Free. Use your own API key or choose the Plus or Pro plan.')
+        raise HTTPException(402, 'AVARA AI needs an active AVARA plan. Open AVARA and choose AVARA Free or another plan.')
     rate_limit(f'ai-account:{account[0]}', 120, 600)
-    if account[1] == 'free_week':  # all free weeks together: made-up new accounts cannot drain the AI
+    if account[1] in ('free', 'free_week'):  # all free users together: made-up new accounts cannot drain the AI
         try:
             rate_limit('ai-free-all', ai_chat.free_daily(), 86400)
         except HTTPException:
-            raise HTTPException(503, 'Free-week AVARA AI is used up for today. Try tomorrow, or use your own key.') from None
+            raise HTTPException(503, 'Free AVARA AI is used up for today. Try tomorrow, or use your own key.') from None
     job = {'prompt': data.prompt, 'system': data.system, 'json': data.json_reply, 'image': data.image, 'mime': data.mime, 'no_backup': data.no_backup,
            'max_tokens': min(data.max_tokens, ai_chat.WATCH_MAX_TOKENS) if watch else data.max_tokens}
     if ai_chat.too_big(job):

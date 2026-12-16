@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 
 logger = logging.getLogger('avara.ai')
 
-WEEKLY = {'free_week': 20, 'basic': 100, 'pro': 250, 'pro_trial': 250}   # messages a week; owners are unlimited
+WEEKLY = {'free': 15, 'free_week': 20, 'basic': 100, 'pro': 250, 'pro_trial': 250}   # messages a week; owners are unlimited
 CALLS_PER_MESSAGE = 8       # one message may need a few model calls (plan, tool, answer)
 WATCH_PER_MESSAGE = 40      # one Watch mode message covers this many checks (small, short ones)
 TASK_PER_MESSAGE = 16       # screen tasks: 8 steps, each one plan and one look at the screen
@@ -56,7 +56,7 @@ def keys() -> dict:
 
 
 def free_daily() -> int:
-    """Model calls a day for all free weeks together (AVARA_AI_FREE_DAILY)."""
+    """Model calls a day for all Free plans and free weeks together (AVARA_AI_FREE_DAILY)."""
     value = os.environ.get('AVARA_AI_FREE_DAILY', '').strip()
     return int(value) if value.isdigit() else 600
 
