@@ -249,7 +249,7 @@
       <div id="epanel-log" role="tabpanel" aria-labelledby="etab-log" data-epanel="log" hidden>
         <div class="log-tools">
           <div class="seg" role="group" aria-label="Period"><button type="button" class="chip" data-days="7" aria-pressed="false">7 days</button><button type="button" class="chip" data-days="30" aria-pressed="true">30 days</button><button type="button" class="chip" data-days="90" aria-pressed="false">90 days</button></div>
-          <input type="search" id="log-search" placeholder="Search by email name" aria-label="Search by email name" autocomplete="off">
+          <input type="search" id="log-search" placeholder="Search by email name or address" aria-label="Search by email name or address" autocomplete="off">
           <button class="btn secondary" id="emails-refresh" type="button">Refresh</button>
         </div>
         <table class="logt">
@@ -1090,7 +1090,7 @@ async function loadLog() {
 }
 function renderLog() {
   const query = $('log-search').value.trim().toLowerCase();
-  const rows = logRows.filter(g => !query || g.subject.toLowerCase().includes(query) || kindLabel(g.kind).toLowerCase().includes(query));
+  const rows = logRows.filter(g => !query || g.subject.toLowerCase().includes(query) || kindLabel(g.kind).toLowerCase().includes(query) || (g.to || []).some(t => t.email.toLowerCase().includes(query)));
   const body = $('email-summary'); body.textContent = '';
   let day = '';
   for (const g of rows.slice(0, logShown)) {
@@ -1098,6 +1098,15 @@ function renderLog() {
     const date = new Date(g.day + 'T00:00:00').toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short'});
     const name = el('td', 'ename'); name.title = g.subject;
     name.append(el('span', 'ename-s', g.subject), el('span', 'meta ename-k', kindLabel(g.kind)));
+    for (const t of g.to || []) {
+      const who = el('div', 'meta', 'To ' + t.email + (t.sent ? '' : ' (not sent)')); who.style.cssText = 'margin-top:6px;white-space:normal;overflow-wrap:anywhere';
+      name.append(who);
+      if (t.body) {
+        const d = el('details'), text = el('div', '', t.body);
+        text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;font-weight:400';
+        d.append(el('summary', 'meta', 'Read message'), text); name.append(d);
+      } else name.append(el('div', 'meta', 'Message text was not saved for this one.'));
+    }
     row.append(el('td', 'eday', g.day !== day ? date : ''), name, el('td', 'num' + (g.sent ? '' : ' zero'), String(g.sent)), el('td', 'num' + (g.not_sent ? ' warn' : ' zero'), String(g.not_sent)));
     day = g.day; body.append(row);
   }

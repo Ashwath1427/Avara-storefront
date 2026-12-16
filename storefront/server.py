@@ -298,6 +298,9 @@ def db():
         con.execute('ALTER TABLE entitlements ADD COLUMN source_referral_reward_id INTEGER')
     if 'referral_epoch' not in entitlement_columns:
         con.execute('ALTER TABLE entitlements ADD COLUMN referral_epoch INTEGER NOT NULL DEFAULT 0')
+    email_columns = {row[1] for row in con.execute('PRAGMA table_info(email_log)')}
+    if email_columns and 'body' not in email_columns:  # SQLite stores made before message text was kept
+        con.execute('ALTER TABLE email_log ADD COLUMN body TEXT')
     install_columns = {row[1] for row in con.execute('PRAGMA table_info(app_installations)')}
     for column, kind in (('usage_json', 'TEXT'), ('usage_at', 'INTEGER')):
         if column not in install_columns:  # SQLite stores made before the usage report
@@ -440,7 +443,7 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   bucket TEXT NOT NULL, window_start INTEGER NOT NULL, hits INTEGER NOT NULL, PRIMARY KEY(bucket, window_start));
 CREATE TABLE IF NOT EXISTS email_log (
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user_id INTEGER, to_email TEXT NOT NULL, kind TEXT NOT NULL,
-  subject TEXT NOT NULL, status TEXT NOT NULL, error TEXT, ref TEXT);
+  subject TEXT NOT NULL, status TEXT NOT NULL, error TEXT, ref TEXT, body TEXT);
 '''
 
 class Credentials(BaseModel):
@@ -2805,8 +2808,8 @@ def _deliver_customer_email(user_id, to_email, kind, subject, body, ref):
     try:
         with db() as con:
             if licensing_ready(con):
-                con.execute('INSERT INTO email_log(at,user_id,to_email,kind,subject,status,error,ref) VALUES (?,?,?,?,?,?,?,?)',
-                            (int(time.time()), user_id, to_email, kind, subject[:200], status, error, ref))
+                con.execute('INSERT INTO email_log(at,user_id,to_email,kind,subject,status,error,ref,body) VALUES (?,?,?,?,?,?,?,?,?)',
+                            (int(time.time()), user_id, to_email, kind, subject[:200], status, error, ref, (body or '')[:20000]))
     except Exception as exc:  # Logging must never break the request that triggered the email.
         logger.warning('Email log write failed (%s)', type(exc).__name__)
 
@@ -5823,12 +5826,14 @@ def _would_send(con, kind: str, now: int) -> int:
 
 
 def _email_log_summary(con, now: int, days: int = 30, limit: int = 80) -> list:
-    """What went out in the last `days` days, per day and email: how many sent / not sent. No addresses, no bodies."""
+    """What went out in the last `days` days, per day and email: how many sent / not sent, and (owner page only) to whom and with what text."""
     groups = {}
-    for at, kind, subject, status in con.execute(
-            'SELECT at, kind, subject, status FROM email_log WHERE at>? ORDER BY at DESC LIMIT 20000', (now - days * 86400,)):
+    for at, kind, subject, status, to_email, body in con.execute(
+            'SELECT at, kind, subject, status, to_email, body FROM email_log WHERE at>? ORDER BY at DESC LIMIT 20000', (now - days * 86400,)):
         key = (time.strftime('%Y-%m-%d', time.gmtime(int(at) + 19800)), kind, subject)  # India time
-        group = groups.setdefault(key, {'day': key[0], 'kind': kind, 'subject': subject, 'sent': 0, 'not_sent': 0, 'last': at})
+        group = groups.setdefault(key, {'day': key[0], 'kind': kind, 'subject': subject, 'sent': 0, 'not_sent': 0, 'last': at, 'to': []})
+        if len(group['to']) < 50:
+            group['to'].append({'email': to_email, 'sent': status == 'sent', 'body': body or ''})
         group['sent' if status == 'sent' else 'not_sent'] += 1
     return list(groups.values())[:limit]
 
