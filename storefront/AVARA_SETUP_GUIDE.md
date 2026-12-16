@@ -39,7 +39,7 @@ Say **"stop"** at any time to stop a task.
 
 ## Approval and subscriptions
 
-Monthly Basic is ₹150 and monthly Pro is ₹200. Six-month Basic is ₹1,000 and six-month Pro is ₹1,400. Plans last 30 or 180 days from approval; renewing early adds to the current expiry.
+Monthly Plus is ₹150 and monthly Pro is ₹200. Six-month Plus is ₹1,000 and six-month Pro is ₹1,400. Plans last 30 or 180 days from approval; renewing early adds to the current expiry.
 
 AVARA keeps a signed copy of its last plan check and works offline for up to 7 days (never past the plan's expiry), then needs to re-check online. The owner can pause, continue, renew, cancel, change or extend a plan. Existing customers who install the new version on the same computer and user keep their plan automatically.
 

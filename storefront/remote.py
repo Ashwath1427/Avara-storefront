@@ -131,7 +131,7 @@ def install(app, store):
         if len(token) != 64 or any(c not in '0123456789abcdef' for c in token):
             return await refused(websocket, 'Not an AVARA computer.')
         if not await asyncio.to_thread(pc_has_remote_access, token):
-            return await refused(websocket, 'Phone remote control requires an active Basic or Pro plan.')
+            return await refused(websocket, 'Phone remote control requires an active Plus or Pro plan.')
         await relay(websocket, store.licensing.installation_id(token), 'pc')
 
     @app.websocket('/api/v2/remote/phone')

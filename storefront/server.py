@@ -577,7 +577,7 @@ def activate_installation(order_id: int, data: ActivationApproval, request: Requ
             raise HTTPException(409, 'Only a paid and approved order can activate an installation.')
         plan = plan_slug(order[0])
         if edition not in {'BASIC', 'PRO'}:
-            raise HTTPException(409, 'Enter a valid Basic or Pro installation code.')
+            raise HTTPException(409, 'Enter a valid Plus or Pro installation code.')
         term_days = 180 if order[0].startswith(('AVARA 6-Month Plus', '6-Month Basic', '6-Month Pro')) else 30
         expires = int(time.time()) + term_days * 86400
         existing = con.execute(
@@ -689,7 +689,7 @@ def change_subscription(order_id: int, data: SubscriptionChange, request: Reques
             message = 'Installation cancelled. AVARA will lock at its next online license check.'
         elif data.action == 'change_plan':
             if not data.plan:
-                raise HTTPException(400, 'Choose Basic, Pro, or 6-Month Plus.')
+                raise HTTPException(400, 'Choose Plus, Pro, or 6-Month Plus.')
             entitlement = 'pro' if data.plan in {'pro', 'six_month_plus', 'six_month_pro'} else 'basic'
             display_plan = {
                 'basic': 'Basic — ₹150/month',
@@ -1443,8 +1443,8 @@ def moderate_review(review_id: int, data: ReviewModeration, request: Request):
 EARLY_ACCESS_PROGRAM_VERSION = '1.3.4'
 EARLY_ACCESS_PLANS = ('free', 'basic-monthly', 'pro-monthly', 'basic-six-month', 'pro-six-month', 'pro-trial')
 EARLY_ACCESS_PLAN_LABELS = {
-    'free': 'AVARA Free', 'basic-monthly': 'AVARA Basic', 'pro-monthly': 'AVARA Pro',
-    'basic-six-month': 'AVARA Basic · six months', 'pro-six-month': 'AVARA Pro · six months',
+    'free': 'AVARA Free', 'basic-monthly': 'AVARA Plus', 'pro-monthly': 'AVARA Pro',
+    'basic-six-month': 'AVARA Plus · six months', 'pro-six-month': 'AVARA Pro · six months',
     'pro-trial': 'AVARA Pro · seven-day trial',
 }
 
@@ -1717,7 +1717,7 @@ def referral_status_for_user(con, user_id: int, now: int, base_url: str = '') ->
             'reversed': counts.get('reversed', 0),
             'referred_accounts': con.execute('SELECT COUNT(*) FROM referral_attributions WHERE referrer_user_id=?',
                                              (user_id,)).fetchone()[0],
-            'reward_rule': 'One Basic month after a referred account’s first approved paid purchase. Free registrations and trials do not qualify.'}
+            'reward_rule': 'One Plus month after a referred account’s first approved paid purchase. Free registrations and trials do not qualify.'}
 
 
 @app.get('/api/account/referrals')
@@ -2132,7 +2132,7 @@ def current_reward_lock(con):
 
 def reward_receipt(row, email):
     return {'claim': {'code': row[0], 'created': row[1], 'account_email': email,
-                      'plan': 'AVARA Basic', 'duration': '1 month',
+                      'plan': 'AVARA Plus', 'duration': '1 month',
                       'status': 'Awaiting screenshot email and owner approval',
                       'contact_email': os.environ.get('AVARA_REWARD_EMAIL') or OWNER_CONTACT_EMAIL}}
 
@@ -3604,7 +3604,7 @@ def consume_feature(data: FeatureUseRequest, request: Request, response: Respons
             if not feature_tables_ready(con, ('account_free_usage','free_usage_imports')):
                 raise HTTPException(503, 'AVARA Free usage tracking is being prepared. Please try again shortly.')
             if feature in ('google_write','agent_mode','remote_control','avara_ai'):
-                raise HTTPException(403, 'This feature is not included with AVARA Free. Choose Basic or Pro to upgrade.')
+                raise HTTPException(403, 'This feature is not included with AVARA Free. Choose Plus or Pro to upgrade.')
             if not row[6] or email_unconfirmed(con, row[6]):
                 raise HTTPException(403, 'Sign in to your confirmed AVARA account to use Free.')
             period_start = _account_free_period(con, row[6], now)
@@ -3622,7 +3622,7 @@ def consume_feature(data: FeatureUseRequest, request: Request, response: Respons
         if feature == 'google_write' and tier != 'pro':
             raise HTTPException(403, 'Google Workspace changes require AVARA Pro.')
         if feature in ('agent_mode','remote_control') and plan_id == 'free_week':
-            raise HTTPException(403, 'This feature is not included with the Basic free week.')
+            raise HTTPException(403, 'This feature is not included with the Plus free week.')
         return {'ok': True, 'plan': plan_id, 'feature': feature}
 
 
@@ -3662,7 +3662,7 @@ def app_referrals_status(data: ReferralStatusRequest, request: Request, response
         rewards = con.execute('SELECT id,status,created,redeemed_at FROM referral_rewards WHERE referrer_user_id=? ORDER BY id DESC LIMIT 50',
                               (account[0],)).fetchall()
         status['rewards'] = [{'id': row[0], 'status': row[1], 'earned_at': row[2], 'redeemed_at': row[3],
-                              'description': 'One month of AVARA Basic'} for row in rewards]
+                              'description': 'One month of AVARA Plus'} for row in rewards]
         return status
 
 
@@ -3705,10 +3705,10 @@ def redeem_referral_reward(data: ReferralRedeemRequest, request: Request, respon
         if con.execute("SELECT 1 FROM entitlements e JOIN app_installations i ON i.id=e.installation_id WHERE i.user_id=? "
                        "AND e.tier='pro' AND (e.state='paused' OR (e.state='active' AND e.expires_at>?))",
                        (account[0], now)).fetchone():
-            raise HTTPException(409, 'Your current Pro access stays in place. You can redeem this Basic month after it ends.')
+            raise HTTPException(409, 'Your current Pro access stays in place. You can redeem this Plus month after it ends.')
         plan = plan_row(con, 'basic', active_only=False)
         if not plan:
-            raise HTTPException(503, 'Basic plan details are unavailable; the reward was not changed.')
+            raise HTTPException(503, 'Plus plan details are unavailable; the reward was not changed.')
         debt = max(0, int(con.execute('SELECT COALESCE(SUM(debt_delta),0) FROM referral_credit_ledger WHERE user_id=?', (account[0],)).fetchone()[0]))
         settled = min(FREE_MONTH_SECONDS, debt)
         duration = FREE_MONTH_SECONDS - settled
@@ -3807,7 +3807,7 @@ def _day(ts: int) -> str:
 
 
 def free_week_welcome_body(name: str, expires: int) -> str:
-    return (f"Hi {name or 'there'},\n\nYour free week of AVARA has started. You have AVARA Basic until {_day(expires)}.\n\n"
+    return (f"Hi {name or 'there'},\n\nYour free week of AVARA has started. You have AVARA Plus until {_day(expires)}.\n\n"
             "A few things to try:\n• Hold Right Alt (Right Option on Mac) and just say what you need\n"
             "• Drop a PDF, Word file or photo into the chat and ask \"summarise this\"\n"
             "• Say \"remind me to study at 7\" or \"plan my day\"\n\n"
@@ -3817,7 +3817,7 @@ def free_week_welcome_body(name: str, expires: int) -> str:
 
 def free_week_reminder_body(name: str, expires: int) -> str:
     return (f"Hi {name or 'there'},\n\nYour free week of AVARA ends on {_day(expires)}.\n\n"
-            "To keep using AVARA, open it and choose a plan (Basic from ₹150/month, or Pro for websites and "
+            "To keep using AVARA, open it and choose a plan (Plus from ₹150/month, or Pro for websites and "
             "presentations). Your chats, settings and reminders stay exactly as they are.\n\n"
             f"Questions? Just reply to this email.\n\n{OWNER_SIGNATURE}\nYour desktop. Your AI.")
 
@@ -3984,7 +3984,7 @@ def _asp_rows(con):
     rows = con.execute('SELECT id,name,email,plan,contact_ok,status,commission_paise,created_at '
                        'FROM asp_referrals ORDER BY created_at DESC,id DESC LIMIT 500').fetchall()
     return [{'id': int(r[0]), 'name': r[1], 'email': r[2], 'plan': r[3],
-             'plan_name': {'basic': 'Basic', 'pro': 'Pro', 'unsure': 'Not sure yet'}.get(r[3], r[3]),
+             'plan_name': {'basic': 'Plus', 'pro': 'Pro', 'unsure': 'Not sure yet'}.get(r[3], r[3]),
              'contact_ok': bool(r[4]), 'status': r[5], 'commission_paise': int(r[6]),
              'created': int(r[7]), 'created_label': time.strftime('%d %b %Y', time.gmtime(r[7]))} for r in rows]
 
@@ -6025,7 +6025,7 @@ def ai_chat_message(data: AiChatRequest, request: Request):
     if account[1] == 'soon':
         raise HTTPException(403, ai_chat.COMING_SOON)
     if account[2] == 0:
-        raise HTTPException(402, 'AVARA AI is not included with AVARA Free. Use your own API key or choose the Basic or Pro plan.')
+        raise HTTPException(402, 'AVARA AI is not included with AVARA Free. Use your own API key or choose the Plus or Pro plan.')
     rate_limit(f'ai-account:{account[0]}', 120, 600)
     if account[1] == 'free_week':  # all free weeks together: made-up new accounts cannot drain the AI
         try:

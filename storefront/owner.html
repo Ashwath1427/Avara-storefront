@@ -202,7 +202,7 @@
       <form class="asp-settings" id="asp-target-form">
         <label class="fld">Verified join target<input id="asp-join-target" type="number" min="0" max="100000" required></label>
         <label class="fld">Income target (₹)<input id="asp-income-target" type="number" min="0" max="100000000" step="1" required></label>
-        <label class="fld">Basic commission (₹)<input id="asp-basic-commission" type="number" min="0" max="10000000" step="1" required></label>
+        <label class="fld">Plus commission (₹)<input id="asp-basic-commission" type="number" min="0" max="10000000" step="1" required></label>
         <label class="fld">Pro commission (₹)<input id="asp-pro-commission" type="number" min="0" max="10000000" step="1" required></label>
         <button class="btn" type="submit">Save monthly settings</button>
       </form>
@@ -345,7 +345,7 @@
 </main><script>
 const $ = id => document.getElementById(id);
 let csrf = '', activeTab = 'codes', liveTimer = null, plans = [];
-const planNames = {basic: 'Basic', pro: 'Pro', six_month_basic: '6-Month Basic', six_month_pro: '6-Month Pro', owner: 'Owner'};
+const planNames = {basic: 'Plus', pro: 'Pro', six_month_basic: '6-Month Plus', six_month_pro: '6-Month Pro', owner: 'Owner'};
 const when = s => s ? new Date(s * 1000).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '—';
 const inr = v => '₹' + Number(v || 0).toLocaleString('en-IN');
 const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
@@ -663,7 +663,7 @@ async function loadInstalls() {
     for (const item of result.entitlements) list.append(renderInstall(item));
   } catch (error) { notice(error.message); }
 }
-// Usage: plan time left, then each Basic allowance (used / limit / left). Pro has no limits.
+// Usage: plan time left, then each Plus allowance (used / limit / left). Pro has no limits.
 function usageBar(label, detail, fraction) {
   const box = el('div'), top = el('div', 'u-top'), bar = el('div', 'u-bar'), fill = el('span');
   top.append(el('b', '', label), el('span', '', detail));
@@ -783,7 +783,7 @@ async function loadAi() {
       + ' · Groq key ' + (result.keys.groq ? 'set' : 'MISSING') + ' · Gemini backup ' + (result.keys.gemini ? 'on' : 'off')
       + (result.ready ? '' : ' · database tables not added yet')
       + ' · this week: ' + result.messages + ' messages, ' + result.calls + ' model calls · limits: free week '
-      + result.limits.free_week + ', Basic ' + result.limits.basic + ', Pro ' + result.limits.pro;
+      + result.limits.free_week + ', Plus ' + result.limits.basic + ', Pro ' + result.limits.pro;
     const computers = $('ai-computers'); computers.textContent = '';
     for (const row of result.computers) {
       const tr = document.createElement('tr');
@@ -820,7 +820,7 @@ async function loadCalls() {
       + ' · calls Groq key ' + set(r.groq) + ' · Gemini backup ' + (r.gemini ? 'on' : 'off') + ' · push keys ' + set(r.push)
       + ' · Android app ' + (r.android ? 'on' : 'off (AVARA_FCM_SERVICE_ACCOUNT)') + ' · scheduler secret ' + set(r.scheduler) + (r.ready ? '' : ' · database tables not added yet')
       + ' · ' + r.phones + ' phones connected, ' + r.waiting + ' calls waiting · a month: free week ' + r.limits.free_week
-      + ', Basic ' + r.limits.basic + ', Pro ' + r.limits.pro;
+      + ', Plus ' + r.limits.basic + ', Pro ' + r.limits.pro;
     const body = $('calls-body'); body.textContent = '';
     for (const d of r.days) {
       const tr = el('tr');
