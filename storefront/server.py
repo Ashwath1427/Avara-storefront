@@ -4061,11 +4061,41 @@ def asp_email_referral(referral_id: int, data: AspReferralEmail, request: Reques
         subject, message = data.subject.strip(), data.message.strip()
         if not subject or not message:
             raise HTTPException(400, 'Add an email subject and message.')
-        audit(con, actor, 'asp_referral_email_requested', f'asp-referral:{referral_id}', {'subject': subject[:120]}, client_ip(request))
+        if licensing_ready(con):  # not audit(): that cuts detail at 2,000 characters and the message can be 3,000
+            con.execute('INSERT INTO audit_log(at,actor,action,target,detail,ip) VALUES (?,?,?,?,?,?)',
+                        (int(time.time()), actor[:80], 'asp_referral_email_requested', f'asp-referral:{referral_id}',
+                         json.dumps({'subject': subject, 'message': message}), client_ip(request)))
     queued = queue_customer_email(background_tasks, contact, 'asp_message', subject=subject,
                                   body=f"Hello {contact[1] or ''},\n\n{message}\n\nAVARA", ref=f'asp-referral:{referral_id}')
     return {'queued': bool(queued), 'message': 'Email queued; delivery status is recorded in the Owner email log.' if email_transport()
             else 'Email recorded, but sending is not configured on this local preview.'}
+
+
+@app.get('/api/asp/emails')
+def asp_sent_emails(request: Request, response: Response):
+    """What the partner sent to their referrals, newest first. Messages from before this was added have no text."""
+    asp_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    with db() as con:
+        if not licensing_ready(con):
+            return {'emails': []}
+        asked = con.execute("SELECT a.at, a.target, a.detail, r.name, r.email FROM audit_log a "
+                            "JOIN asp_referrals r ON a.target = 'asp-referral:' || r.id "
+                            "WHERE a.action='asp_referral_email_requested' ORDER BY a.id").fetchall()
+        results = [list(row) for row in con.execute(
+            "SELECT at, ref, status FROM email_log WHERE kind='asp_message' ORDER BY id").fetchall()]
+    emails = []
+    for at, target, detail, name, email in asked:
+        try:
+            saved = json.loads(detail or '{}')
+        except ValueError:
+            saved = {}
+        result = next((row for row in results if row[1] == target and row[0] >= at), None)
+        if result:
+            results.remove(result)  # each delivery result belongs to one request
+        emails.append({'at': at, 'name': name, 'email': email, 'subject': saved.get('subject', ''),
+                       'message': saved.get('message'), 'status': result[2] if result else 'queued'})
+    return {'emails': emails[::-1][:200]}
 
 
 class AspTargetSettings(BaseModel):
