@@ -26,6 +26,7 @@ from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 try:  # Imported as storefront.server in tests, as server on Render.
@@ -1147,7 +1148,15 @@ def home(request: Request):
     legacy_download = request.query_params.get('download', '')
     if legacy_download in PUBLIC_PLATFORMS:
         return download_entry(request, legacy_download)
+    return FileResponse(ROOT / 'site3d' / 'index.html', headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/classic')
+def classic_home():
     return HTMLResponse(_public_storefront_page('home'), headers={'Cache-Control': 'no-store'})
+
+
+app.mount('/site3d', StaticFiles(directory=ROOT / 'site3d'), name='site3d')
 
 
 def _account_download_url(platform: str | None) -> str:

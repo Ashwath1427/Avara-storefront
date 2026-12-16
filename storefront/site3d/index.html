@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#050a05">
+<link rel="icon" type="image/png" href="/site3d/avara-assets/avara-192.png">
+<title>AVARA | Desktop AI Assistant for Windows &amp; Mac</title>
+<meta name="description" content="Meet AVARA, a desktop AI assistant for Windows and Apple silicon Mac. Explore voice commands, files, reminders and Study Mode.">
+<meta property="og:title" content="AVARA — Your desktop. Your AI.">
+<meta property="og:description" content="Meet AVARA, a desktop AI assistant for Windows and Apple silicon Mac. Explore voice commands, files, reminders and Study Mode.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="/site3d/social.jpg">
+<meta property="og:url" content="/">
+<link rel="canonical" href="https://avara-storefront.onrender.com/">
+<meta name="google-site-verification" content="EJ07MIz7-MLJx7ISDg2V_h10CiAhQvd9xGqr5Kh5OQk" />
+<script>
+// Links made for the previous homepage (#pricing, ?next=...) keep working: they open it at /classic.
+(function go() {
+  if (!go.on) { go.on = 1; addEventListener('hashchange', go); }
+  var here = ['', '#home', '#main', '#meet', '#orbit', '#ask', '#workflows', '#platforms', '#phone', '#more', '#features', '#integrations', '#plans', '#finale'];
+  var other = Array.from(new URLSearchParams(location.search).keys()).some(function (k) { return !/^(intro$|utm_|fbclid$|gclid$)/.test(k); });
+  if (other || here.indexOf(location.hash) < 0) location.replace('/classic' + location.search + location.hash);
+})();
+</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"AVARA","applicationCategory":"ProductivityApplication","operatingSystem":["Windows","macOS on Apple silicon"],"description":"A personal desktop AI assistant."}</script>
+  <script type="module" crossorigin src="/site3d/assets/index-B_Q-AxyH.js"></script>
+  <link rel="stylesheet" crossorigin href="/site3d/assets/index-Ctt0pHIY.css">
+</head>
+<body style="margin:0;background:#050a05;color:#fbfdf8">
+<div id="root"></div>
+<noscript>Enable JavaScript for the interactive AVARA website, or open <a href="/classic">the standard site</a>. AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac.</noscript>
+</body></html>
