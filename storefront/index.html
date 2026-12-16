@@ -617,7 +617,7 @@ function showSession(name, confirm) {
   }
   if (!field('account-panel')) return;
   field('confirm-email-form').hidden = !(name && confirm);
-  field('download-retry').hidden = !(pendingDownload && !name);
+  if (field('download-retry')) field('download-retry').hidden = !(pendingDownload && !name);
   field('account-panel').hidden = Boolean(name);
   field('my-avara').hidden = !name;
   field('signed-in').hidden = !name;
