@@ -4841,7 +4841,10 @@ def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, reque
     kind = {'pause': 'paused', 'resume': 'resumed', 'cancel': 'cancelled', 'change_plan': 'plan_changed', 'extend': 'extended'}[data.action]
     emailed = queue_customer_email(background_tasks, contact, kind, {'plan': plan_name, 'expires': expires},
                                    ref=f'entitlement:{entitlement_id}')
-    if emailed:
+    if emailed and not switch_state(kind)['on']:
+        emailed = False
+        message += f' No email was sent: "{EMAIL_SWITCHES[kind][1]}" emails are switched off (Emails tab).'
+    elif emailed:
         message += ' The customer is being emailed.'
     return {'message': message, 'emailed': emailed}
 
