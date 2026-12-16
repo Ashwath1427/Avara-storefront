@@ -481,7 +481,7 @@ def install(app, store):
                 if not enabled():
                     raise HTTPException(503, OFF_MESSAGE)
                 if limit == 0:
-                    raise HTTPException(402, 'Calls come with the free week, Plus and Pro.')
+                    raise HTTPException(402, 'Calls come with the Pro trial, Plus and Pro.')
                 store.rate_limit(f'calls-pair:{inst}', 20, 3600)
                 code = ''.join(secrets.choice(CODE_LETTERS) for _ in range(8))
                 con.execute('DELETE FROM call_pairings WHERE installation_id=?', (inst,))
@@ -519,7 +519,7 @@ def install(app, store):
                 return {'enabled': enabled(), 'id': data.id, 'message': 'Time changed.'}
             if data.action == 'book':
                 if limit == 0:
-                    raise HTTPException(402, 'Calls come with the free week, Plus and Pro.')
+                    raise HTTPException(402, 'Calls come with the Pro trial, Plus and Pro.')
                 waiting = con.execute("SELECT COUNT(*) FROM calls WHERE installation_id=? AND status='booked'", (inst,)).fetchone()[0]
                 if waiting >= 20:
                     raise HTTPException(429, 'You already have 20 calls booked. Cancel one first.')
