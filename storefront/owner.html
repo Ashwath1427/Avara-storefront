@@ -278,18 +278,10 @@
     <section class="panel" data-panel="ai" hidden>
       <div class="row"><button class="btn secondary" id="ai-refresh" type="button">Refresh</button></div>
       <p id="ai-state" role="status"></p>
-      <h3>My computers (unlimited)</h3>
+      <h3>My computers</h3>
       <p>In AVARA open Settings › AI &amp; voice, copy the ID shown under AVARA AI, and add it here once per computer.</p>
       <div class="row"><input id="ai-computer-id" placeholder="ins_…" aria-label="Computer ID" maxlength="28"><input id="ai-computer-label" placeholder="Name, e.g. My laptop" aria-label="Computer name" maxlength="60"><button class="btn" id="ai-computer-add" type="button">Add my computer</button></div>
       <div class="scroll"><table><thead><tr><th>Name</th><th>Computer ID</th><th></th></tr></thead><tbody id="ai-computers"></tbody></table></div>
-      <h3>AI beta list</h3>
-      <p>While the beta is on, only these accounts and unlimited ones can use AVARA AI. They keep their plan's weekly limit.</p>
-      <div class="row"><input id="ai-beta-email" type="email" placeholder="Account email" aria-label="Account email for the beta" maxlength="254"><button class="btn" id="ai-beta-add" type="button">Add to beta</button></div>
-      <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Computers</th><th></th></tr></thead><tbody id="ai-beta"></tbody></table></div>
-      <h3>Unlimited accounts</h3>
-      <p>Only accounts listed here have no weekly limit. Check the number of computers before adding one.</p>
-      <div class="row"><input id="ai-unlimited-email" type="email" placeholder="Account email" aria-label="Account email for unlimited" maxlength="254"><button class="btn" id="ai-unlimited-add" type="button">Give unlimited</button></div>
-      <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Computers</th><th></th></tr></thead><tbody id="ai-unlimited"></tbody></table></div>
       <h3>This week</h3>
       <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Messages</th><th>Model calls</th><th>Last used</th></tr></thead><tbody id="ai-body"></tbody></table></div>
     </section>
@@ -799,15 +791,6 @@ async function loadAi() {
       const td = el('td', ''); td.append(button('Remove', 'secondary', () => setAiComputer(row.id, '', false))); tr.append(td);
       computers.append(tr);
     }
-    for (const list of ['beta', 'unlimited']) {
-      const rows = $('ai-' + list); rows.textContent = '';
-      for (const row of result[list]) {
-        const tr = document.createElement('tr');
-        for (const value of [row.name, row.email, row.computers]) tr.append(el('td', '', String(value)));
-        const td = el('td', ''); td.append(button('Remove', 'secondary', () => setAiList(list, row.email, false))); tr.append(td);
-        rows.append(tr);
-      }
-    }
     const body = $('ai-body'); body.textContent = '';
     for (const row of result.accounts) {
       const tr = document.createElement('tr');
@@ -818,15 +801,6 @@ async function loadAi() {
     }
   } catch (error) { notice(error.message); }
 }
-async function setAiList(list, email, add) {
-  const result = await api('/api/owner/ai/list', 'POST', {email, list, add});
-  await loadAi();
-  notice(result.message);
-}
-for (const list of ['beta', 'unlimited']) $('ai-' + list + '-add').onclick = async () => {
-  const input = $('ai-' + list + '-email');
-  try { await setAiList(list, input.value.trim(), true); input.value = ''; } catch (error) { notice(error.message); }
-};
 async function setAiComputer(installation_id, label, add) {
   const result = await api('/api/owner/ai/computer', 'POST', {installation_id, label, add});
   await loadAi();
