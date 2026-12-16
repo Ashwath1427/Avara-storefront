@@ -5,29 +5,29 @@
 <meta name="theme-color" content="#000000">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}[hidden]{display:none!important}
-body{min-height:100dvh;display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px 22px;color:#f2f2f7;
- font:16px/1.5 system-ui,"Segoe UI",sans-serif;background:radial-gradient(520px 420px at 50% 12%,rgba(20,184,166,.30),transparent 65%) #05070a}
+body{min-height:100dvh;display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px 22px;color:#f5f6f3;
+ font:16px/1.5 system-ui,"Segoe UI",sans-serif;background:radial-gradient(520px 420px at 50% 12%,rgba(62,145,59,.30),transparent 65%) #060906}
 main{width:100%;max-width:420px;flex:1;display:flex;flex-direction:column;align-items:center}
-h1{font-size:24px;margin:6px 0}p{color:#a9a9b8;margin:6px 0}
-.orb{width:140px;height:140px;border-radius:50%;margin:26px 0 20px;background:radial-gradient(circle at 36% 32%,#ccfbf1,#2dd4bf 40%,#0f766e 72%,#042f2e);box-shadow:0 0 0 12px rgba(45,212,191,.10),0 0 60px rgba(45,212,191,.40)}
-.orb.talking{animation:pulse 1s ease-in-out infinite}.orb.hearing{box-shadow:0 0 0 18px rgba(45,212,191,.28),0 0 70px rgba(45,212,191,.6)}
+h1{font-size:24px;margin:6px 0}p{color:#b2b5ac;margin:6px 0}
+.orb{width:140px;height:140px;border-radius:50%;margin:26px 0 20px;background:radial-gradient(circle at 36% 32%,#e8f1d6,#92b44d 40%,#285e27 72%,#10240f);box-shadow:0 0 0 12px rgba(146,180,77,.10),0 0 60px rgba(146,180,77,.40)}
+.orb.talking{animation:pulse 1s ease-in-out infinite}.orb.hearing{box-shadow:0 0 0 18px rgba(146,180,77,.28),0 0 70px rgba(146,180,77,.6)}
 @keyframes pulse{50%{transform:scale(1.07)}}
 @media (prefers-reduced-motion:reduce){.orb.talking{animation:none}}
-button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:15px;cursor:pointer;color:#00201c;background:#2dd4bf}
-button.wide{width:100%;margin-top:12px}button.line{background:none;border:1px solid rgba(45,212,191,.45);color:#2dd4bf}
-input{width:100%;margin-top:12px;padding:14px;border-radius:12px;border:1px solid #33333d;background:#16161f;color:#fff;font:700 22px/1 ui-monospace,monospace;letter-spacing:.2em;text-align:center;text-transform:uppercase}
-.round{display:flex;gap:34px;margin-top:auto;padding-top:24px}.round div{font-size:13px;color:#a9a9b8}
-.round button{display:block;width:68px;height:68px;border-radius:50%;margin:0 auto 6px;background:#23232d;color:#fff;font-size:24px}
-.round button.green{background:#22c55e}.round button.red{background:#ef4444}.round button[aria-pressed="true"]{background:#f2f2f7;color:#000}
-.say{width:100%;text-align:left;background:rgba(255,255,255,.06);border-radius:14px;padding:11px 14px;margin-top:10px}.say.you{background:rgba(45,212,191,.14)}
+button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:15px;cursor:pointer;color:#0a1709;background:#92b44d}
+button.wide{width:100%;margin-top:12px}button.line{background:none;border:1px solid rgba(146,180,77,.45);color:#92b44d}
+input{width:100%;margin-top:12px;padding:14px;border-radius:12px;border:1px solid #353b35;background:#181d18;color:#fff;font:700 22px/1 ui-monospace,monospace;letter-spacing:.2em;text-align:center;text-transform:uppercase}
+.round{display:flex;gap:34px;margin-top:auto;padding-top:24px}.round div{font-size:13px;color:#b2b5ac}
+.round button{display:block;width:68px;height:68px;border-radius:50%;margin:0 auto 6px;background:#252b25;color:#fff;font-size:24px}
+.round button.green{background:#22c55e}.round button.red{background:#ef4444}.round button[aria-pressed="true"]{background:#f5f6f3;color:#000}
+.say{width:100%;text-align:left;background:rgba(255,255,255,.06);border-radius:14px;padding:11px 14px;margin-top:10px}.say.you{background:rgba(146,180,77,.14)}
 ul{list-style:none;width:100%;margin-top:10px}li{background:rgba(255,255,255,.05);border-radius:12px;padding:10px 14px;margin-top:8px;text-align:left}
 #note{color:#fcd34d;min-height:1.5em;margin-top:12px}
 #remote{width:100%}#screen{width:100%;border-radius:10px;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;min-height:120px;display:block}
 #remote .bar{display:flex;gap:8px;margin-top:10px}#remote .bar button{flex:1;padding:12px}#rstop{background:#ef4444;color:#fff}
-#keys{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}#keys button{flex:1 0 22%;padding:10px;background:#23232d;color:#fff}
+#keys{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}#keys button{flex:1 0 22%;padding:10px;background:#252b25;color:#fff}
 #rtext{font:16px system-ui;letter-spacing:0;text-transform:none;text-align:left}#hidden{padding:40px 10px;color:#fcd34d}
 #card{background:rgba(255,255,255,.08);border-radius:14px;padding:12px;margin-top:10px;text-align:left}#card .bar button{padding:10px}
-</style></head><body>
+</style><link rel="stylesheet" href="/site3d/theme.css?v=1"></head><body>
 <main>
  <section id="pair" hidden>
   <div class="orb"></div><h1>Connect your phone</h1>
