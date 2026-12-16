@@ -3754,6 +3754,8 @@ class FreeWeekRequest(BaseModel):
 def start_free_week(data: FreeWeekRequest, request: Request, response: Response, background_tasks: BackgroundTasks):
     """Seven days of Basic for a signed-in account that never had one, on a PC that never had one."""
     response.headers['Cache-Control'] = 'no-store'
+    if os.environ.get('AVARA_FREE_WEEK', '').strip() != '1':  # retired; people already on one keep it
+        raise HTTPException(410, 'The free week has ended. Use AVARA Free for life, or try AVARA Pro free for 7 days.')
     signing_key()
     ip, inst_id, now = client_ip(request), licensing.installation_id(data.token), int(time.time())
     rate_limit(f'trial-ip:{ip}', 10, 3600)
@@ -5400,9 +5402,9 @@ def setup_guide_email(platform: str, name: str, email: str, filename: str) -> tu
     """(subject, plain-text body) of the setup guide for 'windows' or 'mac'."""
     hello = f"Hi {name or 'there'},\n\n"
     try_first = '3 things to try first:\n' + ''.join(f'• {item}\n' for item in SETUP_TRY_FIRST) + '\n'
-    free_week = ('Sign in and start your free week\n'
+    free_week = ('Sign in and choose how to start\n'
                  f'• Sign in with this same account ({email}).\n'
-                 '• Press "Start my free week" to try AVARA Basic free for 7 days. No card needed.\n\n')
+                 '• Use AVARA Free for life with your own AI key, or try AVARA Pro free for 7 days. No card needed.\n\n')
     if platform == 'mac':
         return 'Setting up AVARA on your Mac (about 3 minutes)', (
             hello + 'Your AVARA download has started. AVARA for Mac needs an Apple Silicon Mac (M1 or newer) with '
