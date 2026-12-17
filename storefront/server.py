@@ -3004,10 +3004,10 @@ IST = timezone(timedelta(seconds=ai_chat.IST))
 
 
 def paid_limits(tier: str, six_month) -> dict:
-    """Six-month plans double screen actions; 6-Month Plus also doubles websites and presentations, as advertised."""
+    """Six-month plans double every allowance: screen actions, websites and presentations (Plus 10/10/10, Pro 20/20/20)."""
     limits = dict(USAGE_LIMITS.get(tier, {}))
     if six_month:
-        for key in ('website', 'presentation', 'screen') if tier == 'basic' else ('screen',):
+        for key in ('website', 'presentation', 'screen'):
             if key in limits:
                 limits[key] *= 2
     return limits
