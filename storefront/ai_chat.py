@@ -21,6 +21,7 @@ PER_MESSAGE = {'chat': CALLS_PER_MESSAGE, 'watch': WATCH_PER_MESSAGE, 'task': TA
 COMING_SOON = 'AVARA AI is coming soon – use your own key or offline for now.'
 WEEK = 7 * 86400
 _MONDAY = 4 * 86400         # 5 Jan 1970 was a Monday
+IST = 19800                 # India is UTC+5:30 all year: days and weeks start at midnight there
 
 
 def enabled() -> bool:
@@ -62,7 +63,7 @@ def free_daily() -> int:
 
 
 def week_start(now: int) -> int:
-    return now - (now - _MONDAY) % WEEK
+    return now - (now - _MONDAY + IST) % WEEK
 
 
 def _model(name: str, default: str) -> str:

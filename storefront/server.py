@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import urllib.parse
 import urllib.request
 from urllib.error import HTTPError
@@ -3000,8 +3000,35 @@ USAGE_LIMITS = {'basic': {'website': 5, 'presentation': 5, 'screen': 5},
 USAGE_WINDOWS = {'website': 'week', 'presentation': 'week', 'screen': 'day'}
 
 
+IST = timezone(timedelta(seconds=ai_chat.IST))
+
+
+def paid_limits(tier: str, six_month) -> dict:
+    """Six-month plans double screen actions; 6-Month Plus also doubles websites and presentations, as advertised."""
+    limits = dict(USAGE_LIMITS.get(tier, {}))
+    if six_month:
+        for key in ('website', 'presentation', 'screen') if tier == 'basic' else ('screen',):
+            if key in limits:
+                limits[key] *= 2
+    return limits
+
+
+def legacy_cutoff_passed() -> bool:
+    """Off unless AVARA_LEGACY_CUTOFF=YYYY-MM-DD is set (proposed: 2027-01-15, after the owner approves the notice)."""
+    day = os.getenv('AVARA_LEGACY_CUTOFF', '').strip()
+    if not day:
+        return False
+    try:
+        return time.time() >= datetime.fromisoformat(day).replace(tzinfo=IST).timestamp()
+    except ValueError:
+        logger.warning('AVARA_LEGACY_CUTOFF is not a date; older apps keep their terms.')
+        return False
+
+
 def app_134(con, inst_id: str | None = None, user_id: int | None = None) -> bool:
     """True when this computer (or any computer of this account) has reported AVARA 1.3.4 or newer."""
+    if legacy_cutoff_passed():
+        return True
     column, value = ('user_id', user_id) if user_id is not None else ('id', inst_id)
     for (version,) in con.execute(f'SELECT app_version FROM app_installations WHERE {column}=?', (value,)).fetchall():
         parts = re.findall(r'\d+', str(version or ''))[:3]
@@ -3012,8 +3039,8 @@ USAGE_LABELS = {'website': 'Websites', 'presentation': 'Presentations', 'screen'
 
 
 def _quota_period(tier: str, feature: str, now: int) -> int:
-    """Server UTC window key. Client clocks and installation resets cannot select it."""
-    day = datetime.fromtimestamp(now, timezone.utc)
+    """Server window key on India time. Client clocks and installation resets cannot select it."""
+    day = datetime.fromtimestamp(now, IST)
     if tier in ('basic', 'pro'):
         if feature == 'screen':
             return day.year * 10000 + day.month * 100 + day.day
@@ -3050,7 +3077,7 @@ def plan_usage(tier: str, six_month, usage_json, usage_at, plan_id: str = '', mo
     except ValueError:
         used = {}
     items = []
-    limits = FREE_FEATURE_LIMITS if plan_id == 'free' else USAGE_LIMITS.get(tier, {})
+    limits = FREE_FEATURE_LIMITS if plan_id == 'free' else paid_limits(tier, six_month)
     windows = FREE_WINDOWS if plan_id == 'free' else USAGE_WINDOWS
     if not modern:
         limits = LEGACY_FREE_LIMITS if plan_id == 'free' else dict.fromkeys(limits)
@@ -3787,7 +3814,7 @@ def consume_feature(data: FeatureUseRequest, request: Request, response: Respons
                                'WHERE account_free_usage.count<? RETURNING count',
                                (row[6], period_start, feature, limit)).fetchone()
             if not used:
-                reset = 'It resets on Monday (00:00 UTC).' if window == 'week' else 'It resets automatically next month.'
+                reset = 'It resets on Monday at midnight India time.' if window == 'week' else 'It resets automatically next month.'
                 raise HTTPException(429, f'Your AVARA Free allowance for {feature.replace("_", " ")} is used. {reset}')
             count = int(used[0])
             return {'ok': True, 'plan': 'free', 'feature': feature, 'used': count, 'limit': limit,
@@ -3797,7 +3824,7 @@ def consume_feature(data: FeatureUseRequest, request: Request, response: Respons
         if feature in ('agent_mode','remote_control') and plan_id == 'free_week':
             raise HTTPException(403, 'This feature is not included with the Plus free week.')
         if feature in FREE_FEATURE_LIMITS and app_134(con, inst_id):
-            limits = USAGE_LIMITS.get(tier, {})
+            limits = paid_limits(tier, row[2])
             if feature not in limits:
                 raise HTTPException(403, 'This feature is not included with the current plan.')
             if not feature_tables_ready(con, ('plan_feature_usage','plan_feature_usage_migrations')):
@@ -3832,7 +3859,7 @@ def paid_plan_usage(data: TokenRequest, request: Request, response: Response):
             raise HTTPException(503, 'Plan usage tracking is being prepared. Please try again shortly.')
         con.execute('BEGIN IMMEDIATE')
         now = int(time.time())
-        row = con.execute("SELECT e.plan_id,e.tier,i.user_id FROM entitlements e JOIN app_installations i "
+        row = con.execute("SELECT e.plan_id,e.tier,i.user_id,e.six_month FROM entitlements e JOIN app_installations i "
                           "ON i.id=e.installation_id WHERE e.installation_id=? AND e.state='active' AND e.starts_at<=? AND e.expires_at>?",
                           (inst_id, now, now)).fetchone()
         if not row or row[0] == 'free' or row[1] not in USAGE_LIMITS:
@@ -3843,7 +3870,7 @@ def paid_plan_usage(data: TokenRequest, request: Request, response: Response):
             raise HTTPException(403, 'Usage limits start with AVARA 1.3.4.')
         owner = f'user:{row[2]}'
         features = {}
-        for key, limit in USAGE_LIMITS[row[1]].items():
+        for key, limit in paid_limits(row[1], row[3]).items():
             period = _quota_period(row[1], key, now)
             _migrate_paid_month_counter(con, owner, key, row[1], now, period)
             used = con.execute('SELECT count FROM plan_feature_usage WHERE owner_key=? AND period=? AND feature=?',
@@ -6255,7 +6282,9 @@ def ai_account(con, inst_id: str, now: int):
 
 
 def ai_used(con, user_id: int, week: int) -> int:
-    return con.execute('SELECT COUNT(*) FROM ai_turns WHERE user_id=? AND week=?', (user_id, week)).fetchone()[0]
+    # Turns counted before weeks moved to India time are keyed 5h30m later; count them in the same week.
+    return con.execute('SELECT COUNT(*) FROM ai_turns WHERE user_id=? AND week IN (?,?)',
+                       (user_id, week, week + ai_chat.IST)).fetchone()[0]
 
 
 def ai_take(con, account, turn: str, per_message: int, now: int):
