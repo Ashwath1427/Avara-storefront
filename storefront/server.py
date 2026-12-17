@@ -1154,6 +1154,11 @@ def home(request: Request):
     return FileResponse(ROOT / 'site3d' / 'index.html', headers={'Cache-Control': 'no-store'})
 
 
+@app.get('/favicon.ico', include_in_schema=False)
+def favicon_ico():
+    return FileResponse(ROOT / 'site3d' / 'favicon.ico', media_type='image/x-icon', headers={'Cache-Control': 'public, max-age=86400'})
+
+
 @app.get('/classic')
 def classic_home():
     return HTMLResponse(_public_storefront_page('home'), headers={'Cache-Control': 'no-store'})
@@ -1252,7 +1257,7 @@ def page(page: str, request: Request):
             if email_unconfirmed(con, user_id):
                 return RedirectResponse(_account_download_url(platform or None), status_code=303, headers={'Cache-Control': 'no-store'})
         return HTMLResponse(_public_storefront_page('download-page'), headers={'Cache-Control': 'no-store'})
-    if page not in ('terms', 'privacy', 'setup', 'reviews'):
+    if page not in ('terms', 'privacy', 'setup', 'reviews', 'changelog'):
         raise HTTPException(404)
     return contact_page(page + '.html')
 
