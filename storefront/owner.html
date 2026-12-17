@@ -699,7 +699,7 @@ function usageBars(item) {
     grid.append(usageBar('Plan time', days + ' day' + (days === 1 ? '' : 's') + ' left', 1 - left / total));
   }
   for (const u of (item.usage && item.usage.items) || []) {
-    grid.append(u.limit === null ? usageBar(u.label, 'Unlimited on 1.3.3 · ' + {website: 10, presentation: 10, screen: 30}[u.feature] + ' a month from 1.3.4', 0)
+    grid.append(u.limit === null ? usageBar(u.label, 'Unlimited on 1.3.3 · limits start with 1.3.4', 0)
       : usageBar(u.label, u.used + ' of ' + u.limit + ' used · ' + u.left + ' left', u.limit ? u.used / u.limit : 1));
   }
   const reported = item.usage && item.usage.reported_at;
