@@ -1033,6 +1033,50 @@ def contact_page(name: str, media_type: str = 'text/html', **kwargs) -> Response
     return Response(text, media_type=media_type, **kwargs)
 
 
+def _with_chrome(response: Response) -> Response:
+    """Give a plain public page (terms, privacy, setup...) the same header and footer as the storefront pages.
+    The markup is read from index.html so there is one copy to maintain."""
+    shell = (ROOT / 'index.html').read_text(encoding='utf-8')
+    header = re.search(r'<header class="topbar">.*?</header>', shell, re.S)
+    footer = re.search(r'<footer>.*?</footer>', shell, re.S)
+    if not header or not footer:
+        return response
+    text = response.body.decode('utf-8')
+    text = text.replace('<body>', '<body class="has-chrome">' + header.group(0), 1)
+    text = text.replace('</body>', footer.group(0) + '</body>', 1)
+    return Response(text, media_type=response.media_type)
+
+
+_SITE = 'https://avara-storefront.onrender.com'
+# (canonical path, robots, title, description) for the pages cut from the shared storefront shell
+_PAGE_SEO = {
+    'home': ('/classic', None, 'AVARA plans and pricing | Desktop AI assistant for Windows and Mac',
+             'Compare AVARA Free, Plus, Pro and six-month plans, see what each includes, and download AVARA 1.3.3 for Windows or Apple Silicon Mac.'),
+    'account': ('/account.html', 'noindex, follow', None, None),
+    'early-access': ('/early-access.html', None, 'AVARA early access list | Get updates on what is next',
+                     'Join the AVARA early-access list for updates on what is coming next. Joining does not pay for a plan or start a trial.'),
+}
+
+
+def _apply_page_seo(markup: str, page_key: str) -> str:
+    seo = _PAGE_SEO.get(page_key)
+    if not seo:
+        return markup
+    path, robots, title, description = seo
+    markup = re.sub(r'<link rel="canonical" href="[^"]*">', f'<link rel="canonical" href="{_SITE}{path}">', markup, count=1)
+    extra = f'<meta property="og:site_name" content="AVARA"><meta property="og:type" content="website"><meta property="og:url" content="{_SITE}{path}">'
+    if title:
+        markup = re.sub(r'<title>.*?</title>', lambda _m: f'<title>{html.escape(title, quote=False)}</title>', markup, count=1, flags=re.S)
+        extra += f'<meta property="og:title" content="{html.escape(title)}">'
+    if description:
+        markup = re.sub(r'<meta name="description" content="[^"]*">', lambda _m: f'<meta name="description" content="{html.escape(description)}">', markup, count=1)
+        extra += f'<meta property="og:description" content="{html.escape(description)}">'
+    extra += f'<meta property="og:image" content="{_SITE}/site3d/avara-assets/avara-doomsday-512.png"><meta name="twitter:card" content="summary">'
+    if robots:
+        extra += f'<meta name="robots" content="{robots}">'
+    return markup.replace('</head>', extra + '</head>', 1)
+
+
 def _element_span_by_id(markup: str, tag: str, element_id: str):
     """Return the source span for a balanced HTML element, without a parser dependency."""
     opening = re.search(rf'<{tag}\b(?=[^>]*\bid=["\']{re.escape(element_id)}["\'])[^>]*>', markup, re.I)
@@ -1143,7 +1187,7 @@ def _public_storefront_page(page_key: str) -> str:
     route_titles = {'account': 'Account', 'early-access': 'Early Access', 'download-page': 'Download'}
     if page_key in route_titles:
         markup = re.sub(r'<title>.*?</title>', f'<title>AVARA | {route_titles[page_key]}</title>', markup, count=1, flags=re.I | re.S)
-    return markup
+    return _apply_page_seo(markup, page_key)
 
 
 @app.get('/')
@@ -1259,7 +1303,7 @@ def page(page: str, request: Request):
         return HTMLResponse(_public_storefront_page('download-page'), headers={'Cache-Control': 'no-store'})
     if page not in ('terms', 'privacy', 'setup', 'reviews', 'changelog'):
         raise HTTPException(404)
-    return contact_page(page + '.html')
+    return _with_chrome(contact_page(page + '.html'))
 
 
 # --- Google Drive Picker hand-back -------------------------------------------------------------

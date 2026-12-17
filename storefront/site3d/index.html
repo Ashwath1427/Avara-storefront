@@ -9,9 +9,9 @@
 <link rel="apple-touch-icon" href="/site3d/avara-assets/avara-doomsday-192.png">
 <link rel="preload" href="/site3d/assets/inter-latin-wght-normal-B-_oQOMI.woff2" as="font" type="font/woff2" crossorigin>
 <title>AVARA | Personal Desktop AI Assistant for Windows &amp; Mac</title>
-<meta name="description" content="AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
+<meta name="description" content="AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
 <meta property="og:title" content="AVARA — Your desktop. Your AI.">
-<meta property="og:description" content="AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
+<meta property="og:description" content="AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="AVARA">
 <meta property="og:image" content="https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png">
@@ -21,7 +21,7 @@
 <meta property="og:image:alt" content="AVARA Doomsday logo: a silver A with a small metallic mask">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="AVARA | Personal Desktop AI Assistant">
-<meta name="twitter:description" content="AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac.">
+<meta name="twitter:description" content="AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac.">
 <meta name="twitter:image" content="https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png">
 <meta name="twitter:image:alt" content="AVARA Doomsday logo">
 <link rel="canonical" href="https://avara-storefront.onrender.com/">
@@ -83,9 +83,9 @@
       "url": "https://avara-storefront.onrender.com/",
       "image": "https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png",
       "applicationCategory": "DesktopEnhancementApplication",
-      "operatingSystem": "Windows 10 or 11 (64-bit); macOS 14 or later on Apple silicon",
+      "operatingSystem": "Windows 10 or 11 (64-bit); macOS 14 or later on Apple Silicon",
       "softwareVersion": "1.3.3",
-      "description": "AVARA is a desktop AI assistant for Windows and Apple silicon Mac, with voice commands, screen assistance, desktop controls, planning, Study Mode, website creation and integrations.",
+      "description": "AVARA is a desktop AI assistant for Windows and Apple Silicon Mac, with voice commands, screen assistance, desktop controls, planning, Study Mode, website creation and integrations.",
       "downloadUrl": "https://avara-storefront.onrender.com/#download",
       "releaseNotes": "https://avara-storefront.onrender.com/changelog.html",
       "creator": {
@@ -189,6 +189,11 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
 .about-foot{border-top:1px solid #929a9626;padding-top:1.25rem;margin-top:1rem}
 @media (max-width:560px){.about-head{grid-template-columns:1fr;justify-items:start}#seo-fallback .logo{width:88px;height:88px}}
 @media (prefers-reduced-motion:reduce){#seo-fallback{transition:none}.avara-pills a{transition:none}}
+.plan-mini{list-style:none;margin:1.25rem auto 1.5rem;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.75rem;max-width:68rem;text-align:left}
+.plan-mini li{display:grid;gap:.2rem;padding:1rem 1.1rem;border:1px solid #929a9626;border-radius:16px;background:#0a100bb3}
+.plan-mini strong{font-weight:600}.plan-mini span{color:#cfe3a0;font-size:.95rem}.plan-mini small{color:#b9c3bb;font-size:.85rem;line-height:1.45}
+.experience>section:not(.create-story){isolation:isolate;position:relative}
+.experience>section:not(.create-story)+section::before{content:"";position:absolute;inset:0 0 auto 0;height:clamp(60px,9vw,140px);background:linear-gradient(#060c08d9,#060c0800);pointer-events:none;z-index:-1}
 /* Scroll fixes: the voice card must not be covered while it is being read; calmer section spacing; a nav bar that text cannot show through; one container width */
 .experience .voice-story{position:relative;top:auto}
 .experience{--space:clamp(64px,7.5vw,120px)}
@@ -208,7 +213,7 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
   <main>
     <img class="logo" src="/site3d/avara-assets/avara-doomsday-192.png" width="112" height="112" alt="AVARA logo" fetchpriority="high">
     <h1>AVARA — Your desktop. Your AI.</h1>
-    <p>AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, understand your screen, control desktop apps, plan your day, study and create websites.</p>
+    <p>AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, understand your screen, control desktop apps, plan your day, study and create websites.</p>
     <nav class="avara-pills" aria-label="AVARA information"><a class="primary" href="/download?platform=windows">Get AVARA for Windows</a><a href="/classic">Features and plans</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Community reviews</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
   </main>
 </section>
@@ -244,6 +249,10 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
   var root = document.getElementById('root');
   var fallback = document.getElementById('seo-fallback');
   if (!root || !fallback || !window.MutationObserver) return;
+  function placeAbout() {
+    var foot = root.querySelector('footer'), about = document.getElementById('avara-about');
+    if (foot && about && foot.parentNode && about.parentNode !== foot.parentNode) foot.parentNode.insertBefore(about, foot);
+  }
   function hideWhenReady() {
     var hasHero = Array.prototype.some.call(root.querySelectorAll('h1'), function (heading) {
       var text = heading.textContent || '';
@@ -252,19 +261,18 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
     var hasDownload = Array.prototype.some.call(root.querySelectorAll('a[href]'), function (link) {
       return /\/download(?:[?#]|$)/.test(link.getAttribute('href') || '');
     });
-    var hasCoreSections = ['features', 'integrations', 'plans'].every(function (id) {
+    var hasCoreSections = ['orbit', 'integrations', 'plans'].every(function (id) {
       return !!root.querySelector('[id="' + id + '"]');
     });
     if (hasHero && hasDownload && hasCoreSections) {
-      var foot = root.querySelector('footer'), about = document.getElementById('avara-about');
-      if (foot && about && foot.parentNode && about.parentNode !== foot.parentNode) foot.parentNode.insertBefore(about, foot);
+      placeAbout();
       document.documentElement.classList.add('ready');
       fallback.classList.add('is-done');
       setTimeout(function () { fallback.hidden = true; }, 260);
       observer.disconnect();
     }
   }
-  setTimeout(function () { document.documentElement.classList.add('ready'); }, 8000); // if the 3D page never mounts, still show the About section
+  setTimeout(function () { placeAbout(); document.documentElement.classList.add('ready'); }, 8000); // if the 3D page never mounts, still show the About section
   var observer = new MutationObserver(hideWhenReady);
   observer.observe(root, { childList: true, subtree: true, characterData: true });
   hideWhenReady();
@@ -273,7 +281,7 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
 <script>
 (function () {
   var expectedTitle = 'AVARA | Personal Desktop AI Assistant for Windows & Mac';
-  var expectedDescription = 'AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.';
+  var expectedDescription = 'AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.';
   function keepHomepageMetadata() {
     if (location.pathname !== '/') return;
     var title = document.querySelector('title');
@@ -315,5 +323,5 @@ if (matchMedia('(min-width: 901px) and (min-height: 701px)').matches && !matchMe
   addEventListener('load', function () { setTimeout(mark, 1200); });
 })();
 </script>
-<noscript>Enable JavaScript for the interactive AVARA website, or open <a href="/classic">the standard site</a>. AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac.</noscript>
+<noscript>Enable JavaScript for the interactive AVARA website, or open <a href="/classic">the standard site</a>. AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac.</noscript>
 </body></html>
