@@ -152,7 +152,7 @@ def test_inline_script_hashes_match_served_pages(isolated):
 
 def test_sent_emails_are_private_to_each_partner(isolated):
     a, b, _ = isolated
-    for client, partner in ((a, 'alpha'), (b, 'beta')):
+    for client, partner in ((a, 'alpha'), (b, 'bravo')):
         headers = login(client, partner)
         made = client.post('/api/asp/referrals', headers=headers,
                            json={'name': partner, 'email': f'{partner}@example.test', 'contact_ok': True})
@@ -161,4 +161,4 @@ def test_sent_emails_are_private_to_each_partner(isolated):
                            json={'subject': partner, 'message': 'private'})
         assert sent.status_code == 200, sent.text
     assert [m['subject'] for m in a.get('/api/asp/emails').json()['emails']] == ['alpha']
-    assert [m['subject'] for m in b.get('/api/asp/emails').json()['emails']] == ['beta']
+    assert [m['subject'] for m in b.get('/api/asp/emails').json()['emails']] == ['bravo']
