@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 import urllib.parse
 import urllib.request
 from urllib.error import HTTPError
@@ -30,12 +31,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 try:  # Imported as storefront.server in tests, as server on Render.
-    from . import ai_chat, calls, licensing, remote
+    from . import ai_chat, calls, licensing, remote, asp_security, csp
 except ImportError:
     import ai_chat
     import calls
     import licensing
     import remote
+    import asp_security
+    import csp
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = os.environ.get('AVARA_STORE_DB', str(ROOT / 'store.db'))
@@ -48,12 +51,10 @@ FREE_PLAN = {'id': 'free', 'name': 'AVARA Free', 'tier': 'basic', 'price_inr': 0
 PRO_TRIAL = {'id': 'pro_trial', 'name': 'Pro trial', 'tier': 'pro', 'price_inr': 0, 'term_days': 7,
              'six_month': False, 'sort': 91, 'legacy_label': 'AVARA Pro trial — 7 days'}
 FREE_MONTH_SECONDS = 30 * 86400
+# Free website, presentation and screen quotas reset on the account's license month.
 FREE_FEATURE_LIMITS = {'website': 3, 'presentation': 3, 'screen': 30}
 ASP_COOKIE = 'avara_asp_session'
 ASP_SESSION_SECONDS = 12 * 3600
-ASP_PASSWORD_SALT = secrets.token_bytes(16)
-ASP_PASSWORD_CONFIG = os.getenv('AVARA_ASP_PASSWORD', '')
-ASP_PASSWORD_DIGEST = hashlib.pbkdf2_hmac('sha256', ASP_PASSWORD_CONFIG.encode(), ASP_PASSWORD_SALT, 310_000) if len(ASP_PASSWORD_CONFIG) >= 8 else b''
 
 
 def database_failure_hint(exc):
@@ -168,15 +169,43 @@ SECURITY_HEADERS = {
     'Content-Security-Policy': "frame-ancestors 'none'",
     'Referrer-Policy': 'strict-origin-when-cross-origin',
 }
+CSP_REPORT_ONLY = csp.report_policy(ROOT)
 MAX_BODY_BYTES = 8 * 1024 * 1024  # the biggest real request is an AVARA AI picture, under 6 MB
 
 
 @app.middleware('http')
 async def security_headers(request: Request, call_next):
+    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and request.cookies:
+        origin = request.headers.get('origin')
+        site = request.headers.get('sec-fetch-site', '')
+        expected_scheme = 'https' if os.getenv('RENDER') == 'true' else request.url.scheme
+        expected = expected_scheme + '://' + request.url.netloc
+        if site == 'cross-site' or (origin is not None and origin != expected):
+            return JSONResponse({'detail': 'Cross-origin request refused.'}, 403, headers=SECURITY_HEADERS)
     response = await call_next(request)
     for name, value in SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
+    if response.headers.get('content-type', '').startswith('text/html'):
+        response.headers['Content-Security-Policy-Report-Only'] = CSP_REPORT_ONLY
     return response
+
+
+@app.post('/api/csp-report', include_in_schema=False)
+async def csp_report(request: Request):
+    # Reports can contain full URLs or source samples. Never log the raw payload.
+    rate_limit('csp-report:' + client_ip(request), 60, 600)
+    body = await request.body()
+    if len(body) > 16384:
+        raise HTTPException(413, 'Report too large.')
+    try:
+        report = json.loads(body).get('csp-report', {})
+        directive = str(report.get('effective-directive', 'unknown'))
+        if not re.fullmatch(r'[a-z-]{1,40}', directive):
+            directive = 'unknown'
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(400, 'Invalid report.') from None
+    logger.info('CSP report-only violation: %s', directive)
+    return Response(status_code=204)
 
 
 class BodyLimit:
@@ -293,6 +322,13 @@ def db():
         con.execute('ALTER TABLE orders ADD COLUMN deleted_at INTEGER')
     con.executescript(SQLITE_LICENSING_SCHEMA)
     con.executescript(ASP_SQLITE_SCHEMA)
+    asp_new = not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='asp_partners'").fetchone()
+    con.executescript(ASP_ISOLATION_SQLITE_SCHEMA)
+    if asp_new:
+        con.execute("INSERT INTO asp_partners(id,display_name,active) VALUES ('lavith','Lavith',0)")
+        con.execute("INSERT INTO asp_referral_owners SELECT id,'lavith' FROM asp_referrals")
+        con.execute("INSERT INTO asp_partner_settings SELECT 'lavith',month,join_target,income_target_paise,"
+                    "basic_commission_paise,pro_commission_paise,updated_at,updated_by FROM asp_month_settings")
     entitlement_columns = {row[1] for row in con.execute('PRAGMA table_info(entitlements)')}
     if 'source_referral_reward_id' not in entitlement_columns:
         con.execute('ALTER TABLE entitlements ADD COLUMN source_referral_reward_id INTEGER')
@@ -337,6 +373,24 @@ CREATE TABLE IF NOT EXISTS asp_referrals (
   updated_by TEXT NOT NULL DEFAULT 'lavith');
 CREATE INDEX IF NOT EXISTS asp_referrals_created_idx ON asp_referrals(created_at DESC);
 CREATE INDEX IF NOT EXISTS asp_referrals_status_idx ON asp_referrals(status,created_at);
+'''
+
+ASP_ISOLATION_SQLITE_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS asp_partners (
+ id TEXT PRIMARY KEY, display_name TEXT NOT NULL, password_hash TEXT, active INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS asp_partner_sessions (
+ token_hash TEXT PRIMARY KEY, partner_id TEXT NOT NULL REFERENCES asp_partners(id),
+ created INTEGER NOT NULL, expires INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS asp_partner_sessions_expiry_idx ON asp_partner_sessions(expires);
+CREATE TABLE IF NOT EXISTS asp_referral_owners (
+ referral_id INTEGER PRIMARY KEY REFERENCES asp_referrals(id),
+ partner_id TEXT NOT NULL REFERENCES asp_partners(id));
+CREATE INDEX IF NOT EXISTS asp_referral_owners_partner_idx ON asp_referral_owners(partner_id);
+CREATE TABLE IF NOT EXISTS asp_partner_settings (
+ partner_id TEXT NOT NULL REFERENCES asp_partners(id), month TEXT NOT NULL,
+ join_target INTEGER NOT NULL DEFAULT 0, income_target_paise INTEGER NOT NULL DEFAULT 0,
+ basic_commission_paise INTEGER NOT NULL DEFAULT 0, pro_commission_paise INTEGER NOT NULL DEFAULT 0,
+ updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL, PRIMARY KEY(partner_id,month));
 '''
 
 # Local/test schema. Production Postgres uses storefront/migrations/*.sql, which
@@ -413,9 +467,20 @@ CREATE TABLE IF NOT EXISTS account_free_usage (
   user_id INTEGER NOT NULL REFERENCES users(id), period_start INTEGER NOT NULL,
   feature TEXT NOT NULL CHECK(feature IN ('website','presentation','screen')),
   count INTEGER NOT NULL DEFAULT 0 CHECK(count>=0), PRIMARY KEY(user_id,period_start,feature));
+CREATE TABLE IF NOT EXISTS plan_feature_usage (
+  owner_key TEXT NOT NULL, period INTEGER NOT NULL, feature TEXT NOT NULL
+  CHECK(feature IN ('website','presentation','screen')), count INTEGER NOT NULL DEFAULT 0 CHECK(count>=0),
+  PRIMARY KEY(owner_key,period,feature));
+CREATE TABLE IF NOT EXISTS plan_feature_usage_migrations (
+  id INTEGER PRIMARY KEY CHECK(id=1), migrated_at INTEGER NOT NULL);
+INSERT OR IGNORE INTO plan_feature_usage_migrations(id,migrated_at)
+  VALUES (1,CAST(strftime('%s','now') AS INTEGER));
 CREATE TABLE IF NOT EXISTS free_usage_imports (
   installation_id TEXT NOT NULL, period_start INTEGER NOT NULL, feature TEXT NOT NULL,
   PRIMARY KEY(installation_id,period_start,feature));
+CREATE TABLE IF NOT EXISTS free_lifetime_migrations (
+  user_id INTEGER NOT NULL, feature TEXT NOT NULL CHECK(feature IN ('website','presentation')),
+  through_period INTEGER NOT NULL, PRIMARY KEY(user_id,feature));
 CREATE TABLE IF NOT EXISTS entitlement_history (
   id INTEGER PRIMARY KEY, entitlement_id INTEGER NOT NULL, at INTEGER NOT NULL,
   reason TEXT NOT NULL, snapshot TEXT NOT NULL);
@@ -1749,7 +1814,7 @@ def login(data: Credentials, background_tasks: BackgroundTasks, request: Request
         unconfirmed = email_unconfirmed(con, row[0])
     from fastapi.responses import JSONResponse
     response = JSONResponse({'message':'Signed in.', 'name': row[3], 'confirm': unconfirmed})
-    response.set_cookie('avara_store_session', token, httponly=True, secure=os.environ.get('AVARA_STORE_SECURE_COOKIE','1') == '1', samesite='strict', max_age=SESSION_SECONDS)
+    response.set_cookie('avara_store_session', token, httponly=True, secure=cookie_secure(), samesite='strict', max_age=SESSION_SECONDS)
     background_tasks.add_task(_sync_supabase_account, data.email.strip().lower(), row[3])
     return response
 
@@ -2361,7 +2426,7 @@ def offline_seconds() -> int:
 
 
 def cookie_secure() -> bool:
-    return os.environ.get('AVARA_STORE_SECURE_COOKIE', '1') == '1'
+    return os.getenv('RENDER') == 'true' or os.environ.get('AVARA_STORE_SECURE_COOKIE', '1') == '1'
 
 
 def plan_catalog(con=None):
@@ -2887,21 +2952,55 @@ class InstallationRegistration(BaseModel):
 
 USAGE_FEATURES = ('website', 'presentation', 'screen', 'google')
 GOOGLE_UNVERIFIED_LIMIT = 100
-USAGE_LIMITS = {'website': 3, 'presentation': 3, 'screen': 30}  # the app's Basic allowances (backend/activation.LIMITS)
+USAGE_LIMITS = {'basic': {'website': 5, 'presentation': 5, 'screen': 15},
+                'pro': {'website': 10, 'presentation': 10, 'screen': 30}}
+USAGE_WINDOWS = {'website': 'week', 'presentation': 'week', 'screen': 'month'}
 USAGE_LABELS = {'website': 'Websites', 'presentation': 'Presentations', 'screen': 'Screen tasks'}
 
 
-def plan_usage(tier: str, six_month, usage_json, usage_at) -> dict:
-    """Per feature: used, limit and left this license period (Pro: no limit). 'reported' is when the app last said."""
+def _quota_period(tier: str, feature: str, now: int) -> int:
+    """Server UTC window key. Client clocks and installation resets cannot select it."""
+    utc = time.gmtime(now)
+    if feature in ('website', 'presentation') and tier in ('basic', 'pro'):
+        iso = datetime.fromtimestamp(now, timezone.utc).isocalendar()
+        return iso.year * 100 + iso.week
+    return utc.tm_year * 12 + utc.tm_mon
+
+
+def _migrate_paid_month_counter(con, owner: str, feature: str, tier: str, now: int, week_period: int) -> None:
+    """Carry legacy server counts only in the cutover week, even on delayed first access."""
+    if feature not in ('website', 'presentation'):
+        return
+    row = con.execute('SELECT migrated_at FROM plan_feature_usage_migrations WHERE id=1').fetchone()
+    if not row:
+        raise HTTPException(503, 'Plan usage migration is incomplete.')
+    cutover = int(row[0])
+    if _quota_period(tier, feature, cutover) != week_period:
+        return
+    old_period = _quota_period(tier, 'screen', cutover)
+    merge = 'MAX' if isinstance(con, sqlite3.Connection) else 'GREATEST'
+    con.execute('INSERT INTO plan_feature_usage(owner_key,period,feature,count) '
+                'SELECT owner_key,?,feature,count FROM plan_feature_usage '
+                'WHERE owner_key=? AND period=? AND feature=? '
+                'ON CONFLICT(owner_key,period,feature) DO UPDATE SET '
+                f'count={merge}(plan_feature_usage.count,excluded.count) '
+                'WHERE plan_feature_usage.count<excluded.count',
+                (week_period, owner, old_period, feature))
+
+
+def plan_usage(tier: str, six_month, usage_json, usage_at, plan_id: str = '') -> dict:
+    """Per feature quota report. 'reported' is when the app last sent its local usage count."""
     try:
         used = json.loads(usage_json) if usage_json else {}
     except ValueError:
         used = {}
     items = []
-    for key in USAGE_LIMITS:  # the allowances only ("google" is a yes/no flag, counted on the Accounts tab)
+    limits = FREE_FEATURE_LIMITS if plan_id == 'free' else USAGE_LIMITS.get(tier, {})
+    for key in ('website', 'presentation', 'screen'):
         count = int(used.get(key, 0) or 0)
-        limit = None if tier == 'pro' else USAGE_LIMITS[key] * (2 if six_month else 1)
+        limit = limits.get(key, 0)
         items.append({'feature': key, 'label': USAGE_LABELS[key], 'used': count, 'limit': limit,
+                      'window': 'month' if plan_id == 'free' or key == 'screen' else USAGE_WINDOWS.get(key, 'month'),
                       'left': None if limit is None else max(0, limit - count)})
     return {'items': items, 'reported_at': usage_at}
 
@@ -3573,7 +3672,7 @@ def _free_usage_view(con, inst_id: str, now: int) -> dict:
     if not row:
         return {'plan': None, 'period_start': None, 'features': {}}
     account = _account_for_installation(con, inst_id)
-    if not account:
+    if not account or email_unconfirmed(con, account[0]):
         return {'plan': None, 'period_start': None, 'features': {}}
     period_start = _account_free_period(con, account[0], now)
     _import_free_usage(con, account[0])
@@ -3581,14 +3680,15 @@ def _free_usage_view(con, inst_id: str, now: int) -> dict:
     counts.update({feature: int(count) for feature, count in con.execute(
         'SELECT feature,count FROM account_free_usage WHERE user_id=? AND period_start=?', (account[0], period_start)).fetchall()})
     return {'plan': 'free', 'period_start': period_start,
-            'features': {key: {'used': counts[key], 'limit': limit, 'remaining': max(0, limit-counts[key])}
+            'features': {key: {'used': counts[key], 'limit': limit, 'remaining': max(0, limit-counts[key]),
+                               'window': 'month', 'period_start': period_start}
                          for key, limit in FREE_FEATURE_LIMITS.items()}}
 
 
 @app.post('/api/v2/feature/consume')
 def consume_feature(data: FeatureUseRequest, request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
-    now, ip, inst_id = int(time.time()), client_ip(request), licensing.installation_id(data.token)
+    ip, inst_id = client_ip(request), licensing.installation_id(data.token)
     feature = data.feature.strip().lower()
     if feature not in (*FREE_FEATURE_LIMITS, 'google_write', 'agent_mode', 'remote_control', 'avara_ai'):
         raise HTTPException(400, 'Unknown plan feature.')
@@ -3597,12 +3697,13 @@ def consume_feature(data: FeatureUseRequest, request: Request, response: Respons
     with db() as con:
         require_licensing(con)
         con.execute('BEGIN IMMEDIATE')
+        now = int(time.time())
         refresh_free_period(con, inst_id, now)
         row = con.execute("SELECT e.plan_id,e.tier,e.six_month,e.state,e.expires_at,e.starts_at,i.user_id FROM entitlements e "
                           "JOIN app_installations i ON i.id=e.installation_id WHERE e.installation_id=?", (inst_id,)).fetchone()
-        if not row or row[3] != 'active' or row[4] <= now:
+        if not row or row[3] != 'active' or row[4] <= now or row[5] > now:
             raise HTTPException(403, 'An active AVARA plan is required for this feature.')
-        plan_id, tier, six_month = row[0], row[1], bool(row[2])
+        plan_id, tier = row[0], row[1]
         if plan_id == 'free':
             if not feature_tables_ready(con, ('account_free_usage','free_usage_imports')):
                 raise HTTPException(503, 'AVARA Free usage tracking is being prepared. Please try again shortly.')
@@ -3618,27 +3719,82 @@ def consume_feature(data: FeatureUseRequest, request: Request, response: Respons
                                'WHERE account_free_usage.count<? RETURNING count',
                                (row[6], period_start, feature, limit)).fetchone()
             if not used:
-                raise HTTPException(429, f'Your AVARA Free allowance for {feature.replace("_", " ")} is used for this license month. It resets automatically next month.')
+                reset = 'It resets automatically next month.'
+                raise HTTPException(429, f'Your AVARA Free allowance for {feature.replace("_", " ")} is used. {reset}')
             count = int(used[0])
             return {'ok': True, 'plan': 'free', 'feature': feature, 'used': count, 'limit': limit,
-                    'remaining': max(0, limit-count), 'period_start': period_start}
+                    'remaining': max(0, limit-count), 'period_start': period_start, 'window': 'month'}
         if feature == 'google_write' and tier != 'pro':
             raise HTTPException(403, 'Google Workspace changes require AVARA Pro.')
         if feature in ('agent_mode','remote_control') and plan_id == 'free_week':
             raise HTTPException(403, 'This feature is not included with the Plus free week.')
+        if feature in FREE_FEATURE_LIMITS:
+            limits = USAGE_LIMITS.get(tier, {})
+            if feature not in limits:
+                raise HTTPException(403, 'This feature is not included with the current plan.')
+            if not feature_tables_ready(con, ('plan_feature_usage','plan_feature_usage_migrations')):
+                raise HTTPException(503, 'Plan usage tracking is being prepared. Please try again shortly.')
+            if not row[6] or email_unconfirmed(con, row[6]):
+                raise HTTPException(403, 'Sign in to your confirmed AVARA account to use this feature.')
+            owner = f'user:{row[6]}'
+            period = _quota_period(tier, feature, now)
+            _migrate_paid_month_counter(con, owner, feature, tier, now, period)
+            limit = limits[feature]
+            used = con.execute('INSERT INTO plan_feature_usage(owner_key,period,feature,count) VALUES (?,?,?,1) '
+                               'ON CONFLICT(owner_key,period,feature) DO UPDATE SET count=plan_feature_usage.count+1 '
+                               'WHERE plan_feature_usage.count<? RETURNING count',
+                               (owner, period, feature, limit)).fetchone()
+            if not used:
+                name = 'Plus' if tier == 'basic' else 'Pro'
+                raise HTTPException(429, f'Your {name} allowance for {feature} has been used this {USAGE_WINDOWS[feature]}.')
+            return {'ok': True, 'plan': plan_id, 'feature': feature, 'used': int(used[0]),
+                    'limit': limit, 'remaining': max(0, limit-int(used[0])), 'period_start': period,
+                    'window': USAGE_WINDOWS.get(feature, 'month')}
         return {'ok': True, 'plan': plan_id, 'feature': feature}
+
+
+@app.post('/api/v2/plan/usage')
+def paid_plan_usage(data: TokenRequest, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    inst_id = licensing.installation_id(data.token)
+    rate_limit(f'plan-usage-ip:{client_ip(request)}', 600, 600)
+    with db() as con:
+        require_licensing(con)
+        if not feature_tables_ready(con, ('plan_feature_usage','plan_feature_usage_migrations')):
+            raise HTTPException(503, 'Plan usage tracking is being prepared. Please try again shortly.')
+        con.execute('BEGIN IMMEDIATE')
+        now = int(time.time())
+        row = con.execute("SELECT e.plan_id,e.tier,i.user_id FROM entitlements e JOIN app_installations i "
+                          "ON i.id=e.installation_id WHERE e.installation_id=? AND e.state='active' AND e.starts_at<=? AND e.expires_at>?",
+                          (inst_id, now, now)).fetchone()
+        if not row or row[0] == 'free' or row[1] not in USAGE_LIMITS:
+            raise HTTPException(403, 'An active paid plan is required.')
+        if not row[2] or email_unconfirmed(con, row[2]):
+            raise HTTPException(403, 'Sign in to your confirmed AVARA account to view usage.')
+        owner = f'user:{row[2]}'
+        features = {}
+        for key, limit in USAGE_LIMITS[row[1]].items():
+            period = _quota_period(row[1], key, now)
+            _migrate_paid_month_counter(con, owner, key, row[1], now, period)
+            used = con.execute('SELECT count FROM plan_feature_usage WHERE owner_key=? AND period=? AND feature=?',
+                               (owner, period, key)).fetchone()
+            count = int(used[0]) if used else 0
+            features[key] = {'used': count, 'limit': limit, 'remaining': max(0, limit-count),
+                              'period_start': period, 'window': USAGE_WINDOWS.get(key, 'month')}
+        return {'plan': row[0], 'features': features}
 
 
 @app.post('/api/v2/free/usage')
 def free_usage(data: TokenRequest, request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
-    inst_id, now = licensing.installation_id(data.token), int(time.time())
+    inst_id = licensing.installation_id(data.token)
     rate_limit(f'free-usage-ip:{client_ip(request)}', 600, 600)
     with db() as con:
         require_licensing(con)
         if not feature_tables_ready(con, ('account_free_usage','free_usage_imports')):
             raise HTTPException(503, 'AVARA Free usage tracking is being prepared. Please try again shortly.')
         con.execute('BEGIN IMMEDIATE')
+        now = int(time.time())
         refresh_free_period(con, inst_id, now)
         return _free_usage_view(con, inst_id, now)
 
@@ -3909,37 +4065,44 @@ def asp_session(request: Request):
         raise HTTPException(401, 'Please sign in to the partner portal.')
     digest = hashlib.sha256(token.encode()).hexdigest()
     with db() as con:
-        row = con.execute('SELECT created FROM asp_sessions WHERE token_hash=? AND expires>?',
-                           (digest, int(time.time()))).fetchone()
+        row = con.execute('SELECT p.id FROM asp_partner_sessions s JOIN asp_partners p ON p.id=s.partner_id '
+                          'WHERE s.token_hash=? AND s.expires>? AND p.active=?',
+                          (digest, int(time.time()), True)).fetchone()
     if not row:
         raise HTTPException(401, 'Your partner session expired. Sign in again.')
     if str(getattr(request, 'method', 'GET')).upper() not in ('GET', 'HEAD', 'OPTIONS'):
         supplied = (getattr(request, 'headers', {}) or {}).get('x-csrf-token', '')
         if not supplied or not hmac.compare_digest(supplied, asp_csrf(token)):
             raise HTTPException(403, 'Security check failed. Reload the dashboard and try again.')
-    return 'asp:lavith', token
+    return 'asp:' + row[0], token
 
 
 class AspLogin(BaseModel):
+    partner_id: str = Field(min_length=3, max_length=40)
     password: str = Field(min_length=1, max_length=128)
 
 
 @app.post('/api/asp/login')
 def asp_login(data: AspLogin, request: Request):
-    rate_limit(f'asp-login:{client_ip(request)}', 10, 900)
-    if not ASP_PASSWORD_DIGEST:
-        raise HTTPException(503, 'Partner access is not configured on this local preview.')
-    candidate = hashlib.pbkdf2_hmac('sha256', data.password.encode(), ASP_PASSWORD_SALT, 310_000)
-    if not hmac.compare_digest(candidate, ASP_PASSWORD_DIGEST):
-        raise HTTPException(401, 'Password not recognized.')
+    ip = client_ip(request)
+    partner = data.partner_id.strip().lower()
+    rate_limit(f'asp-login-ip:{ip}', 10, 900)
+    rate_limit('asp-login-id:' + hashlib.sha256(partner.encode()).hexdigest(), 20, 900)
+    with db() as con:
+        row = con.execute('SELECT password_hash,active FROM asp_partners WHERE id=?', (partner,)).fetchone()
+    valid = asp_security.verify_password(data.password, row[0] if row else None)
+    if not asp_security.PARTNER_ID.fullmatch(partner) or not valid or not row or not row[1]:
+        record('asp:anonymous', 'asp_login_failed')
+        raise HTTPException(401, 'Partner ID or password not recognized.')
     token = secrets.token_urlsafe(32)
     now = int(time.time())
     with db() as con:
-        con.execute('DELETE FROM asp_sessions WHERE expires<?', (now,))
-        con.execute('INSERT INTO asp_sessions(token_hash,created,expires,ip) VALUES (?,?,?,?)',
-                    (hashlib.sha256(token.encode()).hexdigest(), now, now + ASP_SESSION_SECONDS, client_ip(request)))
-        audit(con, 'asp:lavith', 'asp_login', None, None, client_ip(request))
-    response = JSONResponse({'csrf': asp_csrf(token), 'expires': now + ASP_SESSION_SECONDS, 'name': 'Lavith'})
+        con.execute('DELETE FROM asp_partner_sessions WHERE expires<?', (now,))
+        con.execute('INSERT INTO asp_partner_sessions(token_hash,partner_id,created,expires) VALUES (?,?,?,?)',
+                    (hashlib.sha256(token.encode()).hexdigest(), partner, now, now + ASP_SESSION_SECONDS))
+        audit(con, 'asp:' + partner, 'asp_login')
+        name = con.execute('SELECT display_name FROM asp_partners WHERE id=?', (partner,)).fetchone()[0]
+    response = JSONResponse({'csrf': asp_csrf(token), 'expires': now + ASP_SESSION_SECONDS, 'name': name})
     response.set_cookie(ASP_COOKIE, token, httponly=True, secure=cookie_secure(), samesite='strict',
                         max_age=ASP_SESSION_SECONDS, path='/')
     response.headers['Cache-Control'] = 'no-store'
@@ -3948,17 +4111,19 @@ def asp_login(data: AspLogin, request: Request):
 
 @app.get('/api/asp/session')
 def asp_session_info(request: Request, response: Response):
-    _actor, token = asp_session(request)
+    actor, token = asp_session(request)
     response.headers['Cache-Control'] = 'no-store'
-    return {'actor': 'Lavith', 'csrf': asp_csrf(token)}
+    with db() as con:
+        name = con.execute('SELECT display_name FROM asp_partners WHERE id=?', (actor[4:],)).fetchone()[0]
+    return {'actor': name, 'csrf': asp_csrf(token)}
 
 
 @app.post('/api/asp/logout')
 def asp_logout(request: Request):
     actor, token = asp_session(request)
     with db() as con:
-        con.execute('DELETE FROM asp_sessions WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),))
-        audit(con, actor, 'asp_logout', None, None, client_ip(request))
+        con.execute('DELETE FROM asp_partner_sessions WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),))
+        audit(con, actor, 'asp_logout')
     response = JSONResponse({'message': 'Signed out.'})
     response.delete_cookie(ASP_COOKIE, path='/', secure=cookie_secure(), httponly=True, samesite='strict')
     return response
@@ -3975,45 +4140,45 @@ def _asp_month_start(month: str):
     return calendar.timegm(time.strptime(month + '-01', '%Y-%m-%d'))
 
 
-def _asp_settings(con, month: str):
+def _asp_settings(con, month: str, partner: str):
     row = con.execute('SELECT join_target,income_target_paise,basic_commission_paise,pro_commission_paise '
-                      'FROM asp_month_settings WHERE month=?', (month,)).fetchone()
+                      'FROM asp_partner_settings WHERE month=? AND partner_id=?', (month, partner)).fetchone()
     return {'join_target': int(row[0]), 'income_target_paise': int(row[1]),
             'basic_commission_paise': int(row[2]), 'pro_commission_paise': int(row[3])} if row else {
                 'join_target': 0, 'income_target_paise': 0, 'basic_commission_paise': 0, 'pro_commission_paise': 0}
 
 
-def _asp_rows(con):
+def _asp_rows(con, partner: str):
     rows = con.execute('SELECT id,name,email,plan,contact_ok,status,commission_paise,created_at '
-                       'FROM asp_referrals ORDER BY created_at DESC,id DESC LIMIT 500').fetchall()
+                       'FROM asp_referrals r JOIN asp_referral_owners o ON o.referral_id=r.id '
+                       'WHERE o.partner_id=? ORDER BY r.created_at DESC,r.id DESC LIMIT 500', (partner,)).fetchall()
     return [{'id': int(r[0]), 'name': r[1], 'email': r[2], 'plan': r[3],
              'plan_name': {'basic': 'Plus', 'pro': 'Pro', 'unsure': 'Not sure yet'}.get(r[3], r[3]),
              'contact_ok': bool(r[4]), 'status': r[5], 'commission_paise': int(r[6]),
              'created': int(r[7]), 'created_label': time.strftime('%d %b %Y', time.gmtime(r[7]))} for r in rows]
 
 
-def _asp_dashboard(con, month: str):
+def _asp_dashboard(con, month: str, partner: str):
     start = _asp_month_start(month)
     parsed = time.strptime(month, '%Y-%m')
     next_year, next_month = (parsed.tm_year + 1, 1) if parsed.tm_mon == 12 else (parsed.tm_year, parsed.tm_mon + 1)
     end = calendar.timegm((next_year, next_month, 1, 0, 0, 0))
-    settings = _asp_settings(con, month)
-    joined = int(con.execute("SELECT COUNT(*) FROM asp_referrals WHERE status IN ('joined','paid') AND created_at>=? AND created_at<?",
-                             (start, end)).fetchone()[0])
-    pending = int(con.execute("SELECT COUNT(*) FROM asp_referrals WHERE status='pending' AND created_at>=? AND created_at<?",
-                              (start, end)).fetchone()[0])
-    income = int(con.execute("SELECT COALESCE(SUM(commission_paise),0) FROM asp_referrals WHERE status='paid' AND created_at>=? AND created_at<?",
-                             (start, end)).fetchone()[0])
+    settings = _asp_settings(con, month, partner)
+    source = ' FROM asp_referrals r JOIN asp_referral_owners o ON o.referral_id=r.id WHERE o.partner_id=? AND r.created_at>=? AND r.created_at<?'
+    params = (partner, start, end)
+    joined = int(con.execute("SELECT COUNT(*)" + source + " AND r.status IN ('joined','paid')", params).fetchone()[0])
+    pending = int(con.execute("SELECT COUNT(*)" + source + " AND r.status='pending'", params).fetchone()[0])
+    income = int(con.execute("SELECT COALESCE(SUM(r.commission_paise),0)" + source + " AND r.status='paid'", params).fetchone()[0])
     return {'month': month, 'settings': settings, 'joined': joined, 'pending': pending,
-            'income_paise': income, 'referrals': _asp_rows(con)}
+            'income_paise': income, 'referrals': _asp_rows(con, partner)}
 
 
 @app.get('/api/asp/dashboard')
 def asp_dashboard(request: Request, response: Response):
-    asp_session(request)
+    actor, _ = asp_session(request)
     response.headers['Cache-Control'] = 'no-store'
     with db() as con:
-        return _asp_dashboard(con, _asp_month())
+        return _asp_dashboard(con, _asp_month(), actor[4:])
 
 
 class AspReferralCreate(BaseModel):
@@ -4033,14 +4198,20 @@ def asp_add_referral(data: AspReferralCreate, request: Request):
     rate_limit(f'asp-referrals:{actor}', 50, 86400)
     try:
         with db() as con:
+            duplicate = con.execute('SELECT 1 FROM asp_referrals r JOIN asp_referral_owners o ON o.referral_id=r.id '
+                                    'WHERE o.partner_id=? AND lower(r.email)=?', (actor[4:], email.lower())).fetchone()
+            if duplicate:
+                raise HTTPException(409, 'This email is already in your referral list.')
+            email_key = hashlib.sha256((actor[4:] + ':' + email.lower()).encode()).hexdigest()
             referral_id = con.execute('INSERT INTO asp_referrals(name,email,email_key,plan,contact_ok,status,commission_paise,created_at,updated_at,updated_by) '
                               "VALUES (?,?,?,?,?,'pending',0,?,?,?) RETURNING id",
-                              (name, email, email.lower(), data.plan, bool(data.contact_ok), now, now, actor)).fetchone()[0]
+                              (name, email, email_key, data.plan, bool(data.contact_ok), now, now, actor)).fetchone()[0]
+            con.execute('INSERT INTO asp_referral_owners(referral_id,partner_id) VALUES (?,?)', (referral_id, actor[4:]))
             audit(con, actor, 'asp_referral_submitted', f'asp-referral:{referral_id}', {'plan': data.plan}, client_ip(request))
     except Exception as exc:
         if not isinstance(exc, sqlite3.IntegrityError) and getattr(exc, 'sqlstate', None) != '23505':
             raise
-        raise HTTPException(409, 'This email is already on the referral list. Ask the Owner to check the existing entry.') from None
+        raise HTTPException(409, 'This email is already in your referral list.') from None
     return {'message': 'Submitted for Owner review.', 'id': referral_id}
 
 
@@ -4054,7 +4225,9 @@ def asp_email_referral(referral_id: int, data: AspReferralEmail, request: Reques
     actor, _token = asp_session(request)
     rate_limit(f'asp-email:{actor}', 20, 86400)
     with db() as con:
-        row = con.execute('SELECT name,email,contact_ok FROM asp_referrals WHERE id=?', (referral_id,)).fetchone()
+        row = con.execute('SELECT r.name,r.email,r.contact_ok FROM asp_referrals r '
+                          'JOIN asp_referral_owners o ON o.referral_id=r.id WHERE r.id=? AND o.partner_id=?',
+                          (referral_id, actor[4:])).fetchone()
         if not row:
             raise HTTPException(404, 'Referral not found.')
         if not row[2]:
@@ -4064,6 +4237,8 @@ def asp_email_referral(referral_id: int, data: AspReferralEmail, request: Reques
         subject, message = data.subject.strip(), data.message.strip()
         if not subject or not message:
             raise HTTPException(400, 'Add an email subject and message.')
+        if '\r' in subject or '\n' in subject:
+            raise HTTPException(400, 'Email subject must be a single line.')
         if licensing_ready(con):  # not audit(): that cuts detail at 2,000 characters and the message can be 3,000
             con.execute('INSERT INTO audit_log(at,actor,action,target,detail,ip) VALUES (?,?,?,?,?,?)',
                         (int(time.time()), actor[:80], 'asp_referral_email_requested', f'asp-referral:{referral_id}',
@@ -4077,14 +4252,15 @@ def asp_email_referral(referral_id: int, data: AspReferralEmail, request: Reques
 @app.get('/api/asp/emails')
 def asp_sent_emails(request: Request, response: Response):
     """What the partner sent to their referrals, newest first. Messages from before this was added have no text."""
-    asp_session(request)
+    actor, _ = asp_session(request)
     response.headers['Cache-Control'] = 'no-store'
     with db() as con:
         if not licensing_ready(con):
             return {'emails': []}
         asked = con.execute("SELECT a.at, a.target, a.detail, r.name, r.email FROM audit_log a "
                             "JOIN asp_referrals r ON a.target = 'asp-referral:' || r.id "
-                            "WHERE a.action='asp_referral_email_requested' ORDER BY a.id").fetchall()
+                            "JOIN asp_referral_owners o ON o.referral_id=r.id AND o.partner_id=? "
+                            "WHERE a.action='asp_referral_email_requested' ORDER BY a.id", (actor[4:],)).fetchall()
         results = [list(row) for row in con.execute(
             "SELECT at, ref, status FROM email_log WHERE kind='asp_message' ORDER BY id").fetchall()]
     emails = []
@@ -4102,6 +4278,7 @@ def asp_sent_emails(request: Request, response: Response):
 
 
 class AspTargetSettings(BaseModel):
+    partner_id: str = Field(default='lavith', pattern=r'^[a-z][a-z0-9_-]{2,39}$')
     join_target: int = Field(ge=0, le=100000)
     income_target_paise: int = Field(ge=0, le=10000000000)
     basic_commission_paise: int = Field(ge=0, le=1000000000)
@@ -4109,12 +4286,16 @@ class AspTargetSettings(BaseModel):
 
 
 @app.get('/api/owner/asp/dashboard')
-def owner_asp_dashboard(request: Request, response: Response):
+def owner_asp_dashboard(request: Request, response: Response, partner_id: str = 'lavith'):
     owner_session(request)
     response.headers['Cache-Control'] = 'no-store'
     month = _asp_month()
     with db() as con:
-        return _asp_dashboard(con, month)
+        partners = [{'id': r[0], 'name': r[1], 'active': bool(r[2])}
+                    for r in con.execute('SELECT id,display_name,active FROM asp_partners ORDER BY display_name').fetchall()]
+        if partner_id not in {p['id'] for p in partners}:
+            raise HTTPException(404, 'Partner not found.')
+        return {**_asp_dashboard(con, month, partner_id), 'partner_id': partner_id, 'partners': partners}
 
 
 @app.put('/api/owner/asp/settings')
@@ -4122,11 +4303,13 @@ def owner_asp_settings(data: AspTargetSettings, request: Request):
     actor = owner_session(request)
     month, now = _asp_month(), int(time.time())
     with db() as con:
-        con.execute('INSERT INTO asp_month_settings(month,join_target,income_target_paise,basic_commission_paise,pro_commission_paise,updated_at,updated_by) '
-                    'VALUES (?,?,?,?,?,?,?) ON CONFLICT(month) DO UPDATE SET join_target=excluded.join_target,'
+        if not con.execute('SELECT 1 FROM asp_partners WHERE id=?', (data.partner_id,)).fetchone():
+            raise HTTPException(404, 'Partner not found.')
+        con.execute('INSERT INTO asp_partner_settings(partner_id,month,join_target,income_target_paise,basic_commission_paise,pro_commission_paise,updated_at,updated_by) '
+                    'VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(partner_id,month) DO UPDATE SET join_target=excluded.join_target,'
                     'income_target_paise=excluded.income_target_paise,basic_commission_paise=excluded.basic_commission_paise,'
                     'pro_commission_paise=excluded.pro_commission_paise,updated_at=excluded.updated_at,updated_by=excluded.updated_by',
-                    (month, data.join_target, data.income_target_paise, data.basic_commission_paise,
+                    (data.partner_id, month, data.join_target, data.income_target_paise, data.basic_commission_paise,
                      data.pro_commission_paise, now, actor))
         audit(con, actor, 'asp_targets_updated', f'asp-month:{month}', {'join_target': data.join_target,
               'income_target_paise': data.income_target_paise}, client_ip(request))
@@ -4142,7 +4325,8 @@ class AspReferralReview(BaseModel):
 def owner_asp_review(referral_id: int, data: AspReferralReview, request: Request):
     actor, now = owner_session(request), int(time.time())
     with db() as con:
-        row = con.execute('SELECT status,plan FROM asp_referrals WHERE id=?', (referral_id,)).fetchone()
+        row = con.execute('SELECT r.status,r.plan FROM asp_referrals r JOIN asp_referral_owners o ON o.referral_id=r.id '
+                          'WHERE r.id=?', (referral_id,)).fetchone()
         if not row:
             raise HTTPException(404, 'Referral not found.')
         if data.status == 'paid':
@@ -4481,7 +4665,7 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
         'six_month': bool(r[6]), 'state': 'expired' if r[7] == 'active' and r[9] <= now else r[7],
         'starts_at': r[8], 'expires_at': r[9], 'paused_at': r[10], 'source_order_id': r[11],
         'legacy_order_id': r[12], 'updated_at': r[13], 'platform': r[14], 'last_seen': r[15],
-        'customer_name': r[16], 'customer_email': r[17], 'usage': plan_usage(r[5], r[6], r[18], r[19]),
+        'customer_name': r[16], 'customer_email': r[17], 'usage': plan_usage(r[5], r[6], r[18], r[19], r[3]),
         'first_seen': r[20],
     } for r in rows], 'plans': plans, 'server_time': now}
 
@@ -5049,6 +5233,45 @@ PUBLIC_PLATFORMS = {
     'mac': ('mac-arm64', 'application/x-apple-diskimage', 'Apple Silicon Mac, macOS 14 or later'),
 }
 _parts_ready_cache = {}
+
+
+def android_apk_url() -> str:
+    """Only publish an explicitly configured GitHub release APK."""
+    url = os.getenv('AVARA_ANDROID_APK_URL', '').strip()
+    parsed = urllib.parse.urlsplit(url)
+    if (parsed.scheme != 'https' or parsed.netloc != 'github.com' or parsed.query or parsed.fragment
+            or not re.fullmatch(r'/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/[^/]+/[^/]+\.apk', parsed.path, re.I)):
+        return ''
+    return url
+
+
+@app.get('/api/android-download')
+def android_download_status(response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    return {'available': bool(android_apk_url()), 'download': '/download/android-apk', 'qr': '/api/android-qr.png'}
+
+
+@app.get('/api/android-qr.png')
+def android_download_qr():
+    if not android_apk_url():
+        raise HTTPException(404, 'Android download is not available yet.')
+    import io
+    import qrcode
+    target = PUBLIC_SITE_URL + '/download/android-apk'
+    if urllib.parse.urlsplit(target).scheme != 'https':
+        raise HTTPException(503, 'The public download address is not configured.')
+    image = io.BytesIO()
+    qrcode.make(target, border=4).save(image, format='PNG')
+    return Response(image.getvalue(), media_type='image/png', headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/download/android-apk')
+def android_download(request: Request):
+    url = android_apk_url()
+    if not url:
+        return _download_page(503, 'Android download unavailable', 'The Android APK has not been released yet.')
+    rate_limit(f'android-download:{client_ip(request)}', 30, 3600)
+    return RedirectResponse(url, status_code=303, headers={'Cache-Control': 'no-store'})
 
 
 def public_downloads_enabled() -> bool:
@@ -5942,6 +6165,7 @@ def ai_account(con, inst_id: str, now: int):
     key) or the database: a registered owner computer, or an account listed as unlimited. Never from an email address.
     """
     week = ai_chat.week_start(now)
+    day = now - now % 86400
     contact = customer_contact(con, inst_id)
     user_id = contact[0] if contact else None
     who = user_id or ai_subject(inst_id)
@@ -5956,8 +6180,8 @@ def ai_account(con, inst_id: str, now: int):
     if not row:
         return who, 'none', 0, week
     label = 'free' if row[0] == FREE_PLAN['id'] else 'pro_trial' if row[0] == PRO_TRIAL['id'] else 'free_week' if row[0] == FREE_WEEK['id'] else row[1]
-    # the free week is one allowance, even when it runs across a Monday
-    return who, label, ai_chat.WEEKLY.get(label, 0), int(row[2]) if label == 'free_week' else week
+    period = week if label == 'free' else day
+    return who, label, ai_chat.LIMITS.get(label, 0), period
 
 
 def ai_used(con, user_id: int, week: int) -> int:
@@ -6011,8 +6235,11 @@ def ai_status(data: AiStatusRequest, request: Request, response: Response):
         if not ai_chat.enabled() or not ai_ready(con):
             return {'enabled': False}
         account = ai_account(con, inst_id, now)
+        reset_at = account[3] + (7 * 86400 if account[1] == 'free' else 86400)
         return {'enabled': True, 'public': not ai_chat.beta_only(), 'soon': account[1] == 'soon', 'plan': account[1],
-                'limit': account[2], 'used': ai_used(con, account[0], account[3])}
+                'limit': account[2], 'used': ai_used(con, account[0], account[3]),
+                'window': 'week' if account[1] == 'free' else 'day',
+                'reset_at': reset_at}
 
 
 @app.post('/api/v2/ai/chat')
@@ -6047,8 +6274,8 @@ def ai_chat_message(data: AiChatRequest, request: Request):
     with db() as con:
         taken = ai_take(con, account, data.turn, ai_chat.PER_MESSAGE[data.kind], now)
     if not taken:
-        raise HTTPException(402, 'You have used this week\'s AVARA AI messages. They refill on Monday. '
-                                 'Your own free key or the offline AI still work.')
+        refill = 'They refill on Monday.' if account[1] == 'free' else 'They refill tomorrow.'
+        raise HTTPException(402, 'You have used this period\'s AVARA AI messages. ' + refill + ' Your own key or the offline AI still work.')
     part, used = taken
     answer = ai_chat.start(job)
     if not answer:
@@ -6077,7 +6304,7 @@ def owner_ai(request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
     now = int(time.time())
     result = {'enabled': ai_chat.enabled(), 'keys': {name: bool(value) for name, value in ai_chat.keys().items()},
-              'beta_only': ai_chat.beta_only(), 'limits': ai_chat.WEEKLY, 'ready': False, 'messages': 0, 'calls': 0,
+              'beta_only': ai_chat.beta_only(), 'limits': ai_chat.LIMITS, 'ready': False, 'messages': 0, 'calls': 0,
               'accounts': [], 'beta': [], 'unlimited': [], 'computers': []}
     with db() as con:
         require_licensing(con)

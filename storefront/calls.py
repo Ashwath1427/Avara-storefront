@@ -30,7 +30,7 @@ except ImportError:
 
 logger = logging.getLogger('avara.calls')
 
-MONTHLY = {'free_week': 3, 'basic': 20, 'pro': 60}   # calls; the free week's 3 are for the whole week
+MONTHLY = {'free': 0, 'free_week': 3, 'basic': 5, 'pro': 15}  # free week is counted over the trial
 TESTS_A_DAY = 5               # customers; the owner's computers have no limit
 MAX_SECONDS = 300
 RETRY_SECONDS = 120
@@ -131,7 +131,7 @@ def _fcm_access(account: dict) -> str:
     return _fcm_token['value']
 
 
-def push_fcm(token: str, payload: dict) -> None:
+def push_fcm(token: str, payload: dict, ios: bool = False) -> None:
     """A high-priority data message to the AVARA Android app: it rings with the phone's own incoming-call screen."""
     account = fcm_account()
     if not account:
@@ -139,6 +139,15 @@ def push_fcm(token: str, payload: dict) -> None:
     ring = payload.get('state') == 'ring'
     message = {'message': {'token': token, 'data': {k: str(v) for k, v in payload.items()},
                            'android': {'priority': 'HIGH', 'ttl': '60s' if ring else '86400s'}}}
+    if ios:
+        message['message'].pop('android', None)
+        message['message']['apns'] = {
+            'headers': {'apns-priority': '10', 'apns-push-type': 'alert',
+                        'apns-expiration': str(int(time.time()) + (60 if ring else 86400))},
+            'payload': {'aps': {'alert': {'title': str(payload.get('title') or 'AVARA'),
+                                        'body': str(payload.get('body') or 'AVARA call')},
+                                'sound': 'default'}}
+        }
     request = urllib.request.Request(
         f"https://fcm.googleapis.com/v1/projects/{account['project_id']}/messages:send", data=json.dumps(message).encode(),
         headers={'Authorization': 'Bearer ' + _fcm_access(account), 'Content-Type': 'application/json'})
@@ -161,7 +170,7 @@ def push(subscription: dict, payload: dict) -> None:
     """One notification (web push, or Firebase for the Android app). Raises LookupError when the phone's address no
     longer exists."""
     if 'fcm' in subscription:
-        return push_fcm(str(subscription['fcm']), payload)
+        return push_fcm(str(subscription['fcm']), payload, ios=subscription.get('platform') == 'ios')
     from py_vapid import Vapid02
     from pywebpush import WebPushException, webpush
     contact = os.environ.get('AVARA_CONTACT_EMAIL', '').strip()
@@ -178,7 +187,7 @@ def push(subscription: dict, payload: dict) -> None:
 
 def allowed_subscription(value: dict) -> bool:
     if 'fcm' in value:  # the Android app: a Firebase registration token, nothing else
-        return (set(value) == {'fcm'} and bool(fcm_account())
+        return (set(value) in ({'fcm'}, {'fcm', 'platform'}) and value.get('platform', 'android') in ('ios', 'android') and bool(fcm_account())
                 and bool(re.fullmatch(r'[A-Za-z0-9_:\-]{20,4096}', str(value['fcm']))))
     url = urlsplit(str(value.get('endpoint') or ''))
     host = url.hostname or ''
@@ -260,14 +269,18 @@ def reply(system: str, prompt: str) -> str:
     return re.sub(r'<think>.*?</think>|[*_#`]', '', text, flags=re.S).strip()[:600]
 
 
-_PC_WORDS = (r"laptop|computer|pc|desktop|screen|screenshot|webcam|camera|chrome|browser|spotify|youtube|whatsapp|notepad|"
+_PC_WORDS = (r"laptop|computer|pc|desktop|screen|screenshot|webcam|camera|calculator|website|presentation|chrome|browser|spotify|youtube|whatsapp|notepad|"
              r"ms word|microsoft word|excel|vs ?code|file|folder|app|application|volume|wifi|bluetooth|music|song|window|tab")
-_PC_ACTIONS = (r"open|close|start|launch|run|quit|shut ?down|restart|reboot|turn (?:on|off)|switch (?:on|off)|lock|"
+_PC_ACTIONS = (r"open|close|start|launch|run|quit|create|build|make|generate|write|shut ?down|restart|reboot|turn (?:on|off)|switch (?:on|off)|lock|"
                r"play|pause|mute|unmute|type|send|delete|install|take (?:a )?(?:photo|picture|screenshot)|show|search")
 
 
 def pc_request(words: str) -> bool:
     """'open camera on my laptop', 'play music on my pc', 'shut down the computer': things only the PC can do."""
+    if re.search(r"\b(?:set|change|put|turn)\b.*\b(?:volume|sound|audio)\b", words):
+        return True
+    if re.fullmatch(r"(?:check |show |tell me |what is |what's |how much )?(?:my |the )?battery(?: level| percentage| percent| status)?(?: on (?:my|the) (?:laptop|computer|pc))?", words):
+        return True
     asked = re.search(rf"\b(?:{_PC_ACTIONS})\b", words)
     return bool(asked and (re.search(rf"\b(?:{_PC_WORDS})\b", words[asked.start():])
                            or re.search(r"\b(?:on|in) (?:my|the) (?:laptop|computer|pc|desktop)\b", words)))
@@ -314,7 +327,7 @@ def answer_turn(kind: str, note: str, tz: int, now: int, plan: str, history: lis
               'just said in one or two short spoken sentences, plain words, no lists or symbols. Do not repeat earlier '
               'answers or add extra news. If you did not understand, ask them to say it again. '
               f'It is {today}, {local_clock(now, tz)} their time. This is a {kind} call{": " + note if note else ""}. '
-              + plan_line + ' You cannot control their computer or phone from this call yet.')
+              + plan_line + ' Computer tasks require a connected AVARA PC and explicit approval in the phone remote interface.')
     lines = [line[:300] for line in history[-6:] if line.startswith(('User: ', 'AVARA: '))]
     return reply(system, '\n'.join([*lines, 'User: ' + heard]))
 
@@ -363,7 +376,8 @@ def install(app, store):
                           'AND expires_at>?', (inst, now)).fetchone()
         if not row:
             return who, 'none', 0, since
-        label = 'free_week' if row[0] == store.FREE_WEEK['id'] else row[1]
+        label = ('free' if row[0] == store.FREE_PLAN['id'] else
+                 'free_week' if row[0] == store.FREE_WEEK['id'] else row[1])
         return who, label, MONTHLY.get(label, 0), int(row[2]) if label == 'free_week' else since
 
     def used(con, who, since) -> int:
@@ -480,7 +494,7 @@ def install(app, store):
             if data.action == 'pair':
                 if not enabled():
                     raise HTTPException(503, OFF_MESSAGE)
-                if limit == 0:
+                if limit == 0 and plan != 'free':
                     raise HTTPException(402, 'Calls come with the Pro trial, Plus and Pro.')
                 store.rate_limit(f'calls-pair:{inst}', 20, 3600)
                 code = ''.join(secrets.choice(CODE_LETTERS) for _ in range(8))
@@ -529,6 +543,8 @@ def install(app, store):
                 booked = {'enabled': enabled(), 'id': call_id, 'plain': plain, 'now': due <= now + 30,
                           'message': why + " I'll send your phone a notification instead." if plain else ''}
             elif data.action == 'test':
+                if limit == 0:
+                    raise HTTPException(402, 'Phone calls require Basic or Pro.')
                 if not enabled():
                     raise HTTPException(503, OFF_MESSAGE)
                 store.rate_limit(f'calls-test:{inst}', 20, 3600)  # only against runaway clicking
@@ -708,6 +724,7 @@ def install(app, store):
         mime: str = Field(default='audio/webm', pattern=r'^audio/(webm|mp4|ogg|wav)$')
         text: str = Field(default='', max_length=300)
         history: list[str] = Field(default_factory=list, max_length=6)
+        transcribe_only: bool = False
 
     @app.post('/api/phone/say')
     def phone_say(data: Said, request: Request):
@@ -733,6 +750,8 @@ def install(app, store):
                 raise HTTPException(503, "I couldn't hear that. Try again.") from None
             except (OSError, ValueError):
                 raise HTTPException(503, "I couldn't hear that. Try again.") from None
+        if data.transcribe_only:
+            return {'heard': heard}
         words = re.sub(r"[^a-z0-9' ]+", ' ', heard.lower()).strip()
         if not words:
             return {'heard': '', 'say': '', 'end': False}
@@ -764,11 +783,7 @@ def install(app, store):
             how = 'send you a notification' if plain else 'call you'
             return {'heard': heard, 'say': f"Done. I'll {how} at {local_clock(now + 600, tz)} about it.", 'end': False}
         if pc_request(words):
-            task = re.sub(r"^(?:(?:hey |ok )?avara |please |can you |could you |will you )+|\b(?:please|for me)\b", '',
-                          words).strip() or 'do that'
-            return {'heard': heard, 'end': False,
-                    'say': f"I can't control your computer from a call yet; that's coming soon. "
-                           f"Shall I remind you in 10 minutes to {task}?"}
+            return {'heard': heard, 'end': False, 'pc_task': heard[:1000], 'say': ''}
         return {'heard': heard, 'say': answer_turn(kind, note, tz, now, plan[0] if plan else '', data.history, heard) or
                 "Sorry, I'm busy right now. Try again in a moment.", 'end': False}
 

@@ -192,7 +192,8 @@
     <section class="panel" data-panel="reviews" hidden><div class="list" id="review-list"></div></section>
 
     <section class="panel" data-panel="asp" hidden>
-      <div class="ehead"><div><h2>ASP partner · Lavith</h2><p class="meta">Private partner targets, referral review, and confirmed commission. Only available in this Owner dashboard.</p></div><button class="btn secondary" id="asp-refresh" type="button">Refresh</button></div>
+      <div class="ehead"><div><h2>ASP partners</h2><p class="meta">Private partner targets, referral review, and confirmed commission. Only available in this Owner dashboard.</p></div><button class="btn secondary" id="asp-refresh" type="button">Refresh</button></div>
+      <label class="fld">Partner<select id="asp-partner"></select></label>
       <div class="stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:18px 0">
         <article class="panel" style="margin:0"><span class="meta">Verified joins</span><div class="stat-n" id="asp-joined">0</div></article>
         <article class="panel" style="margin:0"><span class="meta">Confirmed income</span><div class="stat-n" id="asp-income">₹0</div></article>
@@ -207,7 +208,7 @@
         <button class="btn" type="submit">Save monthly settings</button>
       </form>
       <h3 style="margin-top:24px">Review referrals</h3>
-      <p class="meta">Confirm a real join first. Confirm a paid plan only after payment is verified. Email follow-up remains on Lavith’s portal and requires the person’s contact consent.</p>
+      <p class="meta">Confirm a real join first. Confirm a paid plan only after payment is verified. Partner email follow-up requires contact consent.</p>
       <div class="scroll"><table><thead><tr><th>Person</th><th>Email</th><th>Plan</th><th>Status</th><th>Contact permission</th><th>Commission</th><th>Review</th></tr></thead><tbody id="asp-referrals"></tbody></table></div>
     </section>
 
@@ -399,9 +400,23 @@ document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.onclick = () => 
 
 // --------------------------------------------------------------- ASP partner
 const aspMoney = paise => '₹' + (Number(paise || 0) / 100).toLocaleString('en-IN', {maximumFractionDigits: 0});
+let selectedAsp = 'lavith';
+let aspLoadVersion = 0;
 async function loadAsp() {
+  const version = ++aspLoadVersion;
+  const save = $('asp-target-form').querySelector('button[type="submit"]');
+  save.disabled = true;
+  let loaded = false;
   try {
-    const data = await api('/api/owner/asp/dashboard');
+    const data = await api('/api/owner/asp/dashboard?partner_id=' + encodeURIComponent(selectedAsp));
+    if (version !== aspLoadVersion) return;
+    loaded = true;
+    const selector = $('asp-partner'); selector.replaceChildren();
+    for (const partner of data.partners) {
+      const option = document.createElement('option'); option.value = partner.id;
+      option.textContent = partner.name + (partner.active ? '' : ' · inactive'); selector.append(option);
+    }
+    selector.value = data.partner_id;
     $('asp-joined').textContent = data.joined;
     $('asp-income').textContent = aspMoney(data.income_paise);
     $('asp-pending').textContent = data.pending;
@@ -427,7 +442,8 @@ async function loadAsp() {
         actions.append(amount, save);
       }
     }
-  } catch (error) { notice(error.message); }
+  } catch (error) { if (version === aspLoadVersion) notice(error.message); }
+  finally { if (version === aspLoadVersion) save.disabled = !loaded; }
 }
 async function reviewAsp(id, status, commission_paise = null) {
   if (status === 'paid' && (!Number.isFinite(commission_paise) || commission_paise < 0)) return notice('Enter the verified commission amount first.');
@@ -436,11 +452,12 @@ async function reviewAsp(id, status, commission_paise = null) {
   await loadAsp();
 }
 $('asp-refresh').onclick = loadAsp;
+$('asp-partner').onchange = event => { selectedAsp = event.target.value; loadAsp(); };
 $('asp-target-form').onsubmit = async event => {
   event.preventDefault();
   try {
     await api('/api/owner/asp/settings', 'PUT', {
-      join_target: Number($('asp-join-target').value), income_target_paise: Number($('asp-income-target').value) * 100,
+      partner_id: selectedAsp, join_target: Number($('asp-join-target').value), income_target_paise: Number($('asp-income-target').value) * 100,
       basic_commission_paise: Number($('asp-basic-commission').value) * 100,
       pro_commission_paise: Number($('asp-pro-commission').value) * 100
     });
