@@ -8,7 +8,7 @@
 <title>AVARA | Personal Desktop AI Assistant for Windows &amp; Mac</title>
 <meta name="description" content="AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
 <meta property="og:title" content="AVARA — Your desktop. Your AI.">
-<meta property="og:description" content="Meet AVARA, a desktop AI assistant for Windows and Apple silicon Mac. Explore voice commands, files, reminders and Study Mode.">
+<meta property="og:description" content="AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://avara-storefront.onrender.com/site3d/social.jpg">
 <meta property="og:url" content="https://avara-storefront.onrender.com/">
@@ -84,7 +84,7 @@
   function hideWhenReady() {
     var hasHero = Array.prototype.some.call(root.querySelectorAll('h1'), function (heading) {
       var text = heading.textContent || '';
-      return /\bAVARA\b/i.test(text) && /desktop/i.test(text);
+      return /AVARA/i.test(text) && /desktop/i.test(text);
     });
     var hasDownload = Array.prototype.some.call(root.querySelectorAll('a[href]'), function (link) {
       return /\/download(?:[?#]|$)/.test(link.getAttribute('href') || '');
@@ -100,6 +100,24 @@
   var observer = new MutationObserver(hideWhenReady);
   observer.observe(root, { childList: true, subtree: true, characterData: true });
   hideWhenReady();
+})();
+</script>
+<script>
+(function () {
+  var expectedTitle = 'AVARA | Personal Desktop AI Assistant for Windows & Mac';
+  var expectedDescription = 'AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.';
+  function keepHomepageMetadata() {
+    if (location.pathname !== '/') return;
+    var title = document.querySelector('title');
+    var description = document.querySelector('meta[name="description"]');
+    var ogDescription = document.querySelector('meta[property="og:description"]');
+    if (title && title.textContent !== expectedTitle) title.textContent = expectedTitle;
+    if (description && description.content !== expectedDescription) description.content = expectedDescription;
+    if (ogDescription && ogDescription.content !== expectedDescription) ogDescription.content = expectedDescription;
+  }
+  var headObserver = new MutationObserver(keepHomepageMetadata);
+  headObserver.observe(document.head, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['content'] });
+  keepHomepageMetadata();
 })();
 </script>
 <noscript>Enable JavaScript for the interactive AVARA website, or open <a href="/classic">the standard site</a>. AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac.</noscript>
