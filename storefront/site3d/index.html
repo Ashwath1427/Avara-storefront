@@ -26,6 +26,7 @@
 <meta name="twitter:image:alt" content="AVARA Doomsday logo">
 <link rel="canonical" href="https://avara-storefront.onrender.com/">
 <meta name="google-site-verification" content="EJ07MIz7-MLJx7ISDg2V_h10CiAhQvd9xGqr5Kh5OQk" />
+<script>document.documentElement.className+=" js"</script>
 <script>
 // Links made for the previous homepage (#pricing, ?next=...) keep working: they open it at /classic.
 (function go() {
@@ -143,14 +144,17 @@
   ]
 }
 </script>
-  <script type="module" crossorigin src="/site3d/assets/index-D64QyxNS-free-fix2.js"></script>
+  <script type="module" crossorigin src="/site3d/assets/index-D64QyxNS-free-fix.js"></script>
   <link rel="stylesheet" crossorigin href="/site3d/assets/index-Ctt0pHIY.css">
 <style>
-@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;src:url(/site3d/assets/inter-latin-wght-normal-B-_oQOMI.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:optional;src:url(/site3d/assets/inter-latin-wght-normal-B-_oQOMI.woff2) format("woff2")}
 html{background:#060c08}
 body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-repeat;font-family:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif}
 #seo-fallback,#avara-about{color:#e8ede9;font:16px/1.65 "Inter",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 #seo-fallback{position:relative;min-height:100vh;min-height:100svh;display:grid;place-items:center;text-align:center;padding:clamp(1.5rem,5vw,4rem);background:radial-gradient(ellipse 80% 60% at 50% 30%,#12351e66,transparent 70%),radial-gradient(ellipse 90% 70% at 50% 25%,transparent 30%,#060c08e6 100%);transition:opacity .25s ease}
+.js #seo-fallback{position:fixed;inset:0;z-index:9999;overflow:auto;background-color:#060c08}
+.js #root{min-height:100vh;min-height:100svh}
+.js:not(.ready) #avara-about{visibility:hidden}
 #seo-fallback.is-done{opacity:0}
 #seo-fallback[hidden]{display:none}
 #seo-fallback main{max-width:56rem;display:flex;flex-direction:column;align-items:center}
@@ -242,11 +246,13 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
       return !!root.querySelector('[id="' + id + '"]');
     });
     if (hasHero && hasDownload && hasCoreSections) {
+      document.documentElement.classList.add('ready');
       fallback.classList.add('is-done');
       setTimeout(function () { fallback.hidden = true; }, 260);
       observer.disconnect();
     }
   }
+  setTimeout(function () { document.documentElement.classList.add('ready'); }, 8000); // if the 3D page never mounts, still show the About section
   var observer = new MutationObserver(hideWhenReady);
   observer.observe(root, { childList: true, subtree: true, characterData: true });
   hideWhenReady();
