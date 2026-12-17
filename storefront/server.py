@@ -52,7 +52,11 @@ PRO_TRIAL = {'id': 'pro_trial', 'name': 'Pro trial', 'tier': 'pro', 'price_inr':
              'six_month': False, 'sort': 91, 'legacy_label': 'AVARA Pro trial — 7 days'}
 FREE_MONTH_SECONDS = 30 * 86400
 # Free website, presentation and screen quotas reset on the account's license month.
-FREE_FEATURE_LIMITS = {'website': 3, 'presentation': 3, 'screen': 30}
+FREE_FEATURE_LIMITS = {'website': 3, 'presentation': 3, 'screen': 3}
+FREE_WINDOWS = {'website': 'month', 'presentation': 'month', 'screen': 'week'}
+# Apps older than 1.3.4 keep what they had when they were installed: Free 30 screen actions a month, paid uncapped.
+# shortcut: the version is what the app last reported, so it lasts as long as 1.3.3 is supported; set a sunset date.
+LEGACY_FREE_LIMITS = {'website': 3, 'presentation': 3, 'screen': 30}
 ASP_COOKIE = 'avara_asp_session'
 ASP_SESSION_SECONDS = 12 * 3600
 
@@ -467,6 +471,9 @@ CREATE TABLE IF NOT EXISTS account_free_usage (
   user_id INTEGER NOT NULL REFERENCES users(id), period_start INTEGER NOT NULL,
   feature TEXT NOT NULL CHECK(feature IN ('website','presentation','screen')),
   count INTEGER NOT NULL DEFAULT 0 CHECK(count>=0), PRIMARY KEY(user_id,period_start,feature));
+CREATE TABLE IF NOT EXISTS marketing_consent (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id), consented_at INTEGER NOT NULL, withdrawn_at INTEGER,
+  source TEXT NOT NULL CHECK(source IN ('signup','account')));
 CREATE TABLE IF NOT EXISTS plan_feature_usage (
   owner_key TEXT NOT NULL, period INTEGER NOT NULL, feature TEXT NOT NULL
   CHECK(feature IN ('website','presentation','screen')), count INTEGER NOT NULL DEFAULT 0 CHECK(count>=0),
@@ -518,6 +525,20 @@ class Credentials(BaseModel):
 class Account(Credentials):
     name: str = Field(min_length=1, max_length=100)
     referral_code: str = Field(default='', max_length=32)
+    marketing: bool = False  # optional, unticked by default
+
+class MarketingChoice(BaseModel):
+    on: bool
+
+def set_marketing_consent(con, user_id: int, on: bool, source: str) -> None:
+    """Records the yes and the withdrawal. Account and security emails never depend on this."""
+    now = int(time.time())
+    if on:
+        con.execute('INSERT INTO marketing_consent(user_id,consented_at,withdrawn_at,source) VALUES (?,?,NULL,?) '
+                    'ON CONFLICT(user_id) DO UPDATE SET consented_at=excluded.consented_at, withdrawn_at=NULL, source=excluded.source',
+                    (user_id, now, source))
+    else:
+        con.execute('UPDATE marketing_consent SET withdrawn_at=? WHERE user_id=? AND withdrawn_at IS NULL', (now, user_id))
 
 class Order(BaseModel):
     plan: str
@@ -991,6 +1012,26 @@ def current_session(request: Request):
     user_id, name, _ = session(request)
     with db() as con:
         return {'name': name, 'confirm': email_unconfirmed(con, user_id)}
+
+
+@app.get('/api/account/marketing')
+def marketing_status(request: Request):
+    user_id, _, _ = session(request)
+    with db() as con:
+        if not feature_tables_ready(con, ('marketing_consent',)):
+            return {'available': False, 'on': False}
+        row = con.execute('SELECT 1 FROM marketing_consent WHERE user_id=? AND withdrawn_at IS NULL', (user_id,)).fetchone()
+    return {'available': True, 'on': bool(row)}
+
+
+@app.post('/api/account/marketing')
+def marketing_choose(data: MarketingChoice, request: Request):
+    user_id, _, _ = session(request)
+    with db() as con:
+        if not feature_tables_ready(con, ('marketing_consent',)):
+            raise HTTPException(503, 'Email preferences are being prepared. Please try again later.')
+        set_marketing_consent(con, user_id, data.on, 'account')
+    return {'available': True, 'on': data.on}
 
 
 @app.get('/api/orders')
@@ -1735,6 +1776,8 @@ def account(data: Account, background_tasks: BackgroundTasks, request: Request):
             user_id = reclaim_account(con, email, name, salt, hashed)
             if not user_id:
                 raise HTTPException(409, 'This account already exists. Please sign in.')
+        if data.marketing and feature_tables_ready(con, ('marketing_consent',)):
+            set_marketing_consent(con, user_id, True, 'signup')
         code = new_confirm_code(con, user_id)
     if code:
         background_tasks.add_task(send_confirm_code, email, name, code)
@@ -2952,19 +2995,31 @@ class InstallationRegistration(BaseModel):
 
 USAGE_FEATURES = ('website', 'presentation', 'screen', 'google')
 GOOGLE_UNVERIFIED_LIMIT = 100
-USAGE_LIMITS = {'basic': {'website': 5, 'presentation': 5, 'screen': 15},
-                'pro': {'website': 10, 'presentation': 10, 'screen': 30}}
-USAGE_WINDOWS = {'website': 'week', 'presentation': 'week', 'screen': 'month'}
+USAGE_LIMITS = {'basic': {'website': 5, 'presentation': 5, 'screen': 5},
+                'pro': {'website': 10, 'presentation': 10, 'screen': 10}}
+USAGE_WINDOWS = {'website': 'week', 'presentation': 'week', 'screen': 'day'}
+
+
+def app_134(con, inst_id: str | None = None, user_id: int | None = None) -> bool:
+    """True when this computer (or any computer of this account) has reported AVARA 1.3.4 or newer."""
+    column, value = ('user_id', user_id) if user_id is not None else ('id', inst_id)
+    for (version,) in con.execute(f'SELECT app_version FROM app_installations WHERE {column}=?', (value,)).fetchall():
+        parts = re.findall(r'\d+', str(version or ''))[:3]
+        if tuple(int(p) for p in parts) >= (1, 3, 4):
+            return True
+    return False
 USAGE_LABELS = {'website': 'Websites', 'presentation': 'Presentations', 'screen': 'Screen tasks'}
 
 
 def _quota_period(tier: str, feature: str, now: int) -> int:
     """Server UTC window key. Client clocks and installation resets cannot select it."""
-    utc = time.gmtime(now)
-    if feature in ('website', 'presentation') and tier in ('basic', 'pro'):
-        iso = datetime.fromtimestamp(now, timezone.utc).isocalendar()
+    day = datetime.fromtimestamp(now, timezone.utc)
+    if tier in ('basic', 'pro'):
+        if feature == 'screen':
+            return day.year * 10000 + day.month * 100 + day.day
+        iso = day.isocalendar()
         return iso.year * 100 + iso.week
-    return utc.tm_year * 12 + utc.tm_mon
+    return day.year * 12 + day.month
 
 
 def _migrate_paid_month_counter(con, owner: str, feature: str, tier: str, now: int, week_period: int) -> None:
@@ -2977,7 +3032,7 @@ def _migrate_paid_month_counter(con, owner: str, feature: str, tier: str, now: i
     cutover = int(row[0])
     if _quota_period(tier, feature, cutover) != week_period:
         return
-    old_period = _quota_period(tier, 'screen', cutover)
+    old_period = _quota_period('', feature, cutover)  # the old counters were monthly
     merge = 'MAX' if isinstance(con, sqlite3.Connection) else 'GREATEST'
     con.execute('INSERT INTO plan_feature_usage(owner_key,period,feature,count) '
                 'SELECT owner_key,?,feature,count FROM plan_feature_usage '
@@ -2988,7 +3043,7 @@ def _migrate_paid_month_counter(con, owner: str, feature: str, tier: str, now: i
                 (week_period, owner, old_period, feature))
 
 
-def plan_usage(tier: str, six_month, usage_json, usage_at, plan_id: str = '') -> dict:
+def plan_usage(tier: str, six_month, usage_json, usage_at, plan_id: str = '', modern: bool = True) -> dict:
     """Per feature quota report. 'reported' is when the app last sent its local usage count."""
     try:
         used = json.loads(usage_json) if usage_json else {}
@@ -2996,11 +3051,15 @@ def plan_usage(tier: str, six_month, usage_json, usage_at, plan_id: str = '') ->
         used = {}
     items = []
     limits = FREE_FEATURE_LIMITS if plan_id == 'free' else USAGE_LIMITS.get(tier, {})
+    windows = FREE_WINDOWS if plan_id == 'free' else USAGE_WINDOWS
+    if not modern:
+        limits = LEGACY_FREE_LIMITS if plan_id == 'free' else dict.fromkeys(limits)
+        windows = dict.fromkeys(USAGE_LABELS, 'month')
     for key in ('website', 'presentation', 'screen'):
         count = int(used.get(key, 0) or 0)
         limit = limits.get(key, 0)
         items.append({'feature': key, 'label': USAGE_LABELS[key], 'used': count, 'limit': limit,
-                      'window': 'month' if plan_id == 'free' or key == 'screen' else USAGE_WINDOWS.get(key, 'month'),
+                      'window': windows.get(key, 'month'),
                       'left': None if limit is None else max(0, limit - count)})
     return {'items': items, 'reported_at': usage_at}
 
@@ -3676,13 +3735,18 @@ def _free_usage_view(con, inst_id: str, now: int) -> dict:
         return {'plan': None, 'period_start': None, 'features': {}}
     period_start = _account_free_period(con, account[0], now)
     _import_free_usage(con, account[0])
-    counts = {feature: 0 for feature in FREE_FEATURE_LIMITS}
-    counts.update({feature: int(count) for feature, count in con.execute(
-        'SELECT feature,count FROM account_free_usage WHERE user_id=? AND period_start=?', (account[0], period_start)).fetchall()})
+    modern = app_134(con, inst_id)
+    limits = FREE_FEATURE_LIMITS if modern else LEGACY_FREE_LIMITS
+    starts = {key: ai_chat.week_start(now) if modern and FREE_WINDOWS[key] == 'week' else period_start for key in limits}
+    counts = {}
+    for key in limits:
+        row = con.execute('SELECT count FROM account_free_usage WHERE user_id=? AND period_start=? AND feature=?',
+                          (account[0], starts[key], key)).fetchone()
+        counts[key] = int(row[0]) if row else 0
     return {'plan': 'free', 'period_start': period_start,
             'features': {key: {'used': counts[key], 'limit': limit, 'remaining': max(0, limit-counts[key]),
-                               'window': 'month', 'period_start': period_start}
-                         for key, limit in FREE_FEATURE_LIMITS.items()}}
+                               'window': FREE_WINDOWS[key] if modern else 'month', 'period_start': starts[key]}
+                         for key, limit in limits.items()}}
 
 
 @app.post('/api/v2/feature/consume')
@@ -3713,22 +3777,26 @@ def consume_feature(data: FeatureUseRequest, request: Request, response: Respons
                 raise HTTPException(403, 'Sign in to your confirmed AVARA account to use Free.')
             period_start = _account_free_period(con, row[6], now)
             _import_free_usage(con, row[6])
-            limit = FREE_FEATURE_LIMITS[feature]
+            modern = app_134(con, inst_id)
+            limit = (FREE_FEATURE_LIMITS if modern else LEGACY_FREE_LIMITS)[feature]
+            window = FREE_WINDOWS[feature] if modern else 'month'
+            if window == 'week':
+                period_start = ai_chat.week_start(now)
             used = con.execute('INSERT INTO account_free_usage(user_id,period_start,feature,count) VALUES (?,?,?,1) '
                                'ON CONFLICT(user_id,period_start,feature) DO UPDATE SET count=account_free_usage.count+1 '
                                'WHERE account_free_usage.count<? RETURNING count',
                                (row[6], period_start, feature, limit)).fetchone()
             if not used:
-                reset = 'It resets automatically next month.'
+                reset = 'It resets on Monday (00:00 UTC).' if window == 'week' else 'It resets automatically next month.'
                 raise HTTPException(429, f'Your AVARA Free allowance for {feature.replace("_", " ")} is used. {reset}')
             count = int(used[0])
             return {'ok': True, 'plan': 'free', 'feature': feature, 'used': count, 'limit': limit,
-                    'remaining': max(0, limit-count), 'period_start': period_start, 'window': 'month'}
+                    'remaining': max(0, limit-count), 'period_start': period_start, 'window': window}
         if feature == 'google_write' and tier != 'pro':
             raise HTTPException(403, 'Google Workspace changes require AVARA Pro.')
         if feature in ('agent_mode','remote_control') and plan_id == 'free_week':
             raise HTTPException(403, 'This feature is not included with the Plus free week.')
-        if feature in FREE_FEATURE_LIMITS:
+        if feature in FREE_FEATURE_LIMITS and app_134(con, inst_id):
             limits = USAGE_LIMITS.get(tier, {})
             if feature not in limits:
                 raise HTTPException(403, 'This feature is not included with the current plan.')
@@ -3771,6 +3839,8 @@ def paid_plan_usage(data: TokenRequest, request: Request, response: Response):
             raise HTTPException(403, 'An active paid plan is required.')
         if not row[2] or email_unconfirmed(con, row[2]):
             raise HTTPException(403, 'Sign in to your confirmed AVARA account to view usage.')
+        if not app_134(con, inst_id):
+            raise HTTPException(403, 'Usage limits start with AVARA 1.3.4.')
         owner = f'user:{row[2]}'
         features = {}
         for key, limit in USAGE_LIMITS[row[1]].items():
@@ -4659,13 +4729,14 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
                 WHERE {clause} ORDER BY e.updated_at DESC LIMIT 300''', params,
         ).fetchall()
         plans = plan_catalog(con)
+        modern = {r[1] for r in rows if r[1] and app_134(con, r[1])}
     now = int(time.time())
     return {'entitlements': [{
         'id': r[0], 'installation_id': r[1], 'legacy': bool(r[2]), 'plan_id': r[3], 'plan_name': r[4], 'tier': r[5],
         'six_month': bool(r[6]), 'state': 'expired' if r[7] == 'active' and r[9] <= now else r[7],
         'starts_at': r[8], 'expires_at': r[9], 'paused_at': r[10], 'source_order_id': r[11],
         'legacy_order_id': r[12], 'updated_at': r[13], 'platform': r[14], 'last_seen': r[15],
-        'customer_name': r[16], 'customer_email': r[17], 'usage': plan_usage(r[5], r[6], r[18], r[19], r[3]),
+        'customer_name': r[16], 'customer_email': r[17], 'usage': plan_usage(r[5], r[6], r[18], r[19], r[3], r[1] in modern),
         'first_seen': r[20],
     } for r in rows], 'plans': plans, 'server_time': now}
 
@@ -6165,7 +6236,6 @@ def ai_account(con, inst_id: str, now: int):
     key) or the database: a registered owner computer, or an account listed as unlimited. Never from an email address.
     """
     week = ai_chat.week_start(now)
-    day = now - now % 86400
     contact = customer_contact(con, inst_id)
     user_id = contact[0] if contact else None
     who = user_id or ai_subject(inst_id)
@@ -6180,8 +6250,8 @@ def ai_account(con, inst_id: str, now: int):
     if not row:
         return who, 'none', 0, week
     label = 'free' if row[0] == FREE_PLAN['id'] else 'pro_trial' if row[0] == PRO_TRIAL['id'] else 'free_week' if row[0] == FREE_WEEK['id'] else row[1]
-    period = week if label == 'free' else day
-    return who, label, ai_chat.LIMITS.get(label, 0), period
+    # the free week is one allowance, even when it runs across a Monday
+    return who, label, ai_chat.WEEKLY.get(label, 0), int(row[2]) if label == 'free_week' else week
 
 
 def ai_used(con, user_id: int, week: int) -> int:
@@ -6235,11 +6305,8 @@ def ai_status(data: AiStatusRequest, request: Request, response: Response):
         if not ai_chat.enabled() or not ai_ready(con):
             return {'enabled': False}
         account = ai_account(con, inst_id, now)
-        reset_at = account[3] + (7 * 86400 if account[1] == 'free' else 86400)
         return {'enabled': True, 'public': not ai_chat.beta_only(), 'soon': account[1] == 'soon', 'plan': account[1],
-                'limit': account[2], 'used': ai_used(con, account[0], account[3]),
-                'window': 'week' if account[1] == 'free' else 'day',
-                'reset_at': reset_at}
+                'limit': account[2], 'used': ai_used(con, account[0], account[3])}
 
 
 @app.post('/api/v2/ai/chat')
@@ -6304,7 +6371,7 @@ def owner_ai(request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
     now = int(time.time())
     result = {'enabled': ai_chat.enabled(), 'keys': {name: bool(value) for name, value in ai_chat.keys().items()},
-              'beta_only': ai_chat.beta_only(), 'limits': ai_chat.LIMITS, 'ready': False, 'messages': 0, 'calls': 0,
+              'beta_only': ai_chat.beta_only(), 'limits': ai_chat.WEEKLY, 'ready': False, 'messages': 0, 'calls': 0,
               'accounts': [], 'beta': [], 'unlimited': [], 'computers': []}
     with db() as con:
         require_licensing(con)

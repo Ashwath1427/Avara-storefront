@@ -31,6 +31,7 @@ except ImportError:
 logger = logging.getLogger('avara.calls')
 
 MONTHLY = {'free': 0, 'free_week': 3, 'basic': 5, 'pro': 15}  # free week is counted over the trial
+LEGACY_MONTHLY = {'free_week': 3, 'basic': 20, 'pro': 60}  # accounts with no AVARA 1.3.4 computer
 TESTS_A_DAY = 5               # customers; the owner's computers have no limit
 MAX_SECONDS = 300
 RETRY_SECONDS = 120
@@ -378,7 +379,8 @@ def install(app, store):
             return who, 'none', 0, since
         label = ('free' if row[0] == store.FREE_PLAN['id'] else
                  'free_week' if row[0] == store.FREE_WEEK['id'] else row[1])
-        return who, label, MONTHLY.get(label, 0), int(row[2]) if label == 'free_week' else since
+        modern = store.app_134(con, user_id=contact[0]) if contact else store.app_134(con, inst)
+        return who, label, (MONTHLY if modern else LEGACY_MONTHLY).get(label, 0), int(row[2]) if label == 'free_week' else since
 
     def used(con, who, since) -> int:
         return con.execute("SELECT COUNT(*) FROM calls WHERE subject=? AND kind!='test' AND plain=0 AND status!='cancelled' "

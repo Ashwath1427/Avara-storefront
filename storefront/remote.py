@@ -72,6 +72,10 @@ def install(app, store):
             plan = row[0] if row[0] in ('free', 'free_week', 'pro_trial') else row[2]
             if plan not in REMOTE_MONTH_SECONDS:
                 return None
+            with store.db() as con:
+                modern = store.app_134(con, inst)
+            if not modern:  # AVARA 1.3.3 and older: as before, unmetered on paid plans and not on Free
+                return None if row[0] in ('free', 'free_week') else ('legacy', f'installation:{inst}')
             return plan, (f'user:{row[1]}' if row[1] else f'installation:{inst}')
         except Exception:
             logger.warning('remote: plan lookup failed')
@@ -102,6 +106,8 @@ def install(app, store):
         """Reserve available monthly seconds atomically so concurrent sockets cannot exceed the plan cap."""
         now = int(time.time())
         period = month_period(now)
+        if plan == 'legacy':
+            return 'legacy', SESSION_SECONDS, 0, period, ''
         cap = REMOTE_MONTH_SECONDS[plan]
         utc = time.gmtime(now)
         year, month = (utc.tm_year + 1, 1) if utc.tm_mon == 12 else (utc.tm_year, utc.tm_mon + 1)
@@ -151,6 +157,8 @@ def install(app, store):
         if not entitlement:
             raise HTTPException(403, 'An active AVARA plan is required.')
         plan, owner = entitlement
+        if plan == 'legacy':
+            return {'seconds': 30}
         now = int(time.time())
         period = month_period(now)
         with store.db() as con:
@@ -173,6 +181,8 @@ def install(app, store):
         return {'seconds': grant}
 
     def finish_remote(session_id: str, owner_key: str, period: int, reserved: int, elapsed: float) -> None:
+        if session_id == 'legacy':
+            return
         used = min(reserved, max(1, int(elapsed + 0.999)))
         try:
             with store.db() as con:
