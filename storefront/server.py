@@ -3035,6 +3035,50 @@ def app_134(con, inst_id: str | None = None, user_id: int | None = None) -> bool
         if tuple(int(p) for p in parts) >= (1, 3, 4):
             return True
     return False
+
+
+# Goodwill for customers who paid for "no usage cap" before 1.3.4: the 6-Month Pro plan was sold with it. It lasts until the end of
+# the term they paid for and is decided only from the server's own order and entitlement records, never from the app or an id.
+GRANDFATHERED_UNCAPPED_PLANS = ('six_month_pro',)
+GRANDFATHERED_FEATURES = ('website', 'presentation', 'screen')
+
+
+def grandfather_cutoff() -> int:
+    """Orders placed before this moment (midnight India time, AVARA_GRANDFATHER_BEFORE=YYYY-MM-DD, default 2026-12-17) can qualify."""
+    day = os.getenv('AVARA_GRANDFATHER_BEFORE', '').strip() or '2026-12-17'
+    try:
+        return int(datetime.fromisoformat(day).replace(tzinfo=IST).timestamp())
+    except ValueError:
+        logger.warning('AVARA_GRANDFATHER_BEFORE is not a date; using 2026-12-17.')
+        return int(datetime(2026, 12, 17, tzinfo=IST).timestamp())
+
+
+def grandfathered_until(con, plan_id: str, state: str, starts_at: int, expires_at: int, source_order_id, legacy_order_id, now: int):
+    """End of the uncapped benefit for this entitlement, or None when it does not qualify.
+    It qualifies only when: the entitlement is an active 6-Month Pro term; it is backed by an APPROVED order for that very plan
+    (a licence order at the full plan price, or an old-style storefront order) that was placed before the cut-off; and the term
+    has not ended. Renewals are new orders after the cut-off, so they follow the current limits; referral or admin extensions
+    cannot lengthen it because the end is capped at the original term from the entitlement's start."""
+    if plan_id not in GRANDFATHERED_UNCAPPED_PLANS or state != 'active' or expires_at <= now or starts_at > now:
+        return None
+    plan = con.execute('SELECT term_days,price_inr FROM plans WHERE id=?', (plan_id,)).fetchone()
+    if not plan:
+        return None
+    ordered_at = None
+    if source_order_id:
+        order = con.execute('SELECT plan_id,price_inr,status,created FROM license_orders WHERE id=?', (source_order_id,)).fetchone()
+        if order and order[2] == 'approved' and order[0] == plan_id and int(order[1]) >= int(plan[1]) > 0:
+            ordered_at = int(order[3])
+    elif legacy_order_id:
+        order = con.execute('SELECT plan,status,created,deleted_at FROM orders WHERE id=?', (legacy_order_id,)).fetchone()
+        if order and order[1] == 'approved' and order[3] is None and str(order[0]).startswith('6-Month Pro'):
+            ordered_at = int(order[2])
+    if ordered_at is None or ordered_at >= grandfather_cutoff():
+        return None
+    end = min(int(expires_at), int(starts_at) + int(plan[0]) * 86400)
+    return end if end > now else None
+
+
 USAGE_LABELS = {'website': 'Websites', 'presentation': 'Presentations', 'screen': 'Screen tasks'}
 
 
@@ -3070,7 +3114,7 @@ def _migrate_paid_month_counter(con, owner: str, feature: str, tier: str, now: i
                 (week_period, owner, old_period, feature))
 
 
-def plan_usage(tier: str, six_month, usage_json, usage_at, plan_id: str = '', modern: bool = True) -> dict:
+def plan_usage(tier: str, six_month, usage_json, usage_at, plan_id: str = '', modern: bool = True, grandfathered: bool = False) -> dict:
     """Per feature quota report. 'reported' is when the app last sent its local usage count."""
     try:
         used = json.loads(usage_json) if usage_json else {}
@@ -3082,6 +3126,8 @@ def plan_usage(tier: str, six_month, usage_json, usage_at, plan_id: str = '', mo
     if not modern:
         limits = LEGACY_FREE_LIMITS if plan_id == 'free' else dict.fromkeys(limits)
         windows = dict.fromkeys(USAGE_LABELS, 'month')
+    elif grandfathered:
+        limits = dict.fromkeys(GRANDFATHERED_FEATURES)
     for key in ('website', 'presentation', 'screen'):
         count = int(used.get(key, 0) or 0)
         limit = limits.get(key, 0)
@@ -3790,8 +3836,8 @@ def consume_feature(data: FeatureUseRequest, request: Request, response: Respons
         con.execute('BEGIN IMMEDIATE')
         now = int(time.time())
         refresh_free_period(con, inst_id, now)
-        row = con.execute("SELECT e.plan_id,e.tier,e.six_month,e.state,e.expires_at,e.starts_at,i.user_id FROM entitlements e "
-                          "JOIN app_installations i ON i.id=e.installation_id WHERE e.installation_id=?", (inst_id,)).fetchone()
+        row = con.execute("SELECT e.plan_id,e.tier,e.six_month,e.state,e.expires_at,e.starts_at,i.user_id,e.source_order_id,e.legacy_order_id "
+                          "FROM entitlements e JOIN app_installations i ON i.id=e.installation_id WHERE e.installation_id=?", (inst_id,)).fetchone()
         if not row or row[3] != 'active' or row[4] <= now or row[5] > now:
             raise HTTPException(403, 'An active AVARA plan is required for this feature.')
         plan_id, tier = row[0], row[1]
@@ -3835,6 +3881,13 @@ def consume_feature(data: FeatureUseRequest, request: Request, response: Respons
             period = _quota_period(tier, feature, now)
             _migrate_paid_month_counter(con, owner, feature, tier, now, period)
             limit = limits[feature]
+            if grandfathered_until(con, plan_id, row[3], row[5], row[4], row[7], row[8], now):
+                # Paid for "no usage cap": counted for the owner's report, never refused. limit/remaining None = unlimited.
+                used = con.execute('INSERT INTO plan_feature_usage(owner_key,period,feature,count) VALUES (?,?,?,1) '
+                                   'ON CONFLICT(owner_key,period,feature) DO UPDATE SET count=plan_feature_usage.count+1 RETURNING count',
+                                   (owner, period, feature)).fetchone()
+                return {'ok': True, 'plan': plan_id, 'feature': feature, 'used': int(used[0]), 'limit': None, 'remaining': None,
+                        'unlimited': True, 'period_start': period, 'window': USAGE_WINDOWS.get(feature, 'month')}
             used = con.execute('INSERT INTO plan_feature_usage(owner_key,period,feature,count) VALUES (?,?,?,1) '
                                'ON CONFLICT(owner_key,period,feature) DO UPDATE SET count=plan_feature_usage.count+1 '
                                'WHERE plan_feature_usage.count<? RETURNING count',
@@ -3859,7 +3912,8 @@ def paid_plan_usage(data: TokenRequest, request: Request, response: Response):
             raise HTTPException(503, 'Plan usage tracking is being prepared. Please try again shortly.')
         con.execute('BEGIN IMMEDIATE')
         now = int(time.time())
-        row = con.execute("SELECT e.plan_id,e.tier,i.user_id,e.six_month FROM entitlements e JOIN app_installations i "
+        row = con.execute("SELECT e.plan_id,e.tier,i.user_id,e.six_month,e.state,e.starts_at,e.expires_at,e.source_order_id,e.legacy_order_id "
+                          "FROM entitlements e JOIN app_installations i "
                           "ON i.id=e.installation_id WHERE e.installation_id=? AND e.state='active' AND e.starts_at<=? AND e.expires_at>?",
                           (inst_id, now, now)).fetchone()
         if not row or row[0] == 'free' or row[1] not in USAGE_LIMITS:
@@ -3870,12 +3924,17 @@ def paid_plan_usage(data: TokenRequest, request: Request, response: Response):
             raise HTTPException(403, 'Usage limits start with AVARA 1.3.4.')
         owner = f'user:{row[2]}'
         features = {}
+        unlimited = bool(grandfathered_until(con, row[0], row[4], row[5], row[6], row[7], row[8], now))
         for key, limit in paid_limits(row[1], row[3]).items():
             period = _quota_period(row[1], key, now)
             _migrate_paid_month_counter(con, owner, key, row[1], now, period)
             used = con.execute('SELECT count FROM plan_feature_usage WHERE owner_key=? AND period=? AND feature=?',
                                (owner, period, key)).fetchone()
             count = int(used[0]) if used else 0
+            if unlimited:
+                features[key] = {'used': count, 'limit': None, 'remaining': None, 'unlimited': True,
+                                 'period_start': period, 'window': USAGE_WINDOWS.get(key, 'month')}
+                continue
             features[key] = {'used': count, 'limit': limit, 'remaining': max(0, limit-count),
                               'period_start': period, 'window': USAGE_WINDOWS.get(key, 'month')}
         return {'plan': row[0], 'features': features}
@@ -4757,13 +4816,15 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
         ).fetchall()
         plans = plan_catalog(con)
         modern = {r[1] for r in rows if r[1] and app_134(con, r[1])}
+        now = int(time.time())
+        grandfathered = {r[0] for r in rows if grandfathered_until(con, r[3], r[7], r[8], r[9], r[11], r[12], now)}
     now = int(time.time())
     return {'entitlements': [{
         'id': r[0], 'installation_id': r[1], 'legacy': bool(r[2]), 'plan_id': r[3], 'plan_name': r[4], 'tier': r[5],
         'six_month': bool(r[6]), 'state': 'expired' if r[7] == 'active' and r[9] <= now else r[7],
         'starts_at': r[8], 'expires_at': r[9], 'paused_at': r[10], 'source_order_id': r[11],
         'legacy_order_id': r[12], 'updated_at': r[13], 'platform': r[14], 'last_seen': r[15],
-        'customer_name': r[16], 'customer_email': r[17], 'usage': plan_usage(r[5], r[6], r[18], r[19], r[3], r[1] in modern),
+        'customer_name': r[16], 'customer_email': r[17], 'usage': plan_usage(r[5], r[6], r[18], r[19], r[3], r[1] in modern, r[0] in grandfathered),
         'first_seen': r[20],
     } for r in rows], 'plans': plans, 'server_time': now}
 
