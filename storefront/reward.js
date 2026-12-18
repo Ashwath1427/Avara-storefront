@@ -42,7 +42,8 @@
     feedback('Checking the seal...'); el('reward-refresh').disabled = true;
     try {
       const response = await fetch('/api/reward', {cache: 'no-store'}); const data = await response.json();
-      if (!response.ok) throw new Error(response.status === 401 ? 'Sign in using the account form, then reopen this lock.' : data.detail || 'Could not load the lock.');
+      if (response.status === 401) { el('reward-feedback').innerHTML = 'The hints appear after you sign in. <a href="/account.html">Sign in or create a free account</a>, then reopen this lock.'; return; }
+      if (!response.ok) throw new Error(data.detail || 'Could not load the lock.');
       show(data);
     } catch (error) { feedback(error.message || 'Could not reach AVARA. Open this page through its server.'); }
     finally { el('reward-refresh').disabled = false; }

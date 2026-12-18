@@ -1033,8 +1033,13 @@ def email_transport():
     return None
 
 @app.get('/api/session')
-def current_session(request: Request):
-    user_id, name, _ = session(request)
+def current_session(request: Request, probe: bool = False):
+    try:
+        user_id, name, _ = session(request)
+    except HTTPException as error:
+        if probe and error.status_code == 401:  # an expected answer on public pages: still no data without a login
+            return {'name': None, 'confirm': False, 'signed_in': False}
+        raise
     with db() as con:
         return {'name': name, 'confirm': email_unconfirmed(con, user_id)}
 
@@ -1164,6 +1169,67 @@ def contact_page(name: str, media_type: str = 'text/html', **kwargs) -> Response
     return Response(text, media_type=media_type, **kwargs)
 
 
+def _share_tags(text: str, path: str) -> str:
+    """Canonical and share tags for a plain page, from its own title and description."""
+    title = re.search(r'<title>(.*?)</title>', text, re.S)
+    desc = re.search(r'<meta name="description" content="([^"]*)">', text)
+    tags = ''
+    if 'rel="canonical"' not in text:
+        tags += f'<link rel="canonical" href="{_SITE}{path}">'
+    tags += f'<meta property="og:site_name" content="AVARA"><meta property="og:type" content="website"><meta property="og:url" content="{_SITE}{path}">'
+    if title:
+        tags += f'<meta property="og:title" content="{title.group(1)}">'
+    if desc:
+        tags += f'<meta property="og:description" content="{desc.group(1)}">'
+    tags += f'<meta property="og:image" content="{_SITE}/site3d/avara-assets/avara-doomsday-512.png"><meta name="twitter:card" content="summary"><meta name="twitter:image" content="{_SITE}/site3d/avara-assets/avara-doomsday-512.png">'
+    return text.replace('</head>', tags + '</head>', 1) if '</head>' in text else text.replace('<body>', tags + '<body>', 1)
+
+
+def _with_chrome(response: Response, path: str) -> Response:
+    """Give a plain public page (terms, privacy, setup...) the same header and footer as the storefront pages.
+    The markup is read from index.html so there is one copy to maintain."""
+    shell = (ROOT / 'index.html').read_text(encoding='utf-8')
+    header = re.search(r'<header class="topbar">.*?</header>', shell, re.S)
+    footer = re.search(r'<footer>.*?</footer>', shell, re.S)
+    if not header or not footer:
+        return response
+    text = response.body.decode('utf-8').replace('<a href="/">Back to AVARA</a>', '')  # the header already links home
+    text = _share_tags(text, path)
+    text = text.replace('<body>', '<body class="has-chrome">' + header.group(0), 1)
+    text = text.replace('</body>', footer.group(0) + '</body>', 1)
+    return Response(text, media_type=response.media_type)
+
+
+_SITE = 'https://avara-storefront.onrender.com'
+# (canonical path, robots, title, description) for the pages cut from the shared storefront shell
+_PAGE_SEO = {
+    'home': ('/classic', None, 'AVARA plans and pricing | Desktop AI assistant for Windows and Mac',
+             'Compare AVARA Free, Plus, Pro and six-month plans, see what each includes, and download AVARA 1.3.3 for Windows or Apple Silicon Mac.'),
+    'account': ('/account.html', 'noindex, follow', None, None),
+    'early-access': ('/early-access.html', None, 'AVARA early access list | Get updates on what is next',
+                     'Join the AVARA early-access list for updates on what is coming next. Joining does not pay for a plan or start a trial.'),
+}
+
+
+def _apply_page_seo(markup: str, page_key: str) -> str:
+    seo = _PAGE_SEO.get(page_key)
+    if not seo:
+        return markup
+    path, robots, title, description = seo
+    markup = re.sub(r'<link rel="canonical" href="[^"]*">', f'<link rel="canonical" href="{_SITE}{path}">', markup, count=1)
+    extra = f'<meta property="og:site_name" content="AVARA"><meta property="og:type" content="website"><meta property="og:url" content="{_SITE}{path}">'
+    if title:
+        markup = re.sub(r'<title>.*?</title>', lambda _m: f'<title>{html.escape(title, quote=False)}</title>', markup, count=1, flags=re.S)
+        extra += f'<meta property="og:title" content="{html.escape(title)}">'
+    if description:
+        markup = re.sub(r'<meta name="description" content="[^"]*">', lambda _m: f'<meta name="description" content="{html.escape(description)}">', markup, count=1)
+        extra += f'<meta property="og:description" content="{html.escape(description)}">'
+    extra += f'<meta property="og:image" content="{_SITE}/site3d/avara-assets/avara-doomsday-512.png"><meta name="twitter:card" content="summary">'
+    if robots:
+        extra += f'<meta name="robots" content="{robots}">'
+    return markup.replace('</head>', extra + '</head>', 1)
+
+
 def _element_span_by_id(markup: str, tag: str, element_id: str):
     """Return the source span for a balanced HTML element, without a parser dependency."""
     opening = re.search(rf'<{tag}\b(?=[^>]*\bid=["\']{re.escape(element_id)}["\'])[^>]*>', markup, re.I)
@@ -1274,7 +1340,7 @@ def _public_storefront_page(page_key: str) -> str:
     route_titles = {'account': 'Account', 'early-access': 'Early Access', 'download-page': 'Download'}
     if page_key in route_titles:
         markup = re.sub(r'<title>.*?</title>', f'<title>AVARA | {route_titles[page_key]}</title>', markup, count=1, flags=re.I | re.S)
-    return markup
+    return _apply_page_seo(markup, page_key)
 
 
 @app.get('/')
@@ -1283,6 +1349,11 @@ def home(request: Request):
     if legacy_download in PUBLIC_PLATFORMS:
         return download_entry(request, legacy_download)
     return FileResponse(ROOT / 'site3d' / 'index.html', headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/favicon.ico', include_in_schema=False)
+def favicon_ico():
+    return FileResponse(ROOT / 'site3d' / 'favicon.ico', media_type='image/x-icon', headers={'Cache-Control': 'public, max-age=86400'})
 
 
 @app.get('/classic')
@@ -1383,9 +1454,9 @@ def page(page: str, request: Request):
             if email_unconfirmed(con, user_id):
                 return RedirectResponse(_account_download_url(platform or None), status_code=303, headers={'Cache-Control': 'no-store'})
         return HTMLResponse(_public_storefront_page('download-page'), headers={'Cache-Control': 'no-store'})
-    if page not in ('terms', 'privacy', 'setup', 'reviews'):
+    if page not in ('terms', 'privacy', 'setup', 'reviews', 'changelog'):
         raise HTTPException(404)
-    return contact_page(page + '.html')
+    return _with_chrome(contact_page(page + '.html'), f'/{page}.html')
 
 
 # --- Google Drive Picker hand-back -------------------------------------------------------------

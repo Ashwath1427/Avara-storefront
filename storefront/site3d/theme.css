@@ -50,3 +50,27 @@ body::after { content:""; position:fixed; inset:0; z-index:-1; pointer-events:no
 .btn:not(.ghost):not(.secondary):not(.danger):not(.bad):not(.line):hover,.btn.primary:hover { background:#fff !important; }
 .plan:not(.pro) .btn,.plan .btn.secondary { background:transparent !important; color:#e8ede9 !important; border-color:#929a9655; }
 .plan:not(.pro) .btn:hover,.plan .btn.secondary:hover { background:#a4c85a1a !important; border-color:#a4c85a; }
+
+/* Shared header and footer on pages that have no storefront stylesheet of their own (terms, privacy, setup, changelog, reviews). */
+body.has-chrome .wrap { width:min(1180px,calc(100% - 32px)); margin-inline:auto; }
+body.has-chrome .topbar { position:sticky; z-index:5; }
+body.has-chrome .nav { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+body.has-chrome .brand { display:inline-flex; align-items:center; color:#e8ede9; text-decoration:none; font-weight:800; }
+body.has-chrome .nav-links { display:flex; align-items:center; gap:22px; }
+body.has-chrome .nav-links a { color:#aab3ac; text-decoration:none; font-size:.92rem; font-weight:600; }
+body.has-chrome .nav-links a:hover { color:#e8ede9; }
+body.has-chrome .nav-links .btn { display:inline-flex; align-items:center; min-height:40px; padding:0 16px; border-radius:999px; background:#e8ede9; color:#071006; font-weight:700; }
+body.has-chrome .nav-menu { display:none; position:relative; }
+body.has-chrome .nav-menu summary { list-style:none; cursor:pointer; display:grid; place-items:center; min-width:44px; min-height:44px; border:1px solid #929a9647; border-radius:12px; color:#e8ede9; }
+body.has-chrome .nav-menu summary::-webkit-details-marker { display:none; }
+body.has-chrome .nav-menu[open] .menu-panel { position:absolute; right:0; top:calc(100% + 10px); display:grid; gap:4px; min-width:210px; padding:10px; border:1px solid #929a9647; border-radius:14px; background:#0b120df5; }
+body.has-chrome .menu-panel a { display:block; padding:8px 12px; border-radius:8px; }
+body.has-chrome .menu-panel a:hover { background:#162418; }
+@media (max-width:860px) { body.has-chrome .nav-links > a:not(.keep):not(.btn) { display:none; } body.has-chrome .nav-menu { display:block; } }
+body.has-chrome main { padding-top:24px; }
+body.has-chrome footer { margin-top:48px; padding-block:40px; border-top:1px solid #929a9626; color:#929a96; }
+body.has-chrome .foot { display:flex; flex-wrap:wrap; justify-content:space-between; gap:16px; align-items:center; }
+body.has-chrome .foot nav { display:flex; flex-wrap:wrap; gap:8px 20px; }
+body.has-chrome .foot a { color:#aab3ac; text-decoration:none; font-size:.9rem; }
+body.has-chrome .foot a:hover { color:#e8ede9; }
+body.has-chrome main { overflow-wrap:anywhere; }

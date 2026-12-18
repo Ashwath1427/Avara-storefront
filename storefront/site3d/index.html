@@ -4,26 +4,34 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#050a05">
-<link rel="icon" type="image/png" href="/site3d/avara-assets/avara-192.png">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="192x192" href="/site3d/avara-assets/avara-doomsday-192.png">
+<link rel="apple-touch-icon" href="/site3d/avara-assets/avara-doomsday-192.png">
+<link rel="preload" href="/site3d/assets/inter-latin-wght-normal-B-_oQOMI.woff2" as="font" type="font/woff2" crossorigin>
 <title>AVARA | Personal Desktop AI Assistant for Windows &amp; Mac</title>
-<meta name="description" content="AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
+<meta name="description" content="AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
 <meta property="og:title" content="AVARA — Your desktop. Your AI.">
-<meta property="og:description" content="AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
+<meta property="og:description" content="AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
 <meta property="og:type" content="website">
-<meta property="og:image" content="https://avara-storefront.onrender.com/site3d/social.jpg">
+<meta property="og:site_name" content="AVARA">
+<meta property="og:image" content="https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
 <meta property="og:url" content="https://avara-storefront.onrender.com/">
-<meta property="og:image:alt" content="AVARA desktop AI assistant">
-<meta name="twitter:card" content="summary_large_image">
+<meta property="og:image:alt" content="AVARA Doomsday logo: a silver A with a small metallic mask">
+<meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="AVARA | Personal Desktop AI Assistant">
-<meta name="twitter:description" content="AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac.">
-<meta name="twitter:image" content="https://avara-storefront.onrender.com/site3d/social.jpg">
+<meta name="twitter:description" content="AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac.">
+<meta name="twitter:image" content="https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png">
+<meta name="twitter:image:alt" content="AVARA Doomsday logo">
 <link rel="canonical" href="https://avara-storefront.onrender.com/">
 <meta name="google-site-verification" content="EJ07MIz7-MLJx7ISDg2V_h10CiAhQvd9xGqr5Kh5OQk" />
+<script>document.documentElement.className+=" js"</script>
 <script>
 // Links made for the previous homepage (#pricing, ?next=...) keep working: they open it at /classic.
 (function go() {
   if (!go.on) { go.on = 1; addEventListener('hashchange', go); }
-  var here = ['', '#home', '#main', '#meet', '#orbit', '#ask', '#workflows', '#platforms', '#phone', '#more', '#features', '#integrations', '#plans', '#finale'];
+  var here = ['', '#home', '#main', '#meet', '#orbit', '#ask', '#workflows', '#platforms', '#phone', '#more', '#features', '#integrations', '#plans', '#finale', '#avara-about'];
   var other = Array.from(new URLSearchParams(location.search).keys()).some(function (k) { return !/^(intro$|utm_|fbclid$|gclid$)/.test(k); });
   if (other || here.indexOf(location.hash) < 0) location.replace('/classic' + location.search + location.hash);
 })();
@@ -39,15 +47,33 @@
       "url": "https://avara-storefront.onrender.com/",
       "logo": {
         "@type": "ImageObject",
-        "url": "https://avara-storefront.onrender.com/site3d/avara-assets/avara-192.png"
-      }
+        "url": "https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png",
+        "width": 512,
+        "height": 512
+      },
+      "image": "https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png",
+      "description": "AVARA is a personal desktop AI assistant for Windows and Apple Silicon Macs, co-founded by Ashwath and Sai Charan.",
+      "founder": [
+        {
+          "@type": "Person",
+          "name": "Ashwath",
+          "jobTitle": "Co-Founder"
+        },
+        {
+          "@type": "Person",
+          "name": "Sai Charan",
+          "jobTitle": "Co-Founder"
+        }
+      ]
     },
     {
       "@type": "WebSite",
       "@id": "https://avara-storefront.onrender.com/#website",
       "url": "https://avara-storefront.onrender.com/",
       "name": "AVARA",
-      "publisher": { "@id": "https://avara-storefront.onrender.com/#organization" },
+      "publisher": {
+        "@id": "https://avara-storefront.onrender.com/#organization"
+      },
       "inLanguage": "en"
     },
     {
@@ -55,32 +81,196 @@
       "@id": "https://avara-storefront.onrender.com/#software",
       "name": "AVARA",
       "url": "https://avara-storefront.onrender.com/",
+      "image": "https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png",
       "applicationCategory": "DesktopEnhancementApplication",
-      "operatingSystem": "Windows 10 or 11 (64-bit); macOS 14 or later on Apple silicon",
-      "description": "AVARA is a desktop AI assistant for Windows and Apple silicon Mac, with voice commands, screen assistance, desktop controls, planning, Study Mode, website creation and integrations.",
-      "publisher": { "@id": "https://avara-storefront.onrender.com/#organization" }
+      "operatingSystem": "Windows 10 or 11 (64-bit); macOS 14 or later on Apple Silicon",
+      "softwareVersion": "1.3.3",
+      "description": "AVARA is a desktop AI assistant for Windows and Apple Silicon Mac, with voice commands, screen assistance, desktop controls, planning, Study Mode, website creation and integrations.",
+      "downloadUrl": "https://avara-storefront.onrender.com/#download",
+      "releaseNotes": "https://avara-storefront.onrender.com/changelog.html",
+      "creator": {
+        "@id": "https://avara-storefront.onrender.com/#organization"
+      },
+      "publisher": {
+        "@id": "https://avara-storefront.onrender.com/#organization"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://avara-storefront.onrender.com/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is AVARA?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "AVARA is a personal desktop AI assistant for Windows and Apple Silicon Macs, co-founded by Ashwath and Sai Charan. You can talk to it, let it understand your screen, control desktop apps, plan your day, study and create websites."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Who created and founded AVARA?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "AVARA was created and founded by its co-founders, Ashwath and Sai Charan."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Where can I download AVARA?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Download AVARA from the Download section of this website. Sign in or create a free account, then choose Windows or Apple Silicon Mac."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What is the latest public version of AVARA?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "The latest public version is AVARA 1.3.3, for Windows 10 or 11 (64-bit) and for Apple Silicon Macs on macOS 14 or later. The changelog lists what changed."
+          }
+        }
+      ]
     }
   ]
 }
 </script>
   <script type="module" crossorigin src="/site3d/assets/index-D64QyxNS-134-fix.js"></script>
   <link rel="stylesheet" crossorigin href="/site3d/assets/index-Ctt0pHIY.css">
-<style>#seo-fallback{font:16px/1.6 system-ui,sans-serif;color:#fbfdf8;background:#050a05;padding:2rem}#seo-fallback main{max-width:64rem;margin:auto}#seo-fallback a{color:inherit;margin:.25rem}#seo-fallback[hidden]{display:none}</style>
+<style>
+@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:optional;src:url(/site3d/assets/inter-latin-wght-normal-B-_oQOMI.woff2) format("woff2")}
+html{background:#060c08}
+body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-repeat;font-family:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif}
+#seo-fallback,#avara-about{color:#e8ede9;font:16px/1.65 "Inter",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+#seo-fallback{position:relative;min-height:100vh;min-height:100svh;display:grid;place-items:center;text-align:center;padding:clamp(1.5rem,5vw,4rem);background:radial-gradient(ellipse 80% 60% at 50% 30%,#12351e66,transparent 70%),radial-gradient(ellipse 90% 70% at 50% 25%,transparent 30%,#060c08e6 100%);transition:opacity .25s ease}
+.js #seo-fallback{position:fixed;inset:0;z-index:9999;overflow:auto;background-color:#060c08}
+.js #root{min-height:100vh;min-height:100svh}
+.js:not(.ready) #avara-about{visibility:hidden}
+#seo-fallback.is-done{opacity:0}
+#seo-fallback[hidden]{display:none}
+#seo-fallback main{max-width:56rem;display:flex;flex-direction:column;align-items:center}
+#seo-fallback .logo{width:112px;height:112px;border-radius:26px;box-shadow:0 0 0 1px #929a9633,0 18px 60px #356b3655}
+#seo-fallback .word{width:150px;height:auto;margin:1.5rem 0 .25rem;opacity:.95}
+#seo-fallback h1{text-wrap:balance;font-size:clamp(2.1rem,6vw,3.6rem);line-height:1.06;letter-spacing:-.035em;font-weight:600;margin:.4rem 0 .75rem}
+#seo-fallback p{color:#b9c3bb;max-width:38rem;margin:0 0 1.5rem}
+.avara-pills{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;align-items:center}
+.avara-pills a{color:#e8ede9;text-decoration:none;padding:.55rem 1rem;border:1px solid #929a9638;border-radius:999px;background:#0b120dcc;font-size:.92rem;transition:border-color .2s,background .2s}
+.avara-pills a:hover,.avara-pills a:focus-visible{border-color:#a4c85a88;background:#12351e}
+.avara-pills a.primary{background:#e8ede9;color:#071006;border-color:#e8ede9;font-weight:600}
+.avara-pills a.primary:hover,.avara-pills a.primary:focus-visible{background:#fff}
+#avara-about{position:relative;padding:clamp(3rem,8vw,6rem) clamp(1.25rem,5vw,3rem);background:linear-gradient(180deg,#060c0800,#08110b 40%,#060c08)}
+#avara-about .wrap{width:min(88%,1240px);margin-inline:auto}
+#avara-about .eyebrow{color:#929a96;font-size:.8rem;letter-spacing:.16em;text-transform:uppercase;margin:0 0 .75rem}
+#avara-about h2{font-size:clamp(1.8rem,4.5vw,3rem);line-height:1.08;letter-spacing:-.03em;font-weight:600;margin:0 0 1rem}
+#avara-about h3{font-size:1.05rem;margin:0 0 .35rem;font-weight:600}
+#avara-about p{color:#b9c3bb;margin:0 0 1rem}
+#avara-about a{color:#cfe3a0;text-underline-offset:.2em}
+.about-head{display:grid;grid-template-columns:auto 1fr;gap:clamp(1.25rem,4vw,3rem);align-items:center}
+.about-head img{width:clamp(104px,16vw,168px);height:auto;aspect-ratio:1;border-radius:24%;box-shadow:0 0 0 1px #929a9633,0 24px 70px #356b3655}
+.founders{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem;margin:2.5rem 0}
+.founder{display:flex;gap:1rem;align-items:center;padding:1.25rem 1.4rem;border:1px solid #929a9630;border-radius:20px;background:linear-gradient(180deg,#131c15cc,#0a100bcc);box-shadow:inset 0 1px 0 #e8ede912}
+.founder .mono{flex:none;width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;font-weight:600;letter-spacing:.02em;color:#e8ede9;background:radial-gradient(circle at 30% 25%,#356b36,#12351e 70%);box-shadow:0 0 0 1px #929a9640}
+.founder b{display:block;font-size:1.15rem;font-weight:600}
+.founder span.role{color:#929a96;font-size:.9rem}
+.faq{display:flex;flex-wrap:wrap;gap:1rem;margin:1.5rem 0 2.5rem}
+.faq div{flex:1 1 18rem;align-self:flex-start;padding:1.1rem 1.25rem;border:1px solid #929a9626;border-radius:16px;background:#0a100bb3}
+.faq p{margin:0}
+.release{padding:1.1rem 1.25rem;border:1px solid #a4c85a33;border-radius:16px;background:#12351e55;margin-bottom:2rem}
+.release p{margin:0}
+.about-foot{border-top:1px solid #929a9626;padding-top:1.25rem;margin-top:1rem}
+@media (max-width:560px){.about-head{grid-template-columns:1fr;justify-items:start}#seo-fallback .logo{width:88px;height:88px}}
+@media (prefers-reduced-motion:reduce){#seo-fallback{transition:none}.avara-pills a{transition:none}}
+.plan-mini{list-style:none;margin:1.25rem auto 1.5rem;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.75rem;max-width:68rem;text-align:left}
+.plan-mini li{display:grid;gap:.2rem;padding:1rem 1.1rem;border:1px solid #929a9626;border-radius:16px;background:#0a100bb3}
+.plan-mini strong{font-weight:600}.plan-mini span{color:#cfe3a0;font-size:.95rem}.plan-mini small{color:#b9c3bb;font-size:.85rem;line-height:1.45}
+/* Section backgrounds sit on a masked layer behind each section so every edge fades into the page colour instead of ending in a hard line. */
+.orbit-section,.voice-story,.create-story,.reel,.paired,.systems,.finale{isolation:isolate;position:relative;background:none!important}
+.orbit-section::before,.voice-story::before,.create-story::before,.reel::before,.paired::before,.systems::before,.finale::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:100vw;margin-left:-50vw;z-index:-1;pointer-events:none;-webkit-mask-image:linear-gradient(#0000,#000 110px,#000 calc(100% - 110px),#0000);mask-image:linear-gradient(#0000,#000 110px,#000 calc(100% - 110px),#0000)}
+.orbit-section::before{background:radial-gradient(44% 56% at 76% 54%,#26582442,#0000 72%),radial-gradient(34% 46% at 24% 58%,#193b18a6,#0000 75%),#0b140b}
+.voice-story::before{background:radial-gradient(at 50% 82%,#1e451d,#0000 66%),#0b140b}
+.create-story::before{background:radial-gradient(at 100% 50%,#265824,#0000 62%),#0b140b}
+.reel::before{background:#0b140b}
+.paired::before{background:radial-gradient(at 28% 54%,#1c3f1b5e,#0000 62%)}
+.systems::before{background:radial-gradient(closest-side,#1d411b,#0000)}
+.finale::before{background:radial-gradient(at 50% 27%,#1d431c,#0000 55%)}
+.create-story{border-top:0!important}
+.awakening{background:none!important}
+.awakening::after{content:"";position:absolute;inset:0;z-index:-3;pointer-events:none;background:radial-gradient(at 73% 45%,#1e451d 0%,#0d1d0d 41%,#060a06 77%)}
+.awakening{-webkit-mask-image:linear-gradient(#000 calc(100% - 150px),#0000 calc(100% - 4px));mask-image:linear-gradient(#000 calc(100% - 150px),#0000 calc(100% - 4px))}
+.awakening .bottom-tools{padding-bottom:40px}
+.experience .create-story{min-height:0;padding-bottom:0}
+.scrub .reel-frame{align-items:start}
+.experience .voice-story{position:relative;top:auto}
+.experience{--space:clamp(64px,7.5vw,120px)}
+.top-inner{background:#0d160de6}
+.capability-progress:before{right:76px}
+.capability-progress>span{max-width:calc(100% - 76px)}
+.reel-nav button[aria-current=true]{color:#fff;background:linear-gradient(145deg,#a8cb632a,#b7d47e0e);border-color:#a8cb63a6}
+.more-shots>div{display:flex;flex-wrap:wrap;justify-content:center}
+.more-shots>div>article{flex:0 1 calc(33.333% - 1rem);min-width:min(100%,18rem)}
+@media (max-width:900px){.orbit-section .orbit-dock{scrollbar-width:none;scroll-padding-inline:var(--gutter,22px)}.orbit-section .orbit-dock::-webkit-scrollbar{display:none}.orbit-section .orbit-dock::after{content:"";flex:0 0 var(--gutter,22px)}}
+</style>
+
 </head>
 <body style="margin:0;background:#050a05;color:#fbfdf8">
 <div id="root"></div>
-<section id="seo-fallback" aria-label="About AVARA">
+<section id="seo-fallback" aria-label="AVARA">
   <main>
+    <img class="logo" src="/site3d/avara-assets/avara-doomsday-192.png" width="112" height="112" alt="AVARA logo" fetchpriority="high">
     <h1>AVARA — Your desktop. Your AI.</h1>
-    <p>AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, understand your screen, control desktop apps, plan your day, study and create websites.</p>
-    <nav aria-label="AVARA information"><a href="/classic">Explore AVARA features and plans</a> · <a href="/setup.html">Setup guide</a> · <a href="/reviews.html">Community reviews</a> · <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a> · <a href="/download?platform=windows">Windows download</a></nav>
+    <p>AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, understand your screen, control desktop apps, plan your day, study and create websites.</p>
+    <nav class="avara-pills" aria-label="AVARA information"><a class="primary" href="/download?platform=windows">Get AVARA for Windows</a><a href="/classic">Features and plans</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Community reviews</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
   </main>
 </section>
+<section id="avara-about" aria-labelledby="about-title">
+  <div class="wrap">
+    <div class="about-head">
+      <img src="/site3d/avara-assets/avara-doomsday-512.png" width="168" height="168" alt="AVARA Doomsday logo: a silver A with a small metallic mask" loading="lazy" decoding="async">
+      <div>
+        <p class="eyebrow">About AVARA</p>
+        <h2 id="about-title">A personal AI assistant that lives on your desktop.</h2>
+        <p>AVARA is a personal desktop AI assistant for Windows and Apple Silicon Macs, co-founded by Ashwath and Sai Charan.</p>
+      </div>
+    </div>
+    <div class="founders" role="list" aria-label="Meet the founders">
+      <div class="founder" role="listitem"><span class="mono" aria-hidden="true">A</span><div><b>Ashwath</b><span class="role">Co-Founder</span></div></div>
+      <div class="founder" role="listitem"><span class="mono" aria-hidden="true">SC</span><div><b>Sai Charan</b><span class="role">Co-Founder</span></div></div>
+    </div>
+    <p class="eyebrow">Frequently asked questions</p>
+    <div class="faq">
+      <div><h3>What is AVARA?</h3><p>AVARA is a personal desktop AI assistant for Windows and Apple Silicon Macs, co-founded by Ashwath and Sai Charan. You can talk to it, let it understand your screen, control desktop apps, plan your day, study and create websites.</p></div>
+      <div><h3>Who created and founded AVARA?</h3><p>AVARA was created and founded by its co-founders, Ashwath and Sai Charan.</p></div>
+      <div><h3>Where can I download AVARA?</h3><p>Download AVARA from the Download section of this website. Sign in or create a free account, then choose <a href="/download?platform=windows">Windows</a> or <a href="/download?platform=mac">Apple Silicon Mac</a>.</p></div>
+      <div><h3>What is the latest public version of AVARA?</h3><p>The latest public version is AVARA 1.3.3, for Windows 10 or 11 (64-bit) and Apple Silicon Macs on macOS 14 or later. See the <a href="/changelog.html">changelog</a>.</p></div>
+    </div>
+    <div class="release"><p><strong>Latest public release: AVARA 1.3.3</strong> for Windows and Apple Silicon Mac. <a href="/changelog.html">Read the changelog</a> or the <a href="/setup.html">setup guide</a>.</p></div>
+    <nav class="avara-pills about-foot" aria-label="AVARA pages"><a href="/classic">Features and plans</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Community reviews</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
+  </div>
+</section>
+
 <script>
 (function () {
   var root = document.getElementById('root');
   var fallback = document.getElementById('seo-fallback');
   if (!root || !fallback || !window.MutationObserver) return;
+  var placing = false;
+  function placeAbout() {
+    // About lives in an empty slot React renders above the footer. React never touches children it did not create, and the observer below
+    // puts the section back if the whole page is ever re-mounted, so there is always exactly one copy (it is moved, never cloned).
+    var about = document.getElementById('avara-about'), slot = root.querySelector('#about-slot'), foot = root.querySelector('footer');
+    if (!about || placing) return false;
+    placing = true;
+    var moved = false;
+    if (slot && about.parentNode !== slot) { slot.appendChild(about); moved = true; }
+    else if (!slot && foot && foot.parentNode && about.parentNode !== foot.parentNode) { foot.parentNode.insertBefore(about, foot); moved = true; }
+    placing = false;
+    return moved;
+  }
+  function goToAbout() {
+    var about = document.getElementById('avara-about');
+    if (location.hash === '#avara-about' && about) about.scrollIntoView();
+  }
   function hideWhenReady() {
     var hasHero = Array.prototype.some.call(root.querySelectorAll('h1'), function (heading) {
       var text = heading.textContent || '';
@@ -89,14 +279,20 @@
     var hasDownload = Array.prototype.some.call(root.querySelectorAll('a[href]'), function (link) {
       return /\/download(?:[?#]|$)/.test(link.getAttribute('href') || '');
     });
-    var hasCoreSections = ['features', 'integrations', 'plans'].every(function (id) {
+    var hasCoreSections = ['orbit', 'integrations', 'plans'].every(function (id) {
       return !!root.querySelector('[id="' + id + '"]');
     });
     if (hasHero && hasDownload && hasCoreSections) {
-      fallback.hidden = true;
+      placeAbout();
+      document.documentElement.classList.add('ready');
+      fallback.classList.add('is-done');
+      setTimeout(function () { fallback.hidden = true; }, 260);
       observer.disconnect();
+      goToAbout();
+      new MutationObserver(function () { if (placeAbout()) goToAbout(); }).observe(root, { childList: true, subtree: true });
     }
   }
+  setTimeout(function () { placeAbout(); document.documentElement.classList.add('ready'); goToAbout(); }, 8000); // if the 3D page never mounts, still show the About section
   var observer = new MutationObserver(hideWhenReady);
   observer.observe(root, { childList: true, subtree: true, characterData: true });
   hideWhenReady();
@@ -105,7 +301,7 @@
 <script>
 (function () {
   var expectedTitle = 'AVARA | Personal Desktop AI Assistant for Windows & Mac';
-  var expectedDescription = 'AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.';
+  var expectedDescription = 'AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.';
   function keepHomepageMetadata() {
     if (location.pathname !== '/') return;
     var title = document.querySelector('title');
@@ -120,5 +316,33 @@
   keepHomepageMetadata();
 })();
 </script>
-<noscript>Enable JavaScript for the interactive AVARA website, or open <a href="/classic">the standard site</a>. AVARA is a personal desktop AI assistant for Windows and Apple silicon Mac.</noscript>
+<script type="module">
+// The scroll animations measure the page once at start-up. Images and fonts that arrive later move the sections, so re-measure when they do.
+if (matchMedia('(min-width: 901px) and (min-height: 701px)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  var timer;
+  var remeasure = function () { import('/site3d/assets/ScrollTrigger-CJwmeukk.js').then(function (m) { m.ScrollTrigger.refresh(); }).catch(function () {}); };
+  var soon = function () { clearTimeout(timer); timer = setTimeout(remeasure, 350); };
+  addEventListener('load', function () { setTimeout(remeasure, 900); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(soon);
+  document.addEventListener('load', function (e) { if (e.target && e.target.tagName === 'IMG') soon(); }, true);
+}
+</script>
+<script>
+// The gallery tabs never showed which card is in view; mark the tab for the current card.
+(function () {
+  var busy = false;
+  function mark() {
+    busy = false;
+    var reel = document.querySelector('.reel'), tabs = document.querySelectorAll('.reel-nav button');
+    if (!reel || !tabs.length) return;
+    var track = reel.querySelector('.reel-track'), first = track && track.firstElementChild, i = 0;
+    if (first && first.offsetWidth) { var m = getComputedStyle(track).transform; i = m && m !== 'none' ? Math.round(-parseFloat(m.split(',')[4]) / first.offsetWidth) : 0; }
+    i = Math.min(tabs.length - 1, Math.max(0, i));
+    tabs.forEach(function (b, k) { if (k === i) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+  }
+  addEventListener('scroll', function () { if (!busy) { busy = true; requestAnimationFrame(mark); } }, { passive: true });
+  addEventListener('load', function () { setTimeout(mark, 1200); });
+})();
+</script>
+<noscript>Enable JavaScript for the interactive AVARA website, or open <a href="/classic">the standard site</a>. AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac.</noscript>
 </body></html>
