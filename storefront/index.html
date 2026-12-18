@@ -366,7 +366,7 @@
       <div class="section-head"><span class="eyebrow">How it works</span><h2 id="how-title">Get AVARA 1.3.3 today</h2><p>Download the current customer release, then use AVARA Free for life, try Pro free for 7 days, or choose a paid plan inside AVARA. The 1.3.4 early-access programme is separate from the current release.</p></div>
       <ol class="steps">
         <li class="step"><h3>Download &amp; install</h3><p>Windows: run the setup. Mac: open the DMG and drag AVARA to Applications.</p></li>
-        <li class="step"><h3>Choose how to start</h3><p>AVARA Free is free for life. You can also try Pro free for 7 days, once per account and computer.</p></li>
+        <li class="step"><h3>Choose how to start</h3><p>AVARA Free has no subscription charge and has usage limits. You can also try Pro free for 7 days, once per account and computer.</p></li>
         <li class="step"><h3>Want a paid plan?</h3><p>Pick it inside AVARA and AVARA shows you a code. Email that code to {{CONTACT_LINK}} and pay by cash or UPI. AVARA Free needs no code.</p></li>
         <li class="step"><h3>You’re in</h3><p>AVARA unlocks automatically after approval and shows your plan and expiry.</p></li>
       </ol>
@@ -379,7 +379,7 @@
       <div class="section-head"><span class="eyebrow">Start here</span><h2 id="start-title">Try a small study example</h2><p>Explore a sample quiz, then download the current release and start with AVARA Free or the 7-day Pro trial.</p></div>
       <div class="start-here">
         <article class="starter-card"><h3>Windows notes-to-quiz</h3><p class="fine">AVARA turns your notes into a quiz, checks each answer and explains the ones you miss. Recorded in the app with a sample quiz.</p><video controls autoplay loop muted playsinline preload="metadata" width="1280" height="900" style="width:100%;height:auto;border-radius:var(--r-md)" poster="/site3d/avara-assets/quiz-poster.jpg" src="/site3d/avara-assets/quiz.mp4?v=2" aria-label="AVARA Study Mode quiz demonstration"></video><a href="/download">Get AVARA 1.3.3</a></article>
-        <article class="starter-card"><h3>View a sample quiz</h3><p class="fine">Illustrative example of a study question.</p><div class="sample-quiz"><strong>Which process lets plants turn light into stored chemical energy?</strong><button type="button" id="sample-answer-button" aria-expanded="false" aria-controls="sample-answer">Show answer</button><p id="sample-answer" hidden>Photosynthesis.</p></div><a class="btn ghost" href="/download">Get AVARA</a><p class="fine">AVARA Free is free for life. The 7-day Pro trial is available once per eligible account and computer.</p></article>
+        <article class="starter-card"><h3>View a sample quiz</h3><p class="fine">Illustrative example of a study question.</p><div class="sample-quiz"><strong>Which process lets plants turn light into stored chemical energy?</strong><button type="button" id="sample-answer-button" aria-expanded="false" aria-controls="sample-answer">Show answer</button><p id="sample-answer" hidden>Photosynthesis.</p></div><a class="btn ghost" href="/download">Get AVARA</a><p class="fine">AVARA Free has no subscription charge and has usage limits, shared by up to three Free accounts on one computer (from version 1.3.4). The 7-day Pro trial is available once per eligible account and computer.</p></article>
       </div>
     </div>
   </section>
@@ -481,7 +481,7 @@
       <div class="features help-links"><article class="feature"><h3>Setup</h3><p>Install AVARA, choose an AI option and troubleshoot.</p><a href="setup.html">Open setup guide</a></article><article class="feature"><h3>Reviews</h3><p>Read reviews or sign in to submit one.</p><a href="reviews.html">Go to reviews</a></article><article class="feature" id="support"><h3>Support</h3><p>Questions about downloads, accounts or plans?</p><a href="mailto:avara.customersupport@gmail.com">Contact customer support</a></article></div>
       <div class="faq">
         <details><summary>What is AVARA Free?</summary><p>AVARA Free is available on Windows and Apple Silicon Mac in version 1.3.3 at ₹0/month. It includes 15 AVARA AI messages a week from version 1.3.4 (on 1.3.3 it uses your own API key), plus 3 website generations, 3 presentations and 30 screen actions each license month (from 1.3.4: 3 screen actions a week); website and presentation quotas reset each license month. Google write actions and Agent Mode are not included. From 1.3.4 it includes 20 minutes of phone remote control a month.</p></details>
-        <details><summary>Is there a free trial?</summary><p>Yes. Eligible confirmed accounts can try AVARA Pro free for 7 days, once per account and computer. AVARA Free is also free for life.</p></details>
+        <details><summary>Is there a free trial?</summary><p>Yes. Eligible confirmed accounts can try AVARA Pro free for 7 days, once per account and computer. AVARA Free has no subscription charge and has usage limits. From version 1.3.4, up to three verified Free accounts on one computer share one allowance: 3 websites and 3 presentations a month, 3 screen actions and 15 AVARA AI messages a week, and 20 minutes of phone remote a month.</p></details>
         <details><summary>What happens after the Pro trial?</summary><p>After seven days, the trial returns to AVARA Free without a charge. A paid plan requires a separate purchase.</p></details>
         <details><summary>What is the referral programme?</summary><p>AVARA 1.3.3 awards one Plus month to a referrer after the referred account’s first successful paid purchase. A referred account can earn only one reward; self-referrals, free registrations and Pro trials do not qualify. If the purchase is refunded, the reward is reversed. Existing Pro access is not downgraded.</p></details>
         <details><summary>How do I pay for a current paid plan?</summary><p>Choose Plus, Pro or a six-month paid plan inside AVARA to get a one-time code. Email the code to the AVARA owner at {{CONTACT_LINK}} and pay by cash or UPI. AVARA unlocks as soon as the owner approves. Free does not require payment.</p></details>
@@ -522,6 +522,7 @@
         <div class="block" id="my-avara" hidden>
           <div class="block-head"><h3>Your plan</h3><button class="btn ghost" type="button" id="refresh-installations">Refresh</button></div>
           <div class="list" id="installations-list"></div>
+          <div id="free-computer" hidden><h4>AVARA Free on your computer</h4><p class="fine" id="free-computer-text"></p><button class="btn ghost" type="button" id="free-computer-remove">Remove my account from that computer</button></div>
           <form id="link-form" class="form"><label>Show a computer in this account<input id="link-code" autocomplete="off" spellcheck="false" maxlength="40" placeholder="Code shown in AVARA, e.g. AVR-7F3K-92QD" required></label><button class="btn ghost" type="submit">Add this computer</button></form>
         </div>
         <div class="notice" id="notice" role="status" aria-live="polite"></div>
@@ -584,8 +585,24 @@ if (sampleAnswerButton) sampleAnswerButton.addEventListener('click', event => {
   answer.hidden = !open; event.currentTarget.setAttribute('aria-expanded', String(open));
   event.currentTarget.textContent = open ? 'Hide answer' : 'Show answer';
 });
+async function loadFreeComputer() {
+  const box = field('free-computer'); if (!box) return;
+  try {
+    const data = await api('/api/account/free-computer'); box.hidden = !data.linked;
+    if (!data.linked) return;
+    const f = data.features, part = (name, key) => `${name} ${f[key].remaining} of ${f[key].limit} (resets ${day(f[key].resets)})`;
+    field('free-computer-text').textContent = `${data.accounts} of ${data.max_accounts} AVARA Free accounts share these allowances. Left: `
+      + [part('websites', 'website'), part('presentations', 'presentation'), part('screen actions', 'screen'), part('AI messages', 'ai'), part('remote minutes', 'remote_minutes')].join(', ') + '.';
+  } catch { box.hidden = true; }
+}
+async function removeFreeComputer() {
+  if (!confirm('Remove your account from that computer? AVARA Free stops there for you, used allowances stay used, and the place opens to another account after 7 days.')) return;
+  try { await api('/api/account/free-computer/remove', {}); } catch (error) { field('free-computer-text').textContent = error.message; return; }
+  loadInstallations();
+}
 async function loadInstallations() {
   const list = field('installations-list'); list.textContent = 'Loading your plan…';
+  loadFreeComputer();
   try {
     const result = await api('/api/account/installations'); list.textContent = '';
     const labels = {active: 'Active', paused: 'Paused', cancelled: 'Cancelled', expired: 'Expired'};
@@ -772,6 +789,7 @@ for (const link of document.querySelectorAll('.download-card .btn')) {
   });
 }
 if (field('refresh-installations')) field('refresh-installations').onclick = loadInstallations;
+if (field('free-computer-remove')) field('free-computer-remove').onclick = removeFreeComputer;
 if (field('signup-tab')) field('signup-tab').onclick = () => { authMode(true); notice(''); };
 if (field('login-tab')) field('login-tab').onclick = () => { authMode(false); notice(''); };
 if (field('account-form')) field('account-form').onsubmit = async event => {

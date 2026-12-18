@@ -34,11 +34,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 try:  # Imported as storefront.server in tests, as server on Render.
-    from . import ai_chat, calls, licensing, remote, asp_security, csp
+    from . import ai_chat, calls, licensing, remote, asp_security, csp, shared_free
 except ImportError:
     import ai_chat
     import calls
     import licensing
+    import shared_free
     import remote
     import asp_security
     import csp
@@ -214,6 +215,11 @@ async def security_headers(request: Request, call_next):
     response = await call_next(request)
     for name, value in SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
+    path = request.url.path
+    if path.startswith(('/api/owner', '/api/admin')):  # private data must never be stored by a browser
+        response.headers['Cache-Control'] = 'no-store'
+    if path.startswith('/owner'):
+        response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     if response.headers.get('content-type', '').startswith('text/html'):
         response.headers['Content-Security-Policy-Report-Only'] = CSP_REPORT_ONLY
     return response
@@ -1362,6 +1368,7 @@ def classic_home():
 
 
 app.mount('/site3d', StaticFiles(directory=ROOT / 'site3d'), name='site3d')
+app.mount('/owner/app', StaticFiles(directory=ROOT / 'owner' / 'app', html=True), name='avara_owner_mobile_app')
 
 
 def _account_download_url(platform: str | None) -> str:
@@ -3390,6 +3397,7 @@ class InstallationAccount(BaseModel):
     platform: str = Field(default='unknown', pattern=r'^(windows|mac|linux|unknown)$')
     app_version: str = Field(default='', max_length=40, pattern=r'^[0-9A-Za-z.+_-]*$')
     allow_similar: bool = False  # set after the customer confirms a look-alike email really is theirs
+    machine: str = Field(default='', pattern=r'^([a-f0-9]{64})?$')  # 1.3.4: which computer Free counts against
 
 
 def _hash_password(password: str, salt: bytes) -> bytes:
@@ -3526,9 +3534,20 @@ def installation_sign_in(mode: str, data: InstallationAccount, request: Request,
             audit(con, f'user:{row[0]}', 'app_account_created' if created_name else 'app_signed_in', inst_id, None, ip)
             if created_name:
                 record_new_account(con, row[0], ip)
-            moved_from = carry_plan_to_installation(con, row[0], inst_id, now)
+            sharing = bool(data.machine) and shared_free.enabled(con) and not email_unconfirmed(con, row[0])
+            full = sharing and shared_free.linked_device(con, row[0]) != data.machine \
+                and shared_free.taken(con, data.machine, now, row[0]) >= shared_free.MAX_ACCOUNTS
+            moved_from = carry_plan_to_installation(con, row[0], inst_id, now, allow_free=not full)
             if moved_from:  # reinstall / new PC / new version: the customer's plan follows their account
                 audit(con, f'user:{row[0]}', 'plan_moved_to_installation', inst_id, {'from': moved_from}, ip)
+            if sharing and not full and con.execute("SELECT 1 FROM entitlements WHERE installation_id=? AND plan_id='free' "
+                                                    "AND state='active'", (inst_id,)).fetchone():
+                if shared_free.linked_device(con, row[0]) or con.execute(
+                        'SELECT 1 FROM free_plan_claims WHERE user_id=?', (row[0],)).fetchone():
+                    try:
+                        shared_free.link(con, row[0], data.machine, now, _seed_shared_free)
+                    except HTTPException:
+                        pass  # changed computers too recently: signing in still works, Free waits
             payload, code_info = installation_status(con, inst_id, data.token, now)
             account = installation_account(con, inst_id)
     similar = None
@@ -3630,7 +3649,7 @@ def register_installation(data: InstallationRegistration, request: Request, resp
     return signed_status(payload, code_info, account)
 
 
-def carry_plan_to_installation(con, user_id: int, inst_id: str, now: int):
+def carry_plan_to_installation(con, user_id: int, inst_id: str, now: int, *, allow_free=True):
     """A customer signing in on a fresh install (reinstall, new PC, lost data folder) keeps their plan.
 
     An active or paused, unexpired plan on another installation of the same account moves here with its exact
@@ -3645,7 +3664,7 @@ def carry_plan_to_installation(con, user_id: int, inst_id: str, now: int):
         "e.paused_at, e.source_order_id, e.source_referral_reward_id, e.legacy_order_id, e.referral_epoch FROM entitlements e JOIN app_installations i ON i.id=e.installation_id "
         "WHERE i.user_id=? AND e.installation_id<>? AND (e.state='paused' OR (e.state='active' AND e.expires_at>?)) "
         "ORDER BY CASE WHEN e.plan_id IN ('free','pro_trial','free_week') THEN 1 ELSE 0 END,e.expires_at DESC LIMIT 1", (user_id, inst_id, now)).fetchone()
-    if not source:
+    if not source or (source[2] == 'free' and not allow_free):
         return None
     if own_working and source[2] in ('free','pro_trial','free_week'):
         return None
@@ -3691,6 +3710,10 @@ def activation_status_v2(data: InstallationStatusRequest, request: Request, resp
             store_usage(con, known, data.usage, now)
             refresh_expired_pro_trial(con, known, now)
             refresh_free_period(con, known, now)
+            if shared_free.enabled(con):
+                con.execute("UPDATE free_device_accounts SET last_used=? WHERE released IS NULL AND last_used<? AND user_id IN "
+                            "(SELECT i.user_id FROM app_installations i JOIN entitlements e ON e.installation_id=i.id "
+                            "WHERE i.id=? AND e.plan_id='free' AND e.state='active')", (now, now - 86400, known))
         payload, code_info = installation_status(con, known, data.token, now)
         account = installation_account(con, known)
     return signed_status(payload, code_info, account)
@@ -3704,6 +3727,7 @@ class FreePlanRequest(BaseModel):
 class FeatureUseRequest(BaseModel):
     token: str = Field(pattern=r'^[a-f0-9]{64}$')
     feature: str = Field(min_length=1, max_length=32)
+    request_id: str = Field(default='', pattern=r'^([a-f0-9]{32})?$')  # a retry with the same ID is not charged again
 
 
 class TokenRequest(BaseModel):
@@ -3788,11 +3812,83 @@ def _import_free_usage(con, user_id: int) -> None:
                     (inst, started, feature))
 
 
+def _seed_shared_free(con, device: str, user_id: int, now: int) -> None:
+    """A computer's first account: copy what it already used, so nothing resets and nothing is charged twice."""
+    _import_free_usage(con, user_id)
+    week, account_month = ai_chat.week_start(now), _account_free_period(con, user_id, now)
+    month = shared_free.month(con, device, now)
+    count = lambda feature, period: int((con.execute(  # noqa: E731
+        'SELECT count FROM account_free_usage WHERE user_id=? AND period_start=? AND feature=?',
+        (user_id, period, feature)).fetchone() or (0,))[0])
+    for feature in ('website', 'presentation'):
+        if count(feature, account_month):
+            shared_free.add(con, device, feature, month, count(feature, account_month))
+    weekly = count('screen', week)
+    monthly = weekly + (count('screen', account_month) if account_month != week else 0)
+    if weekly:
+        shared_free.add(con, device, 'screen_week', week, weekly)
+    if monthly:
+        shared_free.add(con, device, 'screen_month', month, monthly)
+    if feature_tables_ready(con, ('ai_turns',)) and ai_used(con, user_id, week):
+        shared_free.add(con, device, 'ai', week, ai_used(con, user_id, week))
+    if feature_tables_ready(con, ('remote_month_usage',)):
+        clock = time.gmtime(now)
+        period = clock.tm_year * 100 + clock.tm_mon
+        row = con.execute('SELECT used_seconds FROM remote_month_usage WHERE owner_key=? AND period=?',
+                          (f'user:{user_id}', period)).fetchone()
+        if row and row[0]:
+            con.execute('INSERT INTO remote_month_usage(owner_key,period,used_seconds) VALUES (?,?,?) '
+                        'ON CONFLICT(owner_key,period) DO NOTHING', (f'device:{device}', period, int(row[0])))
+
+
+def _free_buckets(con, device: str, feature: str, modern: bool, now: int) -> list:
+    """The computer's counters for a feature: (name, period). The first is the one this app's limit applies to."""
+    month = shared_free.month(con, device, now)
+    if feature != 'screen':
+        return [(feature, month)]
+    both = [('screen_week', ai_chat.week_start(now)), ('screen_month', month)]
+    return both if modern else both[::-1]  # old and new apps fill both, so mixing them adds nothing
+
+
+def _shared_free_summary(con, device: str, now: int) -> dict:
+    """What a computer's Free accounts have used together. Totals only: never who."""
+    week, month = ai_chat.week_start(now), shared_free.month(con, device, now)
+    next_week, next_month = week + 7 * 86400, month + shared_free.MONTH_SECONDS
+    clock = time.gmtime(now)
+    next_calendar_month = calendar.timegm((clock.tm_year + (clock.tm_mon == 12), clock.tm_mon % 12 + 1, 1, 0, 0, 0))
+    remote_used = 0
+    if feature_tables_ready(con, ('remote_month_usage',)):
+        row = con.execute('SELECT used_seconds FROM remote_month_usage WHERE owner_key=? AND period=?',
+                          (f'device:{device}', clock.tm_year * 100 + clock.tm_mon)).fetchone()
+        remote_used = int(row[0]) if row else 0
+    item = lambda used, limit, resets: {'used': min(used, limit), 'limit': limit,  # noqa: E731
+                                        'remaining': max(0, limit - used), 'resets': resets}
+    return {'accounts': shared_free.taken(con, device, now), 'max_accounts': shared_free.MAX_ACCOUNTS, 'features': {
+        'website': item(shared_free.used(con, device, 'website', month), FREE_FEATURE_LIMITS['website'], next_month),
+        'presentation': item(shared_free.used(con, device, 'presentation', month), FREE_FEATURE_LIMITS['presentation'], next_month),
+        'screen': item(shared_free.used(con, device, 'screen_week', week), FREE_FEATURE_LIMITS['screen'], next_week),
+        'ai': item(shared_free.used(con, device, 'ai', week), ai_chat.WEEKLY['free'], next_week),
+        'remote_minutes': item(-(-remote_used // 60), remote.REMOTE_MONTH_SECONDS['free'] // 60, next_calendar_month)}}
+
+
+def _release_free_place(con, user_id: int, now: int, *, hold: bool) -> bool:
+    """Give up the account's place on its computer and end Free there. Used allowance stays with the computer."""
+    released = shared_free.release(con, user_id, now, hold=hold)
+    rows = con.execute("SELECT e.id FROM entitlements e JOIN app_installations i ON i.id=e.installation_id "
+                       "WHERE i.user_id=? AND e.plan_id='free' AND e.state='active'", (user_id,)).fetchall()
+    for (entitlement_id,) in rows:
+        _archive_entitlement(con, entitlement_id, now, 'free_place_released')
+        con.execute("UPDATE entitlements SET state='cancelled',expires_at=?,updated_at=? WHERE id=?", (now, now, entitlement_id))
+    return released
+
+
 def _claim_free_plan(con, inst_id: str, user_id: int, machine: str, now: int, *, replace_expired=True) -> None:
     _reject_recoverable_paid_plan(con, user_id, now)
     current = con.execute('SELECT id,plan_id,state,expires_at FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
     if current and current[2] == 'active' and current[3] > now:
         if current[1] == 'free':
+            if machine and shared_free.enabled(con):
+                shared_free.link(con, user_id, machine, now, _seed_shared_free)
             return
         raise HTTPException(409, 'An active AVARA plan is already on this computer.')
     claim = con.execute('SELECT installation_id,machine_hash FROM free_plan_claims WHERE user_id=?', (user_id,)).fetchone()
@@ -3802,10 +3898,16 @@ def _claim_free_plan(con, inst_id: str, user_id: int, machine: str, now: int, *,
             raise HTTPException(409, 'This account already has an active paid plan on another computer. Use that installation or contact AVARA support to move it.')
         if old and old[1] == 'free' and old[2] == 'active':
             con.execute("UPDATE entitlements SET state='cancelled',expires_at=?,updated_at=? WHERE id=?", (now, now, old[0]))
-    if machine:
-        machine_owner = con.execute('SELECT user_id FROM free_plan_claims WHERE machine_hash=?', (machine,)).fetchone()
+    machine_owner = con.execute('SELECT user_id FROM free_plan_claims WHERE machine_hash=?', (machine,)).fetchone() if machine else None
+    if shared_free.enabled(con):
+        if machine:
+            shared_free.link(con, user_id, machine, now, _seed_shared_free)  # refuses a fourth account
+        elif not claim and not shared_free.linked_device(con, user_id):
+            raise HTTPException(400, shared_free.NO_COMPUTER)
         if machine_owner and machine_owner[0] != user_id:
-            raise HTTPException(409, 'This computer has already claimed AVARA Free with another account.')
+            machine = ''  # free_plan_claims keeps one account per computer; the others are in free_device_accounts
+    elif machine_owner and machine_owner[0] != user_id:
+        raise HTTPException(409, 'This computer has already claimed AVARA Free with another account.')
     _upsert_hidden_plan(con, FREE_PLAN)
     con.execute('INSERT INTO free_plan_claims(user_id,installation_id,machine_hash,created) VALUES (?,?,?,?) '
                 'ON CONFLICT(user_id) DO NOTHING', (user_id, inst_id, machine or None, now))
@@ -3913,6 +4015,10 @@ def start_pro_trial(data: FreePlanRequest, request: Request, response: Response)
             if not current or current[1] != 'free' or current[2] != 'active' or current[3] <= now:
                 _claim_free_plan(con, known, user_id, data.machine, now)
                 current = con.execute('SELECT id,plan_id,state,expires_at FROM entitlements WHERE installation_id=?', (known,)).fetchone()
+            if shared_free.enabled(con):
+                shared_free.link(con, user_id, data.machine, now, _seed_shared_free)
+                if shared_free.taken(con, data.machine, now, user_id) >= shared_free.MAX_ACCOUNTS:
+                    raise HTTPException(409, shared_free.FULL)
             _upsert_hidden_plan(con, PRO_TRIAL)
             expires = now + 7 * 86400
             _archive_entitlement(con, current[0], now, 'start_pro_trial')
@@ -3939,12 +4045,16 @@ def _free_usage_view(con, inst_id: str, now: int) -> dict:
     modern = app_134(con, inst_id)
     limits = FREE_FEATURE_LIMITS if modern else LEGACY_FREE_LIMITS
     starts = {key: ai_chat.week_start(now) if modern and FREE_WINDOWS[key] == 'week' else period_start for key in limits}
+    device = shared_free.device_for_use(con, account[0], now, _seed_shared_free) if shared_free.enabled(con) else None
     counts = {}
     for key in limits:
         row = con.execute('SELECT count FROM account_free_usage WHERE user_id=? AND period_start=? AND feature=?',
                           (account[0], starts[key], key)).fetchone()
         counts[key] = int(row[0]) if row else 0
-    return {'plan': 'free', 'period_start': period_start,
+        if device:  # whichever is used up first applies: this account's own count or the computer's
+            counts[key] = max(counts[key], shared_free.used(con, device, *_free_buckets(con, device, key, modern, now)[0]))
+    shared = {'shared': _shared_free_summary(con, device, now)} if device else {}
+    return {**shared, 'plan': 'free', 'period_start': period_start,
             'features': {key: {'used': counts[key], 'limit': limit, 'remaining': max(0, limit-counts[key]),
                                'window': FREE_WINDOWS[key] if modern else 'month', 'period_start': starts[key]}
                          for key, limit in limits.items()}}
@@ -3983,14 +4093,36 @@ def consume_feature(data: FeatureUseRequest, request: Request, response: Respons
             window = FREE_WINDOWS[feature] if modern else 'month'
             if window == 'week':
                 period_start = ai_chat.week_start(now)
+            reset = 'It resets on Monday at midnight India time.' if window == 'week' else 'It resets automatically next month.'
+            device, buckets, repeat = None, [], False
+            if shared_free.enabled(con):
+                device = shared_free.device_for_use(con, row[6], now, _seed_shared_free)
+                if data.request_id:
+                    repeat = not con.execute('INSERT INTO free_usage_requests(user_id,request_id,created) VALUES (?,?,?) '
+                                             'ON CONFLICT(user_id,request_id) DO NOTHING', (row[6], data.request_id, now)).rowcount
+                if device:
+                    buckets = _free_buckets(con, device, feature, modern, now)
+                    if not repeat and shared_free.used(con, device, *buckets[0]) >= limit:
+                        raise HTTPException(429, f'The AVARA Free allowance for {feature} shared on this computer is used. {reset}')
+            if repeat:
+                seen = con.execute('SELECT count FROM account_free_usage WHERE user_id=? AND period_start=? AND feature=?',
+                                   (row[6], period_start, feature)).fetchone()
+                count = int(seen[0]) if seen else 0
+                if device:
+                    count = max(count, shared_free.used(con, device, *buckets[0]))
+                return {'ok': True, 'plan': 'free', 'feature': feature, 'used': count, 'limit': limit,
+                        'remaining': max(0, limit-count), 'period_start': period_start, 'window': window}
             used = con.execute('INSERT INTO account_free_usage(user_id,period_start,feature,count) VALUES (?,?,?,1) '
                                'ON CONFLICT(user_id,period_start,feature) DO UPDATE SET count=account_free_usage.count+1 '
                                'WHERE account_free_usage.count<? RETURNING count',
                                (row[6], period_start, feature, limit)).fetchone()
             if not used:
-                reset = 'It resets on Monday at midnight India time.' if window == 'week' else 'It resets automatically next month.'
                 raise HTTPException(429, f'Your AVARA Free allowance for {feature.replace("_", " ")} is used. {reset}')
             count = int(used[0])
+            for name, period in buckets:
+                shared_free.add(con, device, name, period, 1)
+            if device:
+                count = max(count, shared_free.used(con, device, *buckets[0]))
             return {'ok': True, 'plan': 'free', 'feature': feature, 'used': count, 'limit': limit,
                     'remaining': max(0, limit-count), 'period_start': period_start, 'window': window}
         if feature == 'google_write' and tier != 'pro':
@@ -5187,7 +5319,10 @@ def account_footprint(con, user_id: int, now: int) -> dict | None:
             'rewards': count('SELECT COUNT(*) FROM reward_claims WHERE user_id=?') + count('SELECT COUNT(*) FROM reward_attempts WHERE user_id=?'),
             'pcs': pcs, 'web_orders': web_orders, 'app_orders': app_orders, 'paid_plan': paid_plan,
             'has_money': bool(web_orders or app_orders or paid_plan),
-            'outcome': 'anonymized' if web_orders else 'deleted'}
+            # Free and trial records stay, so deleting and registering again resets nothing.
+            'outcome': 'anonymized' if web_orders or (feature_tables_ready(con, ('free_plan_claims', 'pro_trial_claims'))
+                and (count('SELECT COUNT(*) FROM free_plan_claims WHERE user_id=?')
+                     or count('SELECT COUNT(*) FROM pro_trial_claims WHERE user_id=?'))) else 'deleted'}
 
 
 def _reward_tables_ready(con) -> None:
@@ -5251,6 +5386,8 @@ def owner_account_delete(data: AccountDeletion, request: Request):
                         'DELETE FROM reward_claims WHERE user_id=?', 'DELETE FROM reward_attempts WHERE user_id=?',
                         'UPDATE app_installations SET user_id=NULL WHERE user_id=?'):
                 con.execute(sql, (user_id,))
+            if shared_free.enabled(con):
+                shared_free.release(con, user_id, now)
             con.execute('DELETE FROM email_log WHERE user_id=? OR lower(to_email)=?', (user_id, found['email'].lower()))
             if found['outcome'] == 'anonymized':
                 salt = secrets.token_bytes(16)  # random password hash: the placeholder can never sign in
@@ -5497,6 +5634,80 @@ def link_installation(data: InstallationLink, request: Request):
         con.execute('UPDATE app_installations SET user_id=? WHERE id=?', (user_id, row[0]))
         audit(con, f'user:{user_id}', 'installation_linked', row[0], None, client_ip(request))
     return {'message': 'This computer is now shown in your account.'}
+
+
+@app.get('/api/account/free-computer')
+def account_free_computer(request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    user_id, _, _ = session(request)
+    with db() as con:
+        if not licensing_ready(con) or not shared_free.enabled(con):
+            return {'linked': False}
+        device = shared_free.linked_device(con, user_id)
+        if not device:
+            return {'linked': False}
+        con.execute('BEGIN IMMEDIATE')
+        return {'linked': True, **_shared_free_summary(con, device, int(time.time()))}
+
+
+@app.post('/api/account/free-computer/remove')
+def account_free_computer_remove(request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    user_id, _, _ = session(request)
+    rate_limit(f'free-remove:{user_id}', 10, 3600)
+    now, ip = int(time.time()), client_ip(request)
+    with db() as con:
+        require_licensing(con)
+        con.execute('BEGIN IMMEDIATE')
+        if not shared_free.enabled(con) or not _release_free_place(con, user_id, now, hold=True):
+            raise HTTPException(404, 'This account has no AVARA Free computer to remove.')
+        audit(con, f'user:{user_id}', 'free_computer_removed', f'user:{user_id}', None, ip)
+    return {'ok': True}
+
+
+class FreePlaceRelease(BaseModel):
+    user_id: int
+    reason: str = Field(min_length=3, max_length=300)
+
+
+@app.get('/api/owner/free-computers')
+def owner_free_computers(request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    owner_session(request)
+    now = int(time.time())
+    with db() as con:
+        require_licensing(con)
+        if not shared_free.enabled(con):
+            return {'computers': [], 'ready': False}
+        con.execute('BEGIN IMMEDIATE')
+        computers = []
+        for (device,) in con.execute('SELECT device_key FROM free_devices ORDER BY started DESC LIMIT 200').fetchall():
+            summary = _shared_free_summary(con, device, now)
+            rows = con.execute('SELECT a.user_id,u.name,u.email,a.linked,a.last_used,a.released FROM free_device_accounts a '
+                               'LEFT JOIN users u ON u.id=a.user_id WHERE a.device_key=? AND (a.released IS NULL OR a.released>?) '
+                               'ORDER BY a.linked', (device, now - shared_free.HOLD_SECONDS)).fetchall()
+            computers.append({'computer': device[:10], **summary, 'places': [
+                {'user_id': r[0], 'name': r[1], 'email': r[2], 'linked': r[3], 'last_used': r[4],
+                 'opens': r[5] + shared_free.HOLD_SECONDS if r[5] else None} for r in rows]})
+    return {'computers': computers, 'ready': True}
+
+
+@app.post('/api/owner/free-computers/release')
+def owner_free_computer_release(data: FreePlaceRelease, request: Request):
+    """A genuine computer replacement: open the place now. Used allowance and the Pro trial record never reset."""
+    actor = owner_session(request)
+    now, ip = int(time.time()), client_ip(request)
+    with db() as con:
+        require_licensing(con)
+        con.execute('BEGIN IMMEDIATE')
+        if not shared_free.enabled(con):
+            raise HTTPException(503, 'Shared AVARA Free is not set up yet.')
+        held = con.execute('UPDATE free_device_accounts SET released=? WHERE user_id=? AND released>?',
+                           (now - shared_free.HOLD_SECONDS, data.user_id, now - shared_free.HOLD_SECONDS)).rowcount
+        if not _release_free_place(con, data.user_id, now, hold=False) and not held:
+            raise HTTPException(404, 'That account holds no place.')
+        audit(con, actor, 'free_place_released', f'user:{data.user_id}', {'reason': data.reason.strip()}, ip)
+    return {'ok': True}
 
 
 @app.get('/api/account/installations')
@@ -6493,19 +6704,30 @@ def ai_used(con, user_id: int, week: int) -> int:
                        (user_id, week, week + ai_chat.IST)).fetchone()[0]
 
 
+def _ai_shared(con, account, now: int):
+    """The computer a Free account's AI messages also count against."""
+    user_id, plan, _limit, _week = account
+    return shared_free.device_for_use(con, user_id, now, _seed_shared_free) if plan == 'free' and shared_free.enabled(con) else None
+
+
 def ai_take(con, account, turn: str, per_message: int, now: int):
     """Count one model call. Returns (part, used) or None when the week's messages are used up."""
     user_id, _plan, limit, week = account
     con.execute('BEGIN IMMEDIATE')  # two requests at once must not both take the last message
     row = con.execute('SELECT part, calls FROM ai_turns WHERE user_id=? AND week=? AND turn=? ORDER BY part DESC LIMIT 1',
                       (user_id, week, turn)).fetchone()
+    device = _ai_shared(con, account, now)
     used = ai_used(con, user_id, week)
+    if device:
+        used = max(used, shared_free.used(con, device, 'ai', week))
     if row and row[1] < per_message:
         part = row[0]
     else:
         if limit is not None and used >= limit:
             return None
         part, used = (row[0] + 1 if row else 0), used + 1
+        if device:
+            shared_free.add(con, device, 'ai', week, 1)
     con.execute('INSERT INTO ai_turns(user_id,week,turn,part,calls,at) VALUES (?,?,?,?,1,?) '
                 'ON CONFLICT(user_id,week,turn,part) DO UPDATE SET calls=ai_turns.calls+1',
                 (user_id, week, turn, part, now))
@@ -6518,7 +6740,10 @@ def ai_give_back(account, turn: str, part: int):
     key = (user_id, week, turn, part)
     with db() as con:
         con.execute('UPDATE ai_turns SET calls=calls-1 WHERE user_id=? AND week=? AND turn=? AND part=?', key)
-        con.execute('DELETE FROM ai_turns WHERE user_id=? AND week=? AND turn=? AND part=? AND calls<=0', key)
+        removed = con.execute('DELETE FROM ai_turns WHERE user_id=? AND week=? AND turn=? AND part=? AND calls<=0', key).rowcount
+        if removed and _plan == 'free' and shared_free.enabled(con) and shared_free.linked_device(con, user_id):
+            con.execute("UPDATE free_device_usage SET count=count-1 WHERE device_key=? AND feature='ai' AND period_start=? "
+                        'AND count>0', (shared_free.linked_device(con, user_id), week))
 
 
 @app.get('/api/v2/ai/wake')
@@ -6541,7 +6766,9 @@ def ai_status(data: AiStatusRequest, request: Request, response: Response):
             return {'enabled': False}
         account = ai_account(con, inst_id, now)
         return {'enabled': True, 'public': not ai_chat.beta_only(), 'soon': account[1] == 'soon', 'plan': account[1],
-                'limit': account[2], 'used': ai_used(con, account[0], account[3])}
+                'limit': account[2], 'used': max(ai_used(con, account[0], account[3]),
+                                                (lambda d: shared_free.used(con, d, 'ai', account[3]) if d else 0)(
+                                                    _ai_shared(con, account, now)))}
 
 
 @app.post('/api/v2/ai/chat')

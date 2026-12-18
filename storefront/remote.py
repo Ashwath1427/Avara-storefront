@@ -103,6 +103,24 @@ def install(app, store):
         parts = time.gmtime(now)
         return parts.tm_year * 100 + parts.tm_mon
 
+    def quota_keys(con, owner_key: str, plan: str) -> list[str]:
+        """AVARA Free minutes come out of both the account's allowance and its computer's."""
+        if plan != 'free' or not owner_key.startswith('user:') or not store.shared_free.enabled(con):
+            return [owner_key]
+        device = store.shared_free.device_for_use(con, int(owner_key[5:]), int(time.time()), store._seed_shared_free)
+        return [owner_key, f'device:{device}'] if device else [owner_key]
+
+    def month_left(con, key: str, period: int, cap: int) -> int:
+        used = con.execute('SELECT used_seconds FROM remote_month_usage WHERE owner_key=? AND period=?', (key, period)).fetchone()
+        active = con.execute('SELECT COALESCE(SUM(reserved_seconds),0) FROM remote_month_sessions '
+                             'WHERE owner_key=? AND period=?', (key, period)).fetchone()[0]
+        return max(0, cap - (int(used[0]) if used else 0) - int(active or 0))
+
+    def add_used(con, key: str, period: int, seconds: int) -> None:
+        con.execute('INSERT INTO remote_month_usage(owner_key,period,used_seconds) VALUES (?,?,?) '
+                    'ON CONFLICT(owner_key,period) DO UPDATE SET used_seconds=remote_month_usage.used_seconds+excluded.used_seconds',
+                    (key, period, seconds))
+
     def reserve_remote(owner_key: str, plan: str) -> tuple[str | None, int, int, int, str]:
         """Reserve available monthly seconds atomically so concurrent sockets cannot exceed the plan cap."""
         now = int(time.time())
@@ -118,24 +136,19 @@ def install(app, store):
             if not usage_tables_ready(con):
                 return None, 0, cap, period, 'unavailable'
             con.execute('BEGIN IMMEDIATE')
-            stale = con.execute('SELECT id,reserved_seconds FROM remote_month_sessions '
-                                'WHERE owner_key=? AND period=? AND started_at<=?',
-                                (owner_key, period, now - REMOTE_MAX_RESERVATION - 600)).fetchall()
-            for old_id, seconds in stale:
-                con.execute('INSERT INTO remote_month_usage(owner_key,period,used_seconds) VALUES (?,?,?) '
-                            'ON CONFLICT(owner_key,period) DO UPDATE SET used_seconds=used_seconds+excluded.used_seconds',
-                            (owner_key, period, int(seconds)))
-                con.execute('DELETE FROM remote_month_sessions WHERE id=?', (old_id,))
-            used = con.execute('SELECT used_seconds FROM remote_month_usage WHERE owner_key=? AND period=?',
-                               (owner_key, period)).fetchone()
-            active = con.execute('SELECT COALESCE(SUM(reserved_seconds),0) FROM remote_month_sessions '
-                                 'WHERE owner_key=? AND period=?', (owner_key, period)).fetchone()[0]
-            remaining = max(0, cap - (int(used[0]) if used else 0) - int(active or 0))
-            reserved = min(SESSION_SECONDS, remaining, month_seconds_left)
+            keys = quota_keys(con, owner_key, plan)
+            for key in keys:
+                for old_id, seconds in con.execute('SELECT id,reserved_seconds FROM remote_month_sessions '
+                                                   'WHERE owner_key=? AND period=? AND started_at<=?',
+                                                   (key, period, now - REMOTE_MAX_RESERVATION - 600)).fetchall():
+                    add_used(con, key, period, int(seconds))
+                    con.execute('DELETE FROM remote_month_sessions WHERE id=?', (old_id,))
+            reserved = min(SESSION_SECONDS, month_seconds_left, *(month_left(con, key, period, cap) for key in keys))
             if reserved <= 0:
                 return None, 0, cap, period, 'exhausted'
-            con.execute('INSERT INTO remote_month_sessions(id,owner_key,period,started_at,reserved_seconds) '
-                        'VALUES (?,?,?,?,?)', (reservation_id, owner_key, period, now, reserved))
+            for key, suffix in zip(keys, ('', ':computer')):
+                con.execute('INSERT INTO remote_month_sessions(id,owner_key,period,started_at,reserved_seconds) '
+                            'VALUES (?,?,?,?,?)', (reservation_id + suffix, key, period, now, reserved))
         return reservation_id, reserved, cap, period, ''
 
     def reservation_error(plan: str, reason: str) -> str:
@@ -166,19 +179,15 @@ def install(app, store):
             if not usage_tables_ready(con):
                 raise HTTPException(503, 'Remote usage tracking is temporarily unavailable.')
             con.execute('BEGIN IMMEDIATE')
-            used = con.execute('SELECT used_seconds FROM remote_month_usage WHERE owner_key=? AND period=?',
-                               (owner, period)).fetchone()
-            active = con.execute('SELECT COALESCE(SUM(reserved_seconds),0) FROM remote_month_sessions '
-                                 'WHERE owner_key=? AND period=?', (owner, period)).fetchone()[0]
-            remaining = REMOTE_MONTH_SECONDS[plan] - int(used[0] if used else 0) - int(active or 0)
+            keys = quota_keys(con, owner, plan)
             utc = time.gmtime(now)
             year, month = (utc.tm_year + 1, 1) if utc.tm_mon == 12 else (utc.tm_year, utc.tm_mon + 1)
-            grant = min(30, remaining, calendar.timegm((year, month, 1, 0, 0, 0)) - now)
+            grant = min(30, calendar.timegm((year, month, 1, 0, 0, 0)) - now,
+                        *(month_left(con, key, period, REMOTE_MONTH_SECONDS[plan]) for key in keys))
             if grant <= 0:
                 raise HTTPException(429, reservation_error(plan, 'exhausted'))
-            con.execute('INSERT INTO remote_month_usage(owner_key,period,used_seconds) VALUES (?,?,?) '
-                        'ON CONFLICT(owner_key,period) DO UPDATE SET used_seconds=used_seconds+excluded.used_seconds',
-                        (owner, period, grant))
+            for key in keys:
+                add_used(con, key, period, grant)
         return {'seconds': grant}
 
     def finish_remote(session_id: str, owner_key: str, period: int, reserved: int, elapsed: float) -> None:
@@ -188,10 +197,11 @@ def install(app, store):
         try:
             with store.db() as con:
                 con.execute('BEGIN IMMEDIATE')
-                con.execute('INSERT INTO remote_month_usage(owner_key,period,used_seconds) VALUES (?,?,?) '
-                            'ON CONFLICT(owner_key,period) DO UPDATE SET used_seconds=used_seconds+excluded.used_seconds',
-                            (owner_key, period, used))
-                con.execute('DELETE FROM remote_month_sessions WHERE id=?', (session_id,))
+                rows = con.execute('SELECT id,owner_key FROM remote_month_sessions WHERE id IN (?,?)',
+                                   (session_id, session_id + ':computer')).fetchall()
+                for row_id, key in rows:
+                    add_used(con, key, period, used)
+                    con.execute('DELETE FROM remote_month_sessions WHERE id=?', (row_id,))
         except Exception:
             # Keep the reservation in place if accounting cannot be finalized: this fails closed against quota bypass.
             logger.exception('remote monthly usage could not be finalized')
@@ -199,7 +209,7 @@ def install(app, store):
     def release_remote(session_id: str) -> None:
         try:
             with store.db() as con:
-                con.execute('DELETE FROM remote_month_sessions WHERE id=?', (session_id,))
+                con.execute('DELETE FROM remote_month_sessions WHERE id IN (?,?)', (session_id, session_id + ':computer'))
         except Exception:
             logger.exception('remote monthly usage reservation could not be released')
 

@@ -181,6 +181,9 @@
     <section class="panel" data-panel="installs" hidden>
       <div class="row"><input class="grow" id="install-search" placeholder="Search by code, customer email, number or installation id" maxlength="254"><button class="btn secondary" id="install-refresh" type="button">Refresh</button></div>
       <div class="list" id="install-list"></div>
+      <h3>Computers sharing AVARA Free</h3>
+      <p class="meta">Up to three accounts per computer share one allowance. Release a place only for a genuine computer replacement: it is recorded in the audit log and never resets used allowance or the Pro trial.</p>
+      <div class="list" id="free-computer-list"></div>
     </section>
 
     <section class="panel" data-panel="legacy" hidden>
@@ -678,7 +681,28 @@ async function loadInstalls() {
     const list = $('install-list'); list.textContent = '';
     if (!result.entitlements.length) list.append(el('p', 'meta', 'No activated installations yet.'));
     for (const item of result.entitlements) list.append(renderInstall(item));
+    await loadFreeComputers();
   } catch (error) { notice(error.message); }
+}
+
+async function loadFreeComputers() {
+  const result = await api('/api/owner/free-computers'), list = $('free-computer-list'); list.textContent = '';
+  if (!result.computers.length) list.append(el('p', 'meta', result.ready ? 'No computer uses AVARA Free yet.' : 'Shared AVARA Free is not set up on this server yet.'));
+  for (const computer of result.computers) {
+    const card = el('article', 'item'), f = computer.features;
+    card.append(el('strong', '', `Computer ${computer.computer} · ${computer.accounts} of ${computer.max_accounts} places`));
+    card.append(el('div', 'meta', `Used: websites ${f.website.used}/${f.website.limit} · presentations ${f.presentation.used}/${f.presentation.limit} · screen ${f.screen.used}/${f.screen.limit} · AI ${f.ai.used}/${f.ai.limit} · remote ${f.remote_minutes.used}/${f.remote_minutes.limit} min`));
+    for (const place of computer.places) {
+      const row = el('div', 'meta', `${place.name || 'Deleted account'}${place.email ? ' · ' + place.email : ''} · last used ${when(place.last_used)}${place.opens ? ' · given up, opens ' + when(place.opens) : ''} `);
+      row.append(button('Release place', 'secondary', async () => {
+        const reason = prompt('Why is this place being released? (kept in the audit log)');
+        if (!reason) return;
+        await api('/api/owner/free-computers/release', 'POST', {user_id: place.user_id, reason}); notice('Place released.'); loadInstalls();
+      }));
+      card.append(row);
+    }
+    list.append(card);
+  }
 }
 // Usage: plan time left, then each Plus allowance (used / limit / left). Pro has no limits.
 function usageBar(label, detail, fraction) {
