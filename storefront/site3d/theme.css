@@ -73,3 +73,4 @@ body.has-chrome .foot { display:flex; flex-wrap:wrap; justify-content:space-betw
 body.has-chrome .foot nav { display:flex; flex-wrap:wrap; gap:8px 20px; }
 body.has-chrome .foot a { color:#aab3ac; text-decoration:none; font-size:.9rem; }
 body.has-chrome .foot a:hover { color:#e8ede9; }
+body.has-chrome main { overflow-wrap:anywhere; }
