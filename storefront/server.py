@@ -34,12 +34,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 try:  # Imported as storefront.server in tests, as server on Render.
-    from . import ai_chat, calls, licensing, remote, asp_security, csp, shared_free
+    from . import ai_chat, calls, licensing, remote, asp_security, csp, shared_free, retention
 except ImportError:
     import ai_chat
     import calls
     import licensing
     import shared_free
+    import retention
     import remote
     import asp_security
     import csp
@@ -118,6 +119,8 @@ async def lifespan(_app):
             ) from None
     if os.getenv('RENDER') == 'true' and os.getenv('AVARA_UPDATE_EMAILS', 'on').strip().lower() != 'off':
         threading.Thread(target=_update_email_loop, name='avara-update-emails', daemon=True).start()
+    if os.getenv('RENDER') == 'true' and retention_mode() != 'off':  # the only retention schedule
+        threading.Thread(target=_retention_loop, name='avara-retention', daemon=True).start()
     yield
 
 
@@ -2498,6 +2501,36 @@ def client_ip(request) -> str:
             return forwarded.split(',')[0].strip()[:64]
     client = getattr(request, 'client', None)
     return str(getattr(client, 'host', None) or 'unknown')[:64]
+
+
+def retention_mode() -> str:
+    """'on' deletes, 'off' does nothing, anything else (the default) only counts."""
+    mode = os.getenv('AVARA_RETENTION', '').strip().lower()
+    return mode if mode in ('on', 'off') else 'dry-run'
+
+
+def run_retention(apply: bool, now: int | None = None) -> dict:
+    """One locked pass over the expired records. Audits what it removed, counts only."""
+    held = frozenset(int(x) for x in re.findall(r'\d+', os.getenv('AVARA_RETENTION_HOLD', '')))
+    with db() as con:
+        require_licensing(con)
+        shared_free.enabled(con)  # SQLite creates the shared tables on first use
+        con.execute('BEGIN IMMEDIATE')
+        counts = retention.run(con, now or int(time.time()), lambda table: feature_tables_ready(con, (table,)),
+                               apply=apply, held=held)
+        if apply and counts:
+            audit(con, 'system:retention', 'retention_cleanup', None, counts)
+    return counts
+
+
+def _retention_loop():
+    time.sleep(120)  # let a new deployment settle
+    while True:
+        try:
+            logger.info('retention (%s): %s', retention_mode(), run_retention(retention_mode() == 'on') or 'nothing due')
+        except Exception as exc:  # database details may be private
+            logger.warning('retention cleanup failed (%s)', type(exc).__name__)
+        time.sleep(86400)
 
 
 def audit(con, actor: str, action: str, target=None, detail=None, ip=None):
@@ -5350,6 +5383,14 @@ def _delete_supabase_account(email: str, timeout: float = 8) -> bool | None:
         return False
 
 
+@app.get('/api/owner/retention')
+def owner_retention_preview(request: Request, response: Response):
+    """Dry run: what the next cleanup would remove. Never deletes."""
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    return {'mode': retention_mode(), 'would_remove': run_retention(False)}
+
+
 @app.post('/api/owner/accounts/delete-preview')
 def owner_account_delete_preview(data: AccountDeletion, request: Request, response: Response):
     owner_session(request)
@@ -5389,14 +5430,20 @@ def owner_account_delete(data: AccountDeletion, request: Request):
             if shared_free.enabled(con):
                 shared_free.release(con, user_id, now)
             con.execute('DELETE FROM email_log WHERE user_id=? OR lower(to_email)=?', (user_id, found['email'].lower()))
+            for table in ('email_confirm', 'ai_verify', 'marketing_consent'):
+                if feature_tables_ready(con, (table,)):
+                    con.execute(f'DELETE FROM {table} WHERE user_id=?', (user_id,))
+            if feature_tables_ready(con, ('early_access_registrations',)):
+                con.execute('DELETE FROM early_access_registrations WHERE lower(email)=?', (found['email'].lower(),))
             if found['outcome'] == 'anonymized':
                 salt = secrets.token_bytes(16)  # random password hash: the placeholder can never sign in
                 con.execute('UPDATE users SET name=?, email=?, salt=?, password=? WHERE id=?',
                             ('Deleted user', f'deleted-{user_id}@{DELETED_EMAIL_DOMAIN}', salt, secrets.token_bytes(32), user_id))
             else:
                 con.execute('DELETE FROM users WHERE id=?', (user_id,))
-            audit(con, actor, 'account_' + found['outcome'], found['email'],
-                  {'user_id': user_id, 'name': found['name'], 'pcs_unlinked': [p['id'] for p in found['pcs']],
+            money = found['has_money']  # a financial record names the customer; nothing else needs to
+            audit(con, actor, 'account_' + found['outcome'], found['email'] if money else f'user:{user_id}',
+                  {'user_id': user_id, 'name': found['name'] if money else None, 'pcs_unlinked': [p['id'] for p in found['pcs']],
                    'website_orders': [[o['id'], o['plan'], o['status'], o['created']] for o in found['web_orders']],
                    'app_orders': [[o['id'], o['plan'], o['price_inr'], o['status'], o['created']] for o in found['app_orders']],
                    'paid_plan': found['paid_plan'], 'sessions': found['sessions'], 'emails': found['emails']}, ip)
