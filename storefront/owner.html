@@ -711,7 +711,7 @@ function renderInstall(item) {
   const title = el('h2', '', '#' + item.id + ' · ' + item.plan_name); title.append(pill(item.state));
   info.append(title, el('div', 'meta', 'Until ' + when(item.expires_at) + (item.paused_at && item.state !== 'active' ? ' · stopped ' + when(item.paused_at) : '')),
     el('div', 'meta', (item.installation_id || 'old app (not yet updated)') + (item.platform ? ' · ' + item.platform : '') + (item.first_seen ? ' · first signed in ' + when(item.first_seen) : '') + (item.last_seen ? ' · last seen ' + when(item.last_seen) : '')),
-    el('div', 'meta', (item.legacy ? 'From website order #' + item.legacy_order_id : item.source_order_id ? 'From app order #' + item.source_order_id : 'Set by you (free week or plan change)') + (item.customer_name ? ' · ' + item.customer_name + ' · ' + item.customer_email : '')),
+    el('div', 'meta', item.origin + (item.customer_name ? ' · ' + item.customer_name + ' · ' + item.customer_email : '')),
     usageBars(item));
   const actions = el('div', 'actions');
   if (item.customer_email && item.installation_id) actions.append(button('Email', 'secondary', () => openEmail({installation_id: item.installation_id}, item.customer_name, item.customer_email, 'About your AVARA plan')));

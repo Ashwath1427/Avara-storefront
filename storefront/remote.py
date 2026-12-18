@@ -65,8 +65,9 @@ def install(app, store):
                 if not store.licensing_ready(con):
                     return None
                 row = con.execute("SELECT e.plan_id,i.user_id,e.tier FROM entitlements e JOIN app_installations i "
-                                  "ON i.id=e.installation_id WHERE e.installation_id=? AND e.state='active' AND e.expires_at>?",
-                                  (inst, int(time.time()))).fetchone()
+                                  "ON i.id=e.installation_id WHERE e.installation_id=? AND e.state='active' AND e.expires_at>? "
+                                  "AND i.token_hash NOT LIKE ?",  # a signed-out computer relays nothing
+                                  (inst, int(time.time()), store.SIGNED_OUT + '%')).fetchone()
             if not row:
                 return None
             plan = row[0] if row[0] in ('free', 'free_week', 'pro_trial') else row[2]

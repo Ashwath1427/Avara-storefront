@@ -26,6 +26,9 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
+from fastapi import Depends
+from starlette.requests import HTTPConnection
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -117,7 +120,29 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+async def reject_signed_out(connection: HTTPConnection):
+    """One gate for every route that takes an installation token: a signed-out token opens nothing."""
+    if not isinstance(connection, Request) or connection.method != 'POST' or connection.url.path == '/api/v2/account/sign-out':
+        return  # the phone relay (WebSocket) checks in remote.py
+    try:
+        token = json.loads(await connection.body()).get('token')
+    except (ValueError, AttributeError, UnicodeDecodeError):
+        return
+    if isinstance(token, str) and re.fullmatch('[a-f0-9]{64}', token):
+        if await run_in_threadpool(_signed_out, licensing.installation_id(token)):
+            raise HTTPException(401, 'This AVARA was signed out. Restart AVARA and sign in again.')
+
+
+def _signed_out(inst_id: str) -> bool:
+    with db() as con:
+        if not feature_tables_ready(con, ('app_installations',)):
+            return False
+        return bool(con.execute('SELECT 1 FROM app_installations WHERE id=? AND token_hash LIKE ?',
+                                (inst_id, SIGNED_OUT + '%')).fetchone())
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan,
+              dependencies=[Depends(reject_signed_out)])
 
 # ------------------------------------------------------------------ memory watch
 # Render's free plan restarts the site above 512 MB (it happened once, 26 Nov 2026, cause unknown). If memory climbs
@@ -2560,6 +2585,10 @@ def migrate_legacy_entitlements(con) -> int:
     return con.execute('SELECT COUNT(*) FROM entitlements').fetchone()[0] - before
 
 
+# A signed-out installation keeps its account on file (the plan follows the account), but its token is dead.
+SIGNED_OUT = 'signed-out:'
+
+
 def upsert_installation(con, token: str, platform: str, app_version: str, now: int, create=True):
     inst_id = licensing.installation_id(token)
     exists = con.execute('SELECT last_seen FROM app_installations WHERE id=?', (inst_id,)).fetchone()
@@ -3327,6 +3356,34 @@ def _mask_email(email: str) -> str:
     local, _, domain = email.partition('@')
     keep = max(1, len(local) // 3)
     return local[:1] + '•' * max(1, len(local) - keep - 1) + local[-keep:] + '@' + domain
+
+
+class InstallationSignOut(BaseModel):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+@app.post('/api/v2/account/sign-out')
+def installation_sign_out(data: InstallationSignOut, request: Request, response: Response):
+    """Revoke this installation's token. Its plan stays on file and moves to the account's next sign-in."""
+    response.headers['Cache-Control'] = 'no-store'
+    ip, inst_id = client_ip(request), licensing.installation_id(data.token)
+    rate_limit(f'app-account-ip:{ip}', 20, 900)
+    with db() as con:
+        require_licensing(con)
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('SELECT user_id FROM app_installations WHERE id=? AND token_hash=?',
+                          (inst_id, licensing.token_hash(data.token))).fetchone()
+        if row:
+            con.execute('UPDATE app_installations SET token_hash=? WHERE id=?', (SIGNED_OUT + inst_id, inst_id))
+            if con.execute("SELECT 1 FROM app_installations WHERE id=? AND user_id IS NOT NULL", (inst_id,)).fetchone():
+                audit(con, f'user:{row[0]}', 'app_signed_out', inst_id, None, ip)
+    if row:
+        try:  # the phone app paired to this installation stops too
+            with db() as con:
+                con.execute('DELETE FROM call_phones WHERE installation_id=?', (inst_id,))
+        except Exception:
+            logging.getLogger('avara.store').info('No paired phone to remove for %s', inst_id)
+    return {'ok': True}
 
 
 @app.post('/api/v2/account/{mode}')
@@ -4782,6 +4839,21 @@ def owner_hold_order(order_id: int, data: OrderHold, request: Request, backgroun
                                                                               ' No customer email is linked to it.')}
 
 
+def entitlement_origin(plan_id, legacy_order_id, source_order_id, order_plan, order_price, reward_id) -> str:
+    """Where a plan came from, in the owner's words. Only an order you approved or a referral reward gives a paid plan
+    without you; everything else without an order was started free by the customer or set by you."""
+    if legacy_order_id:
+        return f'From website order #{legacy_order_id}'
+    if source_order_id:
+        changed = '' if order_plan == plan_id else ' · you changed the plan afterwards'
+        return f'From app order #{source_order_id} you approved (₹{order_price}){changed}'
+    if reward_id:
+        return 'Referral reward'
+    return {'pro_trial': 'Automatic 7-day Pro trial, started by the customer in the app (not paid, not granted by you)',
+            'free_week': 'Free week started by the customer in the app (not paid; offer retired)',
+            'free': 'AVARA Free, started by the customer'}.get(plan_id, 'Set by you, no order linked')
+
+
 @app.get('/api/owner/entitlements')
 def owner_entitlements(request: Request, response: Response, q: str = ''):
     owner_session(request)
@@ -4807,8 +4879,10 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
         rows = con.execute(
             f'''SELECT e.id, e.installation_id, e.legacy_code IS NOT NULL, e.plan_id, p.name, e.tier, e.six_month, e.state,
                        e.starts_at, e.expires_at, e.paused_at, e.source_order_id, e.legacy_order_id, e.updated_at,
-                       i.platform, i.last_seen, u.name, u.email, {usage_cols}, i.created
+                       i.platform, i.last_seen, u.name, u.email, {usage_cols}, i.created, o.plan_id, o.price_inr,
+                       e.source_referral_reward_id
                 FROM entitlements e JOIN plans p ON p.id=e.plan_id
+                LEFT JOIN license_orders o ON o.id=e.source_order_id
                 LEFT JOIN app_installations i ON i.id=e.installation_id
                 LEFT JOIN orders lo ON lo.id=e.legacy_order_id
                 LEFT JOIN users u ON u.id=COALESCE(i.user_id, lo.user_id)
@@ -4825,7 +4899,7 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
         'starts_at': r[8], 'expires_at': r[9], 'paused_at': r[10], 'source_order_id': r[11],
         'legacy_order_id': r[12], 'updated_at': r[13], 'platform': r[14], 'last_seen': r[15],
         'customer_name': r[16], 'customer_email': r[17], 'usage': plan_usage(r[5], r[6], r[18], r[19], r[3], r[1] in modern, r[0] in grandfathered),
-        'first_seen': r[20],
+        'first_seen': r[20], 'origin': entitlement_origin(r[3], r[12], r[11], r[21], r[22], r[23]),
     } for r in rows], 'plans': plans, 'server_time': now}
 
 
