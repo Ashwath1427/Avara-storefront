@@ -1,0 +1,15 @@
+{
+  "id":"/owner/app/",
+  "name":"AVARA Owner",
+  "short_name":"Owner",
+  "description":"Private AVARA Owner administration companion.",
+  "start_url":"/owner/app/",
+  "scope":"/owner/app/",
+  "display":"standalone",
+  "background_color":"#050906",
+  "theme_color":"#07110b",
+  "icons":[
+    {"src":"/owner/app/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},
+    {"src":"/owner/app/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}
+  ]
+}

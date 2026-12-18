@@ -176,6 +176,11 @@ async def security_headers(request: Request, call_next):
     response = await call_next(request)
     for name, value in SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
+    path = request.url.path
+    if path.startswith(('/api/owner', '/api/admin')):  # private data must never be stored by a browser
+        response.headers['Cache-Control'] = 'no-store'
+    if path.startswith('/owner'):
+        response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     return response
 
 
@@ -1231,6 +1236,7 @@ def classic_home():
 
 
 app.mount('/site3d', StaticFiles(directory=ROOT / 'site3d'), name='site3d')
+app.mount('/owner/app', StaticFiles(directory=ROOT / 'owner' / 'app', html=True), name='avara_owner_mobile_app')
 
 
 def _account_download_url(platform: str | None) -> str:
