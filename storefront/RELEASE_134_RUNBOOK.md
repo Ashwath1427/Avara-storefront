@@ -31,7 +31,7 @@ Note: paid subscriptions bought as "no usage cap" (six-month plans can run to mi
 ## Draft customer notice (not sent; needs approval)
 Subject: AVARA 1.3.4 and your plan
 AVARA 1.3.4 introduces usage limits: Plus 5 websites and 5 presentations a week and 5 screen actions a day;
-Pro 10, 10 and 10. Six-month Plus gets 10, 10 and 10; six-month Pro gets 20 screen actions a day. Free gets
+Pro 10, 10 and 10. Six-month plans double these: Plus 10, 10 and 10; Pro 20 websites and 20 presentations a week and 20 screen actions a day. Free gets
 3 websites and 3 presentations a month and 3 screen actions a week. Your current version keeps working as it
 does today until 15 January 2027; after that, please update to 1.3.4. Questions: reply to this email.
 

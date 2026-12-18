@@ -115,7 +115,7 @@ def test_hosted_ai_messages_are_weekly(store):
     assert {k: ai_chat.WEEKLY[k] for k in ('free', 'basic', 'pro', 'pro_trial')} == {'free': 15, 'basic': 100, 'pro': 250, 'pro_trial': 250}
 
 
-@pytest.mark.parametrize('tier,screen,build', [('basic', 10, 10), ('pro', 20, 10)])
+@pytest.mark.parametrize('tier,screen,build', [('basic', 10, 10), ('pro', 20, 20)])
 def test_six_month_plans_get_the_doubles(store, tier, screen, build):
     paid(store, 1, tier, six_month=True)
     with clock(MONDAY):
