@@ -237,6 +237,11 @@
     label { display: grid; gap: var(--s2); color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; }
     input { min-height: 48px; padding: 0 var(--s4); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font-size: 1rem; }
     input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    /* a checkbox is not a text field: keep it small, on the left of its words */
+    input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; flex: none; margin: 2px 0 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+    label.check { display: flex; align-items: flex-start; gap: var(--s3); line-height: 1.5; cursor: pointer; }
+    #signed-in-row { justify-content: flex-start; }
+    #signed-in { min-width: 0; overflow-wrap: anywhere; }
     .form .btn { width: 100%; }
     .block { display: grid; gap: var(--s3); padding-top: var(--s5); border-top: 1px solid var(--line); }
     .block-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); flex-wrap: wrap; }
@@ -508,12 +513,12 @@
             <label>Email<input id="email" type="email" autocomplete="username" required maxlength="254"></label>
             <label>Password<input id="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></label>
             <label id="confirm-field" hidden>Confirm password<input id="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128"></label>
-            <label id="marketing-field" hidden><input id="marketing" type="checkbox" style="width:auto"> Optional: email me setup tips, product updates and offers. You can turn this off any time.</label>
+            <label id="marketing-field" class="check" hidden><input id="marketing" type="checkbox"><span>Optional: email me setup tips, product updates and offers. You can turn this off any time.</span></label>
             <button class="btn" id="auth-submit" type="submit">Sign in</button>
           </form>
         </div>
-        <p id="signed-in" class="signed-in" hidden></p>
-        <label id="marketing-pref" hidden><input id="marketing-toggle" type="checkbox" style="width:auto"> Email me setup tips, product updates and offers. Account and security emails are sent either way.</label>
+        <div class="block-head" id="signed-in-row" hidden><p id="signed-in" class="signed-in"></p><button class="btn ghost" type="button" id="sign-out">Sign out</button></div>
+        <label id="marketing-pref" class="check" hidden><input id="marketing-toggle" type="checkbox"><span>Email me setup tips, product updates and offers. Account and security emails are sent either way.</span></label>
         <form id="confirm-email-form" class="form" hidden>
           <p>We emailed you a 6-digit code. Enter it to download AVARA and choose a plan. Check spam too.</p>
           <label>Code<input id="email-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
@@ -643,7 +648,7 @@ function showSession(name, confirm) {
   field('account-panel').hidden = Boolean(name);
   if (name) loadMarketing(); else field('marketing-pref').hidden = true;
   field('my-avara').hidden = !name;
-  field('signed-in').hidden = !name;
+  field('signed-in-row').hidden = !name;
   field('signed-in').textContent = name ? 'Signed in as ' + name : '';
   field('password').value = ''; field('confirm').value = '';
   if (name) loadInstallations();
@@ -789,6 +794,12 @@ for (const link of document.querySelectorAll('.download-card .btn')) {
   });
 }
 if (field('refresh-installations')) field('refresh-installations').onclick = loadInstallations;
+// a reload after signing out leaves nothing of this account on the page for the next person
+if (field('sign-out')) field('sign-out').onclick = async () => {
+  field('sign-out').disabled = true;
+  try { await api('/api/logout', {}); location.reload(); }
+  catch (error) { field('sign-out').disabled = false; notice(error.message); }
+};
 if (field('free-computer-remove')) field('free-computer-remove').onclick = removeFreeComputer;
 if (field('signup-tab')) field('signup-tab').onclick = () => { authMode(true); notice(''); };
 if (field('login-tab')) field('login-tab').onclick = () => { authMode(false); notice(''); };

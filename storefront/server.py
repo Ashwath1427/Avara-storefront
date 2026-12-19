@@ -1967,6 +1967,15 @@ def login(data: Credentials, background_tasks: BackgroundTasks, request: Request
     background_tasks.add_task(_sync_supabase_account, data.email.strip().lower(), row[3])
     return response
 
+@app.post('/api/logout')
+def logout(request: Request):
+    token = request.cookies.get('avara_store_session', '')
+    with db() as con:
+        con.execute('DELETE FROM sessions WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),))
+    response = JSONResponse({'message': 'Signed out.'})
+    response.delete_cookie('avara_store_session', path='/', secure=cookie_secure(), httponly=True, samesite='strict')
+    return response
+
 def _sync_supabase_account(email: str, display_name: str):
     url = os.getenv('SUPABASE_URL', '').strip().rstrip('/')
     key = os.getenv('SUPABASE_SERVICE_ROLE_KEY', '').strip()
