@@ -249,7 +249,7 @@ const base64 = blob => new Promise(done => { const r = new FileReader(); r.onloa
 
 async function answer(id) {
   browserCallTaskConsent = false;
-  $('call-task-auth').hidden = nativeUnlockAvailable() || !store.avaraKey;
+  $('call-task-auth').hidden = true;
   $('call-task-enable').disabled = false;
   $('call-task-enable').textContent = 'Allow laptop tasks this call';
   const me = call = {id, history: [], started: Date.now(), over: false, muted: false};
@@ -258,6 +258,7 @@ async function answer(id) {
     me.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
     const first = await api('call', {id, do: 'answer'});
     show('talk'); note(''); $('words').replaceChildren();
+    $('call-task-auth').hidden = !first.tasks || nativeUnlockAvailable() || !store.avaraKey;
     me.timer = setInterval(() => {
       const s = Math.floor((Date.now() - me.started) / 1000);
       $('clock').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');

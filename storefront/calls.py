@@ -63,6 +63,11 @@ def switch_on() -> bool:
     return os.environ.get('AVARA_CALLS_ENABLED', '').strip().lower() in ('1', 'true', 'yes', 'on')
 
 
+def pc_tasks_on() -> bool:
+    """Spoken laptop tasks stay off until they are proven on a real phone."""
+    return os.environ.get('AVARA_CALL_TASKS', '').strip() == '1'
+
+
 def keys() -> dict:
     return {'groq': os.environ.get('AVARA_CALLS_GROQ_KEY', '').strip(),
             'gemini': os.environ.get('AVARA_CALLS_GEMINI_KEY', '').strip()}
@@ -328,7 +333,8 @@ def answer_turn(kind: str, note: str, tz: int, now: int, plan: str, history: lis
               'just said in one or two short spoken sentences, plain words, no lists or symbols. Do not repeat earlier '
               'answers or add extra news. If you did not understand, ask them to say it again. '
               f'It is {today}, {local_clock(now, tz)} their time. This is a {kind} call{": " + note if note else ""}. '
-              + plan_line + ' Computer tasks require a connected AVARA PC and explicit approval in the phone remote interface.')
+              + plan_line + (' Computer tasks require a connected AVARA PC and explicit approval in the phone remote interface.'
+                             if pc_tasks_on() else ' You cannot control their computer or phone from this call yet.'))
     lines = [line[:300] for line in history[-6:] if line.startswith(('User: ', 'AVARA: '))]
     return reply(system, '\n'.join([*lines, 'User: ' + heard]))
 
@@ -718,7 +724,7 @@ def install(app, store):
                     'task': f'Your PC has news: {note or "your task is finished"}.',
                     'test': 'This is your AVARA test call. Say something, or say goodbye.'}.get(
                         kind, f'Hi! Reminding you: {note}.' if note else 'Hi! This is the reminder you asked for.')
-        return {'say': greeting, 'seconds_left': MAX_SECONDS}
+        return {'say': greeting, 'seconds_left': MAX_SECONDS, 'tasks': pc_tasks_on()}
 
     class Said(BaseModel):
         id: int
@@ -785,7 +791,13 @@ def install(app, store):
             how = 'send you a notification' if plain else 'call you'
             return {'heard': heard, 'say': f"Done. I'll {how} at {local_clock(now + 600, tz)} about it.", 'end': False}
         if pc_request(words):
-            return {'heard': heard, 'end': False, 'pc_task': heard[:1000], 'say': ''}
+            if pc_tasks_on():
+                return {'heard': heard, 'end': False, 'pc_task': heard[:1000], 'say': ''}
+            task = re.sub(r"^(?:(?:hey |ok )?avara |please |can you |could you |will you )+|\b(?:please|for me)\b", '',
+                          words).strip() or 'do that'
+            return {'heard': heard, 'end': False,
+                    'say': f"I can't control your computer from a call yet; that's coming soon. "
+                           f"Shall I remind you in 10 minutes to {task}?"}
         return {'heard': heard, 'say': answer_turn(kind, note, tz, now, plan[0] if plan else '', data.history, heard) or
                 "Sorry, I'm busy right now. Try again in a moment.", 'end': False}
 
