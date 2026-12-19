@@ -103,6 +103,17 @@
     "Backups are safer: one-click \"Back up now\" saves to Downloads, AVARA keeps its own automatic backups, and a restore always saves a safety copy first."
   ],
   "email": {
-    "intro": "AVARA 1.3.3 is out for Windows. If you use AVARA 1.2.9, update from inside the app. If you use an older Windows version, download the installer from the official website and install it manually. AVARA 1.3.3 is also available for Apple silicon Macs."
+    "intro": "AVARA 1.3.4 is out for Windows. If you use AVARA 1.3.3, update from inside the app. If you use an older Windows version, download the installer from the official website and install it over the old one. On Apple silicon Macs, AVARA 1.3.3 is still the current version.",
+    "sections": [
+      {
+        "title": "What's new",
+        "items": [
+          "AVARA AI is built in on AVARA Free: 15 messages a week, with no key needed.",
+          "New weekly and daily allowances for websites, presentations and screen actions on each plan.",
+          "Up to three Free accounts on one computer share one Free allowance.",
+          "Sign out of AVARA and switch accounts without mixing their reminders and chats."
+        ]
+      }
+    ]
   }
 }
