@@ -1213,7 +1213,7 @@ _SITE = 'https://avara-storefront.onrender.com'
 # (canonical path, robots, title, description) for the pages cut from the shared storefront shell
 _PAGE_SEO = {
     'home': ('/classic', None, 'AVARA plans and pricing | Desktop AI assistant for Windows and Mac',
-             'Compare AVARA Free, Plus, Pro and six-month plans, see what each includes, and download AVARA 1.3.3 for Windows or Apple Silicon Mac.'),
+             'Compare AVARA Free, Plus, Pro and six-month plans, see what each includes, and download AVARA for Windows or Apple Silicon Mac.'),
     'account': ('/account.html', 'noindex, follow', None, None),
     'early-access': ('/early-access.html', None, 'AVARA early access list | Get updates on what is next',
                      'Join the AVARA early-access list for updates on what is coming next. Joining does not pay for a plan or start a trial.'),
