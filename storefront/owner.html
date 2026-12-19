@@ -11,8 +11,6 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Owner">
   <meta name="theme-color" content="#060c08">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap">
   <style>
     :root{color-scheme:dark;--bg:#0a0e0a;--panel:#131913;--panel2:#1a211a;--line:#ffffff1f;--line-strong:#ffffff33;--cyan:#cfe2a8;--ink:#0a160a;--text:#f8f9f6;--muted:#b9bcb2;--ok:#cadea1;--warn:#ffd486;--bad:#ff9aa5}
     *{box-sizing:border-box}
@@ -122,11 +120,20 @@
     @media(max-width:760px){.item{grid-template-columns:1fr}.item .actions{justify-content:flex-start;max-width:none}}
     @media(prefers-reduced-motion:reduce){*{transition:none!important}}
   </style><link rel="stylesheet" href="/site3d/theme.css?v=1">
+  <style>
+    :root{--bg:#070a08;--panel:#101511;--panel2:#151c16;--line:#dbe5d51d;--line-strong:#dbe5d538;--cyan:#b7e39a;--ink:#071008;--text:#f5f7f2;--muted:#a5b0a6;--ok:#a5e6a6;--warn:#ffcf85;--bad:#ff929f;scroll-padding-top:86px}
+    body{background:radial-gradient(ellipse 60% 34% at 80% -8%,#23332366,transparent 70%),linear-gradient(180deg,#0a0f0b 0,#070a08 370px);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    .wrap{width:min(1440px,100% - 44px);padding:24px 0 76px}.top{padding:10px 0 18px;border-bottom:1px solid var(--line)}.brand{letter-spacing:.18em}.mark{border-color:var(--cyan);color:var(--cyan);border-radius:12px;font-weight:800}
+    h1{font-size:clamp(2rem,1.2rem + 2vw,3rem);letter-spacing:-.045em}.meta{color:#a8b2a8}.tabs{position:sticky;top:0;z-index:8;padding:10px 0;background:#090e0beF;backdrop-filter:blur(22px);border-bottom:1px solid var(--line);scrollbar-width:thin}.tabs button{border-radius:12px}.tabs button[aria-selected=true]{background:#b7e39a16;color:#eaf3e4;border-bottom-color:var(--cyan)}
+    .panel{border:1px solid var(--line);border-radius:20px;background:linear-gradient(150deg,#121913ed,#0c110df7);padding:clamp(16px,2vw,26px);box-shadow:0 18px 60px #0003}.item{border-color:var(--line);border-radius:16px;background:#151c16;padding:16px}.item:hover{border-color:#b7e39a48}.btn{min-height:44px;border-radius:12px;background:linear-gradient(135deg,#d4e8c4,#a9d78c);color:#0a1309;font-weight:750}.btn.secondary,.btn.danger{background:#151d16;color:var(--text);border:1px solid var(--line-strong)}.btn.danger{color:var(--bad)}input,select,textarea{min-height:44px;border-radius:11px}.stat-n{font-variant-numeric:tabular-nums}.notice{border-radius:10px}
+    @media(max-width:760px){.wrap{width:calc(100% - 24px);padding-top:12px}.tabs{overflow-x:auto;gap:4px}.tabs button{min-height:44px;padding-inline:12px;white-space:nowrap}.panel{padding:15px;border-radius:16px}.row>*{max-width:100%}}
+    @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+  </style>
 </head>
 <body><main class="wrap">
   <div class="top"><a class="brand" href="/" aria-label="AVARA website"><span class="mark" aria-hidden="true">Λ</span>AVARA</a><span class="eyebrow">PRIVATE OWNER CONTROL</span></div>
-  <h1>Owner</h1>
-  <p class="meta">Every action here is recorded in the audit log.</p>
+  <h1>Business Command Centre</h1>
+  <p class="meta">A private operational view of AVARA. Every administrative change is recorded in the audit log.</p>
 
   <section class="panel" id="login-panel" hidden>
     <h2>Sign in</h2>
@@ -149,16 +156,17 @@
       <button role="tab" data-tab="calls" aria-selected="false">Calls</button>
       <button role="tab" data-tab="lock" aria-selected="false">Number lock</button>
       <button role="tab" data-tab="audit" aria-selected="false">Audit log</button>
+      <button role="tab" data-tab="archive" aria-selected="false">Archive</button>
     </nav>
     <div class="notice" id="notice" role="status" aria-live="polite"></div>
 
     <section class="panel" data-panel="codes">
-      <h2>Approve a payment</h2>
-      <p class="meta">Paste the code the customer emailed you after you receive their payment.</p>
+      <h2>Review a plan request</h2>
+      <p class="meta">Review the payment in its original channel before granting access. AVARA does not yet maintain a verified receipt/refund ledger; an approval, note or plan price is not recorded as verified revenue.</p>
       <form class="row" id="approve-form">
         <input class="grow" id="approve-code" autocomplete="off" spellcheck="false" maxlength="40" placeholder="AVR-XXXX-XXXX" required>
         <input class="grow" id="approve-ref" autocomplete="off" maxlength="120" placeholder="Payment note (optional, e.g. UPI ref)">
-        <button class="btn" type="submit">Find &amp; approve</button>
+        <button class="btn" type="submit">Find order</button>
       </form>
       <div class="row" style="margin-top:16px">
         <input class="grow" id="code-search" placeholder="Search by code, customer email, order # or installation id" maxlength="254">
@@ -193,6 +201,12 @@
     </section>
 
     <section class="panel" data-panel="reviews" hidden><div class="list" id="review-list"></div></section>
+
+    <section class="panel" data-panel="archive" hidden>
+      <h2>Protected archive</h2><p class="meta">Archived records remain intact in source tables. Restoring an archive entry changes only its visibility metadata; payments and entitlements are not rewritten.</p>
+      <div class="row"><input class="grow" id="archive-search" placeholder="Search archived record ID, type or reason" maxlength="100"><button class="btn secondary" id="archive-refresh" type="button">Refresh</button></div>
+      <div class="list" id="archive-list"></div>
+    </section>
 
     <section class="panel" data-panel="asp" hidden>
       <div class="ehead"><div><h2>ASP partners</h2><p class="meta">Private partner targets, referral review, and confirmed commission. Only available in this Owner dashboard.</p></div><button class="btn secondary" id="asp-refresh" type="button">Refresh</button></div>
@@ -346,7 +360,9 @@
       <div class="row"><button class="btn" id="decide-send" value="send" type="submit">Send</button><button class="btn secondary" value="cancel" type="button" id="decide-close">Close</button></div>
     </form>
   </dialog>
-</main><script>
+</main><script src="/plan-time.js"></script>
+<script src="/owner/plans.js"></script>
+<script>
 const $ = id => document.getElementById(id);
 let csrf = '', activeTab = 'codes', liveTimer = null, plans = [];
 const planNames = {basic: 'Plus', pro: 'Pro', six_month_basic: '6-Month Plus', six_month_pro: '6-Month Pro', owner: 'Owner'};
@@ -355,6 +371,29 @@ const inr = v => '₹' + Number(v || 0).toLocaleString('en-IN');
 const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
 function notice(text) { $('notice').textContent = text || ''; }
 function pill(status) { return el('span', 'pill s-' + status, status); }
+async function archiveOwnerRecord(source_type, record_id, refresh) {
+  const reason = prompt('Reason for archiving this record (minimum 5 characters):');
+  if (reason === null) return;
+  notice((await api('/api/owner/archives', 'POST', {source_type, record_id: String(record_id), reason})).message);
+  if (refresh) refresh();
+}
+async function loadArchives() {
+  try {
+    const q = $('archive-search').value.trim();
+    const data = await api('/api/owner/archives' + (q ? '?q=' + encodeURIComponent(q) : ''));
+    const list = $('archive-list'); list.replaceChildren();
+    if (!data.archives.length) { list.append(el('p', 'meta', 'No active archive entries match.')); return; }
+    for (const entry of data.archives) {
+      const card = el('article', 'item'), info = el('div');
+      info.append(el('h2', '', entry.source_type.replaceAll('_', ' ') + ' · #' + entry.record_id),
+        el('div', 'meta', entry.reason), el('div', 'meta', 'Archived ' + when(entry.archived_at) + ' by ' + entry.archived_by));
+      card.append(info, button('Restore', 'secondary', async () => {
+        notice((await api('/api/owner/archives/' + encodeURIComponent(entry.id) + '/restore', 'POST', {})).message); loadArchives();
+      }));
+      list.append(card);
+    }
+  } catch (error) { notice(error.message); }
+}
 
 async function api(path, method = 'GET', body) {
   const headers = {};
@@ -397,9 +436,11 @@ function selectTab(tab) {
   document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
   document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== tab);
   notice('');
-  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, asp: loadAsp, emails: loadEmailsTab, lock: loadLock, audit: loadAudit, ai: loadAi, calls: loadCalls})[tab]();
+  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, asp: loadAsp, emails: loadEmailsTab, lock: loadLock, audit: loadAudit, ai: loadAi, calls: loadCalls, archive: loadArchives})[tab]();
 }
 document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.onclick = () => selectTab(t.dataset.tab));
+$('archive-refresh').onclick = loadArchives;
+$('archive-search').onkeydown = event => { if (event.key === 'Enter') loadArchives(); };
 
 // --------------------------------------------------------------- ASP partner
 const aspMoney = paise => '₹' + (Number(paise || 0) / 100).toLocaleString('en-IN', {maximumFractionDigits: 0});
@@ -494,17 +535,14 @@ function renderCode(order, now) {
   const actions = el('div', 'actions');
   actions.append(button('Email', 'secondary', () => openEmail(order.customer_email && !web ? {installation_id: order.installation_id} : null, order.customer_name, order.customer_email, 'Your AVARA order #' + order.id)));
   if (order.status === 'pending' && !web) {
-    actions.append(button('Approve', '', async () => {
-      if (!confirm('Approve order #' + order.id + ' (' + order.plan_name + ', ' + inr(order.price_inr) + ')? Only approve after you have received the payment.')) return;
+    actions.append(button('Grant plan', '', async () => {
+      if (!confirm('Grant plan access for order #' + order.id + ' (' + order.plan_name + ', ' + inr(order.price_inr) + ')? Verify payment independently first. This records an entitlement decision, not a verified receipt.')) return;
       const result = await api('/api/owner/license-orders/approve', 'POST', {order_id: order.id}); notice(result.message + (result.emailed ? ' The customer was emailed.' : '')); loadCodes(true);
     }));
     actions.append(button('Put on hold', 'secondary', async () => openDecision('hold', order)));
     actions.append(button('Cancel order', 'danger', async () => openDecision('cancel', order)));
   }
-  if (order.deletable) actions.append(button('Delete', 'danger', async () => {
-    if (!confirm('Delete order #' + order.id + (web ? ' (website)' : '') + ' for good? It disappears from this list and from Supabase. This cannot be undone.')) return;
-    notice((await api('/api/owner/orders/' + (web ? 'website' : 'app') + '/' + order.id + '/delete', 'POST')).message); loadCodes(true);
-  }));
+  if (order.deletable) actions.append(button('Archive', 'secondary', () => archiveOwnerRecord(web ? 'website_order' : 'app_order', order.id, () => loadCodes(true))));
   card.append(info, actions); return card;
 }
 $('approve-form').onsubmit = async event => {
@@ -515,7 +553,7 @@ $('approve-form').onsubmit = async event => {
     const order = found.orders[0];
     if (!order) throw new Error('No order uses this code. Check it with the customer.');
     if (order.status !== 'pending') throw new Error('This code is ' + order.status + ' and cannot be approved.');
-    if (!confirm('Approve ' + order.plan_name + ' for ' + inr(order.price_inr) + ' (order #' + order.id + ')? Only approve after receiving payment.')) return;
+    if (!confirm('Grant ' + order.plan_name + ' access for ' + inr(order.price_inr) + ' (order #' + order.id + ')? Verify payment independently first. This records an entitlement decision, not a verified receipt.')) return;
     const result = await api('/api/owner/license-orders/approve', 'POST', {code, payment_reference: $('approve-ref').value.trim() || null});
     $('approve-code').value = ''; $('approve-ref').value = ''; notice(result.message + (result.emailed ? ' The customer was emailed.' : ''));
     if ($('code-status').value === 'pending') $('code-status').value = 'recent';
@@ -677,7 +715,7 @@ $('account-active-only').onchange = renderAccounts;
 async function loadInstalls() {
   try {
     const result = await api('/api/owner/entitlements?' + new URLSearchParams({q: $('install-search').value.trim()}));
-    plans = result.plans;
+    plans = result.plans; AvaraTime.sync(result.server_time);
     const list = $('install-list'); list.textContent = '';
     if (!result.entitlements.length) list.append(el('p', 'meta', 'No activated installations yet.'));
     for (const item of result.entitlements) list.append(renderInstall(item));
@@ -716,12 +754,7 @@ function usageBar(label, detail, fraction) {
   box.append(top, bar); return box;
 }
 function usageBars(item) {
-  const wrap = el('div'), grid = el('div', 'usage'), now = Date.now() / 1000;
-  if (item.expires_at && item.starts_at && item.state !== 'cancelled') {
-    const total = Math.max(1, item.expires_at - item.starts_at), left = Math.max(0, item.expires_at - now);
-    const days = Math.ceil(left / 86400);
-    grid.append(usageBar('Plan time', days + ' day' + (days === 1 ? '' : 's') + ' left', 1 - left / total));
-  }
+  const wrap = el('div'), grid = el('div', 'usage');
   for (const u of (item.usage && item.usage.items) || []) {
     grid.append(u.limit === null ? usageBar(u.label, 'Unlimited on 1.3.3 · limits start with 1.3.4', 0)
       : usageBar(u.label, u.used + ' of ' + u.limit + ' used · ' + u.left + ' left', u.limit ? u.used / u.limit : 1));
@@ -737,33 +770,15 @@ function usageBars(item) {
 }
 function renderInstall(item) {
   const card = el('article', 'item'), info = el('div');
-  const title = el('h2', '', '#' + item.id + ' · ' + item.plan_name); title.append(pill(item.state));
-  info.append(title, el('div', 'meta', 'Until ' + when(item.expires_at) + (item.paused_at && item.state !== 'active' ? ' · stopped ' + when(item.paused_at) : '')),
+  info.append(el('h2', '', '#' + item.id + ' · ' + (item.customer_name || 'No account')), AvaraPlans.summary(item),
     el('div', 'meta', (item.installation_id || 'old app (not yet updated)') + (item.platform ? ' · ' + item.platform : '') + (item.first_seen ? ' · first signed in ' + when(item.first_seen) : '') + (item.last_seen ? ' · last seen ' + when(item.last_seen) : '')),
     el('div', 'meta', item.origin + (item.customer_name ? ' · ' + item.customer_name + ' · ' + item.customer_email : '')),
     usageBars(item));
   const actions = el('div', 'actions');
   if (item.customer_email && item.installation_id) actions.append(button('Email', 'secondary', () => openEmail({installation_id: item.installation_id}, item.customer_name, item.customer_email, 'About your AVARA plan')));
   else actions.append(button('Email', 'secondary', () => openEmail(null, item.customer_name, item.customer_email, 'About your AVARA plan')));
-  const who = '#' + item.id + ' (' + item.plan_name + (item.customer_name ? ', ' + item.customer_name : '') + ')';
-  const change = async (action, extra, question) => { if (question && !confirm(question)) return; notice((await api('/api/owner/entitlements/' + item.id, 'POST', {action, ...extra})).message); loadInstalls(); };
-  if (item.state === 'cancelled') {
-    // Cancellation is final: only a new code from the customer, approved by you, starts a new plan.
-    actions.append(el('p', 'meta', 'Cancelled for good. The customer can choose a plan in AVARA and send you a new code.'));
-    actions.append(button('Delete', 'secondary', async () => {
-      if (!confirm('Delete plan #' + item.id + ' (' + item.plan_name + ') for good? It disappears from this list. The PC stays linked to its account and can’t get another free week. This cannot be undone.')) return;
-      notice((await api('/api/owner/entitlements/' + item.id + '/delete', 'POST')).message); loadInstalls();
-    }));
-    card.append(info, actions); return card;
-  }
-  if (item.state === 'active') actions.append(button('Pause', 'secondary', () => change('pause', {}, 'Pause ' + who + '? AVARA locks within about 30 seconds. You can resume it later.')));
-  if (item.state === 'paused') actions.append(button('Resume', '', () => change('resume', {}, 'Resume ' + who + '? AVARA unlocks within about 30 seconds.')));
-  actions.append(button('Cancel', 'danger', () => change('cancel', {}, 'Cancel ' + who + ' for good? This cannot be undone: the customer would need a new code and your approval to use AVARA again.')));
-  const select = el('select'); select.setAttribute('aria-label', 'Plan');
-  for (const plan of plans) { const option = el('option', '', plan.name + ' (' + inr(plan.price_inr) + ')'); option.value = plan.id; option.selected = plan.id === item.plan_id; select.append(option); }
-  actions.append(select, button('Change plan', 'secondary', () => change('change_plan', {plan_id: select.value}, 'Change ' + who + ' to ' + select.selectedOptions[0].textContent + '?')));
-  const days = el('input'); days.type = 'number'; days.min = '1'; days.max = '400'; days.value = '30'; days.style.width = '80px'; days.setAttribute('aria-label', 'Days');
-  actions.append(days, button('Extend', 'secondary', () => change('extend', {days: Number(days.value)}, 'Extend ' + who + ' by ' + days.value + ' days?')));
+  actions.append(AvaraPlans.controls(item, plans, api, message => { notice(message); loadInstalls(); }));
+  if (item.state === 'cancelled') actions.append(button('Archive', 'secondary', () => archiveOwnerRecord('entitlement', item.id, loadInstalls)));
   card.append(info, actions); return card;
 }
 $('install-refresh').onclick = loadInstalls;
@@ -780,7 +795,7 @@ async function loadLegacy() {
 }
 function renderLegacy(order) {
   const card = el('article', 'item'), info = el('div');
-  const title = el('h2', '', 'Order #' + order.id + ' · ' + order.plan); title.append(pill(order.deleted_at ? 'deleted' : order.status));
+  const title = el('h2', '', 'Order #' + order.id + ' · ' + order.plan); title.append(pill(order.owner_archive_id ? 'archived' : order.deleted_at ? 'legacy archived' : order.status));
   info.append(title, el('div', 'meta', order.name + ' · ' + order.email), el('div', 'meta', (order.platform === 'mac' ? 'Mac' : 'Windows') + ' · add-on: ' + order.addon + ' · customer email: ' + order.delivery_email_status));
   if (order.activation_expires) info.append(el('div', 'meta', 'Installation: ' + (order.activation_plan || '').toUpperCase() + ' · ' + (order.activation_state || 'active') + ' until ' + when(order.activation_expires) + ' (manage under Installations)'));
   const actions = el('div', 'actions');
@@ -794,10 +809,13 @@ function renderLegacy(order) {
   } else if (!order.deleted_at && order.status === 'pending') {
     actions.append(button('Approve and email customer', '', async () => { if (!confirm('Approve order #' + order.id + ' and email the customer?')) return; notice((await api('/api/admin/order/' + order.id + '/approve', 'POST')).message); loadLegacy(); }));
   }
-  actions.append(button(order.deleted_at ? 'Restore order' : 'Delete order', order.deleted_at ? 'secondary' : 'danger', async () => {
-    if (!order.deleted_at && !confirm('Delete order #' + order.id + '? Downloads stop and its old-app activation is cancelled. You can restore it.')) return;
-    notice((await api('/api/admin/order/' + order.id + '/' + (order.deleted_at ? 'restore' : 'delete'), 'POST')).message); loadLegacy();
+  if (order.owner_archive_id) actions.append(button('Restore archive entry', 'secondary', async () => {
+    notice((await api('/api/owner/archives/' + encodeURIComponent(order.owner_archive_id) + '/restore', 'POST', {})).message); loadLegacy();
   }));
+  else if (order.deleted_at) actions.append(button('Restore legacy archived order', 'secondary', async () => {
+    notice((await api('/api/admin/order/' + order.id + '/restore', 'POST')).message); loadLegacy();
+  }));
+  else if (order.status !== 'pending') actions.append(button('Archive', 'secondary', () => archiveOwnerRecord('website_order', order.id, loadLegacy)));
   card.append(info, actions); return card;
 }
 $('legacy-refresh').onclick = loadLegacy;

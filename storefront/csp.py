@@ -7,7 +7,7 @@ from pathlib import Path
 
 def script_hashes(root: Path) -> list[str]:
     hashes = set()
-    for page in [*root.glob('*.html'), *root.glob('site3d/index.html')]:
+    for page in [*root.glob('*.html'), *root.glob('site3d/index.html'), *root.glob('owner/*.html')]:
         # HTML parsers normalize newlines before checking CSP hashes.
         text = page.read_text(encoding='utf-8-sig')
         for attrs, body in re.findall(r'<script\b([^>]*)>(.*?)</script\s*>', text, re.I | re.S):
@@ -27,7 +27,7 @@ def report_policy(root: Path) -> str:
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
         "img-src 'self' data: blob: https://www.gstatic.com; "
-        "media-src 'self' blob:; worker-src 'self' blob:; "
+        "media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; "
         "connect-src 'self' wss://avara-storefront.onrender.com https://www.googleapis.com "
         "https://oauth2.googleapis.com https://accounts.google.com https://apis.google.com; "
         "frame-src https://accounts.google.com https://docs.google.com https://apis.google.com; "

@@ -18,7 +18,8 @@ test('owner client stores nothing and builds no HTML from data', () => {
 
 test('owner client is read-only apart from sign-in and sign-out', () => {
   const js = file('app.js');
-  assert.deepEqual([...js.matchAll(/\bapi\(\s*'([^']+)'\s*,\s*'(POST|PUT|PATCH|DELETE)'/g)].map(m => m[1]), ['/api/owner/logout']);
+  assert.deepEqual([...js.matchAll(/\bapi\(\s*'([^']+)'\s*,\s*'(POST|PUT|PATCH|DELETE)'/g)].map(m => m[1]),
+    ['/api/owner/mobile/customers/search', '/api/owner/mobile/logout']); // a search (POST keeps the text out of logs) and sign-out
   assert.deepEqual([...js.matchAll(/method\s*:\s*'(POST|PUT|PATCH|DELETE)'/g)].map(m => m[1]), ['POST']); // the sign-in fetch
-  assert.match(js, /fetch\('\/api\/owner\/login',\{method:'POST'/);
+  assert.match(js, /fetch\('\/api\/owner\/mobile\/login',\{method:'POST'/);
 });
