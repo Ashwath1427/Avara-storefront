@@ -5,3 +5,4 @@ certifi
 cryptography>=42
 pywebpush>=2,<3
 qrcode[pil]>=8,<9
+webauthn>=3.0.1,<4

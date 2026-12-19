@@ -9,10 +9,14 @@ do $$ begin
 end $$;
 
 CREATE TABLE IF NOT EXISTS avara_store.pay_reviewers (
-  email text PRIMARY KEY, salt bytea, password bytea, totp_secret text, state text NOT NULL
-  CHECK(state IN ('invited','enrolling','active','revoked')), code_hash text, code_expires bigint NOT NULL DEFAULT 0,
-  code_tries bigint NOT NULL DEFAULT 0, last_step bigint NOT NULL DEFAULT 0, updated bigint NOT NULL);
-CREATE TABLE IF NOT EXISTS avara_store.pay_reviewer_sessions (token_hash text PRIMARY KEY, email text NOT NULL, expires bigint NOT NULL);
+  email text PRIMARY KEY, salt bytea, password bytea,
+  state text NOT NULL CHECK(state IN ('invited','active','revoked')), code_hash text, code_expires bigint NOT NULL DEFAULT 0,
+  code_tries bigint NOT NULL DEFAULT 0, updated bigint NOT NULL);
+CREATE TABLE IF NOT EXISTS avara_store.pay_passkeys (
+  credential_id text PRIMARY KEY, email text NOT NULL REFERENCES avara_store.pay_reviewers(email), public_key bytea NOT NULL,
+  sign_count bigint NOT NULL, created bigint NOT NULL, last_used bigint);
+CREATE TABLE IF NOT EXISTS avara_store.pay_challenges (
+  id text PRIMARY KEY, session_hash text NOT NULL, action_hash text NOT NULL, challenge text NOT NULL, expires bigint NOT NULL);
 CREATE TABLE IF NOT EXISTS avara_store.pay_checkouts (
   order_id bigint PRIMARY KEY REFERENCES avara_store.license_orders(id), user_id bigint NOT NULL REFERENCES avara_store.users(id),
   reference text NOT NULL UNIQUE, amount_paise bigint NOT NULL CHECK(amount_paise>0),
@@ -64,7 +68,8 @@ create trigger pay_refunds_keep before delete or truncate on avara_store.pay_ref
     for each statement execute function avara_store.keep_financial_record();
 
 alter table avara_store.pay_reviewers enable row level security;
-alter table avara_store.pay_reviewer_sessions enable row level security;
+alter table avara_store.pay_passkeys enable row level security;
+alter table avara_store.pay_challenges enable row level security;
 alter table avara_store.pay_checkouts enable row level security;
 alter table avara_store.pay_upload_tokens enable row level security;
 alter table avara_store.pay_evidence enable row level security;
@@ -72,6 +77,6 @@ alter table avara_store.pay_receipts enable row level security;
 alter table avara_store.pay_refunds enable row level security;
 alter table avara_store.pay_outbox enable row level security;
 alter table avara_store.pay_settings enable row level security;
-revoke all on avara_store.pay_reviewers, avara_store.pay_reviewer_sessions, avara_store.pay_checkouts, avara_store.pay_upload_tokens, avara_store.pay_evidence, avara_store.pay_receipts, avara_store.pay_refunds, avara_store.pay_outbox, avara_store.pay_settings
+revoke all on avara_store.pay_reviewers, avara_store.pay_passkeys, avara_store.pay_challenges, avara_store.pay_checkouts, avara_store.pay_upload_tokens, avara_store.pay_evidence, avara_store.pay_receipts, avara_store.pay_refunds, avara_store.pay_outbox, avara_store.pay_settings
     from public, anon, authenticated, service_role;
 commit;

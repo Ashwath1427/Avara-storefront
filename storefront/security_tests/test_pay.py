@@ -6,6 +6,7 @@ import base64
 import csv
 import hashlib
 import io
+import json
 import os
 import re
 import time
@@ -24,7 +25,9 @@ OWNER_KEY = 'synthetic-owner-key-' + 'x' * 40
 MOBILE_KEY = 'synthetic-mobile-read-only-key-' + 'y' * 32
 REVIEWER, SECOND = 'reviewer.one@example.test', 'reviewer.two@example.test'
 PASSWORD = 'synthetic-reviewer-password'
+SIGNED = {'email': REVIEWER, 'password': PASSWORD}
 UTR = '412345678901'
+APPROVAL = {'utr': UTR, 'amount_paise': 20000, 'account_type': 'external', 'bank_checked': True}
 
 
 def picture(colour=(20, 120, 70), size=(360, 640), kind='PNG', **extra):
@@ -35,6 +38,41 @@ def picture(colour=(20, 120, 70), size=(360, 640), kind='PNG', **extra):
 
 def token_of(n):
     return hashlib.sha256(f'pay-installation-{n}'.encode()).hexdigest()
+
+
+class Passkey:
+    """A software passkey for https://testserver, so the server's real signature checks run."""
+    def __init__(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        self.key, self.id, self.count = ec.generate_private_key(ec.SECP256R1()), os.urandom(32), 0
+
+    @staticmethod
+    def b64(value):
+        return base64.urlsafe_b64encode(value).rstrip(b'=').decode()
+
+    def _client(self, kind, options, origin):
+        return json.dumps({'type': kind, 'challenge': options['challenge'], 'origin': origin, 'crossOrigin': False}).encode()
+
+    def _auth(self, flags):
+        self.count += 1
+        return hashlib.sha256(b'testserver').digest() + bytes([flags]) + self.count.to_bytes(4, 'big')
+
+    def create(self, options, origin='https://testserver'):
+        import cbor2
+        numbers = self.key.public_key().public_numbers()
+        cose = cbor2.dumps({1: 2, 3: -7, -1: 1, -2: numbers.x.to_bytes(32, 'big'), -3: numbers.y.to_bytes(32, 'big')})
+        auth = self._auth(0x45) + bytes(16) + len(self.id).to_bytes(2, 'big') + self.id + cose
+        return {'id': self.b64(self.id), 'rawId': self.b64(self.id), 'type': 'public-key', 'response': {
+            'clientDataJSON': self.b64(self._client('webauthn.create', options, origin)),
+            'attestationObject': self.b64(cbor2.dumps({'fmt': 'none', 'attStmt': {}, 'authData': auth}))}}
+
+    def get(self, options, origin='https://testserver', verified=True):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        client, auth = self._client('webauthn.get', options, origin), self._auth(0x05 if verified else 0x01)
+        signature = self.key.sign(auth + hashlib.sha256(client).digest(), ec.ECDSA(hashes.SHA256()))
+        return {'id': self.b64(self.id), 'rawId': self.b64(self.id), 'type': 'public-key', 'response': {
+            'clientDataJSON': self.b64(client), 'authenticatorData': self.b64(auth), 'signature': self.b64(signature)}}
 
 
 # ------------------------------------------------------------------ fixtures
@@ -100,8 +138,6 @@ class Shop:
         answer = self.owner.post('/api/owner/login', json={'key': OWNER_KEY})
         assert answer.status_code == 200, answer.text
         self.owner_headers = {'X-CSRF-Token': answer.json()['csrf']}
-        self.secrets = {}
-        self.pay_headers = {}
 
     def client(self):
         return TestClient(server.app, base_url='https://testserver')
@@ -139,43 +175,46 @@ class Shop:
         return self.rows("SELECT id FROM license_orders WHERE installation_id=? AND status='pending'",
                          (licensing.installation_id(token_of(n)),))[0][0]
 
-    # -- reviewers
+    # -- the people who may decide
 
-    def code(self, email=REVIEWER):
-        """A valid authenticator code, as if the next 30-second window had arrived."""
-        self.run('UPDATE pay_reviewers SET last_step=0 WHERE email=?', (email,))
-        return pay.totp(self.secrets[email], int(time.time()) // 30)
+    def setup_code(self, email=REVIEWER):
+        assert self.owner.post('/api/owner/pay/setup/code', headers=self.owner_headers, json={'email': email}).status_code == 200
+        current = self.rows('SELECT code_hash FROM pay_reviewers WHERE email=?', (email,))[0][0]
+        codes = [re.search(r'Setup code: (\w+)', b[0]) for b in self.rows('SELECT body FROM pay_outbox WHERE to_email=?', (email,))]
+        return next(c[1] for c in codes if c and pay.fingerprint('enroll', c[1]) == current)  # fails if it was never emailed
 
     def enrol(self, email=REVIEWER):
-        web = self.client()
-        assert web.post('/api/pay/reviewer/enroll-code', json={'email': email}).status_code == 200
-        body = self.rows('SELECT body FROM pay_outbox WHERE to_email=? ORDER BY created DESC, id DESC', (email,))
-        emailed = next(re.search(r'Enrolment code: (\w+)', b[0]).group(1) for b in body if 'Enrolment code' in b[0])
-        made = web.post('/api/pay/reviewer/enroll', json={'email': email, 'code': emailed, 'password': PASSWORD})
-        assert made.status_code == 200, made.text
-        self.secrets[email] = made.json()['secret']
-        done = web.post('/api/pay/reviewer/confirm', json={'email': email, 'totp': self.code(email)})
+        done = self.owner.post('/api/owner/pay/setup/finish', headers=self.owner_headers,
+                               json={'email': email, 'code': self.setup_code(email), 'password': PASSWORD})
         assert done.status_code == 200, done.text
 
-    def sign_in(self, email=REVIEWER):
-        if email not in self.secrets:
-            self.enrol(email)
-        answer = self.owner.post('/api/pay/reviewer/login', headers=self.owner_headers,
-                                 json={'email': email, 'password': PASSWORD, 'totp': self.code(email)})
-        assert answer.status_code == 200, answer.text
-        self.pay_headers = {**self.owner_headers, 'X-Pay-CSRF': answer.json()['csrf']}
+    def add_passkey(self, email=REVIEWER):
+        self.monkeypatch.setenv('AVARA_STORE_PUBLIC_URL', 'https://testserver')
+        key, code = Passkey(), self.setup_code(email)
+        start = self.owner.post('/api/owner/pay/setup/start', headers=self.owner_headers, json={'email': email, 'code': code}).json()
+        done = self.owner.post('/api/owner/pay/setup/finish', headers=self.owner_headers, json={
+            'email': email, 'code': code, 'challenge_id': start['challenge_id'], 'credential': key.create(start['publicKey'])})
+        assert done.status_code == 200, done.text
+        return key
+
+    def phone(self):
+        web = self.client()
+        signed = web.post('/api/owner/mobile/login', json={'key': MOBILE_KEY})
+        assert signed.status_code == 200, signed.text
+        web.headers['X-CSRF-Token'] = signed.json()['csrf']
+        return web
 
     def act(self, order_id, action, **body):
-        return self.owner.post(f'/api/owner/pay/orders/{order_id}/{action}', headers=self.pay_headers,
-                               json={'totp': self.code(), **body})
+        return self.owner.post(f'/api/owner/pay/orders/{order_id}/{action}', headers=self.owner_headers, json={**body, 'confirm': SIGNED})
 
     def approve(self, order_id, utr=UTR, amount=20000, account_type='external', bank_checked=True):
         return self.act(order_id, 'approve', utr=utr, amount_paise=amount, account_type=account_type, bank_checked=bank_checked)
 
     def merchant_qr(self, colour=(0, 0, 0)):
-        self.sign_in()
-        answer = self.owner.post('/api/owner/pay/settings', headers=self.pay_headers, json={
-            'totp': self.code(), 'payee_name': 'AVARA Test Merchant', 'vpa': 'avara.test@examplebank',
+        if not self.rows('SELECT 1 FROM pay_reviewers'):
+            self.enrol()
+        answer = self.owner.post('/api/owner/pay/settings', headers=self.owner_headers, json={
+            'confirm': SIGNED, 'payee_name': 'AVARA Test Merchant', 'vpa': 'avara.test@examplebank',
             'qr_base64': base64.b64encode(picture(colour, (300, 300))).decode()})
         assert answer.status_code == 200, answer.text
         return answer.json()
@@ -286,58 +325,157 @@ def test_renewal_and_upgrade_carry_the_remaining_days(shop):
 
 # ------------------------------------------------------------------ who may decide
 
-def test_owner_key_alone_cannot_decide(shop):
+def nothing_happened(shop, order_id):
+    assert shop.plan() == [] and shop.rows('SELECT COUNT(*) FROM pay_receipts')[0][0] == 0
+    assert shop.rows('SELECT COUNT(*) FROM owner_payment_events')[0][0] == 0
+    assert shop.rows('SELECT state FROM pay_checkouts WHERE order_id=?', (order_id,))[0][0] == 'under_review'
+
+
+def test_owner_session_sees_payments_but_decides_nothing_unconfirmed(shop):
     _web, order_id = shop.submitted()
-    stranger = shop.client()
-    signed = stranger.post('/api/owner/login', json={'key': OWNER_KEY}).json()
-    headers = {'X-CSRF-Token': signed['csrf']}
-    body = {'totp': '000000', 'utr': UTR, 'amount_paise': 20000, 'account_type': 'external', 'bank_checked': True}
-    assert stranger.post(f'/api/owner/pay/orders/{order_id}/approve', headers=headers, json=body).status_code == 401
-    assert stranger.get('/api/owner/pay/queue').status_code == 401
-    bearer = stranger.post(f'/api/owner/pay/orders/{order_id}/approve', json=body,
-                           headers={'Authorization': 'Bearer ' + OWNER_KEY})
-    assert bearer.status_code == 401
-    assert shop.plan() == []
+    item, = shop.owner.get('/api/owner/pay/queue').json()['items']
+    assert item['evidence'][0]['utr'] == UTR and item['amount_paise'] == 20000 and item['customer_email']
+    assert shop.owner.get('/api/owner/pay/evidence/' + item['evidence'][0]['id']).headers['content-type'] == 'image/jpeg'
+    assert shop.rows("SELECT COUNT(*) FROM audit_log WHERE action='pay_evidence_viewed'")[0][0] == 1
+    url, reason = f'/api/owner/pay/orders/{order_id}/', {'reason': 'Synthetic reason'}
+    for action, body in (('approve', APPROVAL), ('reject', reason), ('request-correction', reason), ('dispute', {})):
+        asked = shop.owner.post(url + action, headers=shop.owner_headers, json=body)
+        assert asked.status_code == 428 and asked.json()['confirm']['people'] == [{'email': REVIEWER, 'passkeys': 0}], asked.text
+        for wrong in ({'email': REVIEWER, 'password': 'wrong-password'}, {'email': SECOND, 'password': PASSWORD}, {'password': PASSWORD}, {}):
+            if action == 'approve':
+                assert shop.owner.post(url + action, headers=shop.owner_headers, json={**body, 'confirm': wrong}).status_code == 403
+    assert shop.owner.post(url + 'approve', json={**APPROVAL, 'confirm': SIGNED}).status_code == 403  # no CSRF token
+    bearer = shop.client().post(url + 'approve', json=APPROVAL, headers={'Authorization': 'Bearer ' + OWNER_KEY})
+    assert bearer.status_code == 428  # the Owner key by itself still decides nothing
+    nothing_happened(shop, order_id)
 
 
-def test_mobile_role_and_customers_see_nothing(shop):
+def test_strangers_customers_and_expired_sessions_are_refused(shop):
     web, order_id = shop.submitted()
-    phone = shop.client()
-    assert phone.post('/api/owner/mobile/login', json={'key': MOBILE_KEY}).status_code == 200
-    for path in ('/api/owner/pay/summary', '/api/owner/pay/queue', '/api/owner/pay/export.csv'):
-        assert phone.get(path).status_code == 403, path
-        assert web.get(path).status_code == 401, path
-    assert phone.post(f'/api/owner/pay/orders/{order_id}/reject', json={'totp': '000000', 'reason': 'no reason'}).status_code == 403
+    evidence, = shop.rows('SELECT id FROM pay_evidence')[0]
+    phone, body = shop.phone(), {**APPROVAL, 'confirm': SIGNED}
+
+    def refused(client, headers=None):
+        for path in ('queue', 'evidence/' + evidence):
+            assert client.get('/api/owner/pay/' + path).status_code == 401, path
+        for path in (f'orders/{order_id}/approve', f'orders/{order_id}/reject', 'setup/finish', 'setup/code'):
+            sent = {**body, 'reason': 'Synthetic', 'email': REVIEWER, 'code': 'abcdef1234', 'password': PASSWORD}
+            assert client.post('/api/owner/pay/' + path, headers=headers, json=sent).status_code == 401, path
+    refused(shop.client())
+    refused(web)
+    shop.run('UPDATE owner_sessions SET expires=1')
+    refused(shop.owner, shop.owner_headers)
+    refused(phone)
+    nothing_happened(shop, order_id)
 
 
-def test_enrolment_needs_the_allow_list_and_the_mailbox(shop):
-    web = shop.client()
-    before = shop.rows('SELECT COUNT(*) FROM pay_outbox')[0][0]
-    assert web.post('/api/pay/reviewer/enroll-code', json={'email': 'intruder@example.test'}).status_code == 200
-    assert shop.rows('SELECT COUNT(*) FROM pay_outbox')[0][0] == before
-    assert web.post('/api/pay/reviewer/enroll-code', json={'email': SECOND}).status_code == 200
-    wrong = web.post('/api/pay/reviewer/enroll', json={'email': SECOND, 'code': '0000000000', 'password': PASSWORD})
-    assert wrong.status_code == 401
-    assert shop.rows('SELECT code_tries FROM pay_reviewers WHERE email=?', (SECOND,))[0][0] == 1
-
-
-def test_authenticator_codes_work_once_and_revocation_is_immediate(shop):
+def test_phone_app_reviews_payments_and_nothing_else(shop):
     _web, order_id = shop.submitted()
-    used = shop.code()
-    first = shop.owner.post(f'/api/owner/pay/orders/{order_id}/dispute', headers=shop.pay_headers, json={'totp': used})
-    assert first.status_code == 200
-    replay = shop.owner.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.pay_headers, json={
-        'totp': used, 'utr': UTR, 'amount_paise': 20000, 'account_type': 'external', 'bank_checked': True})
-    assert replay.status_code == 401 and shop.plan() == []
-    assert shop.owner.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.owner_headers, json={
-        'totp': shop.code(), 'utr': UTR, 'amount_paise': 20000, 'account_type': 'external', 'bank_checked': True}).status_code == 403
-    shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers, json={'email': REVIEWER})
-    assert shop.owner.get('/api/owner/pay/queue').status_code == 401
+    phone = shop.phone()
+    item, = phone.get('/api/owner/pay/queue?state=under_review').json()['items']
+    assert phone.get('/api/owner/pay/evidence/' + item['evidence'][0]['id']).status_code == 200
+    for path in ('summary', 'export.csv'):
+        assert phone.get('/api/owner/pay/' + path).status_code == 403, path
+    url = f'/api/owner/pay/orders/{order_id}/'
+    for path, body in ((url + 'refund', {'amount_paise': 1, 'bank_reference': 'RF00000001', 'reason': 'Synthetic'}), (url + 'dispute', {}),
+                       ('/api/owner/pay/cleanup?apply=true', {}), ('/api/owner/pay/reviewers/revoke', {'email': REVIEWER}),
+                       ('/api/owner/pay/settings', {'payee_name': 'Other', 'vpa': 'other@examplebank', 'qr_base64': 'A' * 120})):
+        assert phone.post(path, json={**body, 'confirm': SIGNED}).status_code == 403, path
+    assert phone.post(url + 'approve', json=APPROVAL).status_code == 428
+    assert phone.post(url + 'approve', json={**APPROVAL, 'confirm': SIGNED}, headers={'X-CSRF-Token': 'wrong'}).status_code == 403
+    assert phone.post(url + 'approve', json={**APPROVAL, 'amount_paise': 15000, 'confirm': SIGNED}).status_code == 409
+    nothing_happened(shop, order_id)
+    done = phone.post(url + 'approve', json={**APPROVAL, 'confirm': SIGNED})
+    assert done.status_code == 200, done.text
+    assert phone.post(url + 'approve', json={**APPROVAL, 'confirm': SIGNED}).json() == {'message': 'Already approved.', 'receipt': done.json()['receipt']}
+    assert shop.approve(order_id).json()['receipt'] == done.json()['receipt']  # and again from the desktop
+    assert shop.rows('SELECT decided_by FROM pay_checkouts') == [(REVIEWER,)] and shop.rows('SELECT COUNT(*) FROM pay_receipts')[0][0] == 1
+    assert len(shop.plan()) == 1 and abs(shop.plan()[0][2] - time.time() - 30 * 86400) < 120
 
 
-def test_removing_a_reviewer_from_the_allow_list_ends_their_session(shop):
+def test_passkey_confirms_one_exact_decision_once(shop):
+    _web, order_id = shop.submitted()
+    key, url = shop.add_passkey(), f'/api/owner/pay/orders/{order_id}/approve'
+    ask = lambda body=APPROVAL: shop.owner.post(url, headers=shop.owner_headers, json=body).json()['confirm']  # noqa: E731
+    send = lambda asked, signed, body=APPROVAL, web=None, headers=None: (web or shop.owner).post(  # noqa: E731
+        url, headers=headers or shop.owner_headers, json={**body, 'confirm': {'challenge_id': asked['challenge_id'], 'credential': signed}})
+    assert shop.approve(order_id).status_code == 403  # the password stopped working
+    asked = ask()
+    assert asked['people'] == [{'email': REVIEWER, 'passkeys': 1}] and asked['origin'] == 'https://testserver'
+    signed = key.get(asked['publicKey'])
+    other = {**APPROVAL, 'account_type': 'internal_test'}
+    assert send(asked, signed, other).status_code == 403                      # signed for different values
+    reject = shop.owner.post(url.replace('approve', 'reject'), headers=shop.owner_headers, json={
+        'reason': 'Synthetic', 'confirm': {'challenge_id': asked['challenge_id'], 'credential': signed}})
+    assert reject.status_code == 403                                          # signed for another action
+    assert send(asked, signed, web=shop.phone(), headers={}).status_code == 403  # signed in another session
+    for bad in (dict(origin='https://evil.example'), dict(verified=False)):
+        asked = ask()
+        assert send(asked, key.get(asked['publicKey'], **bad)).status_code == 403
+    asked = ask()
+    assert send(asked, Passkey().get(asked['publicKey'])).status_code == 403  # unknown passkey
+    forged, asked = Passkey(), ask()
+    forged.id = key.id
+    assert send(asked, forged.get(asked['publicKey'])).status_code == 403     # right name, wrong key
+    asked = ask()
+    shop.run('UPDATE pay_challenges SET expires=1')
+    assert send(asked, key.get(asked['publicKey'])).status_code == 403        # too late
+    wrong = {**APPROVAL, 'amount_paise': 15000}
+    assert shop.owner.post(url, headers=shop.owner_headers, json=wrong).status_code == 409  # refused before anybody is asked
+    nothing_happened(shop, order_id)
+    asked = ask()
+    signed = key.get(asked['publicKey'])
+    assert send(asked, signed).status_code == 200
+    assert send(asked, signed).status_code == 403                             # used once
+    assert shop.rows('SELECT COUNT(*) FROM pay_receipts')[0][0] == 1
+
+
+def test_setup_needs_the_allow_list_and_the_mailbox(shop):
+    post = lambda path, **body: shop.owner.post('/api/owner/pay/setup/' + path, headers=shop.owner_headers, json=body)  # noqa: E731
+    before = shop.rows('SELECT COUNT(*) FROM pay_outbox')[0][0]
+    assert post('code', email='intruder@example.test').status_code == 200
+    assert shop.rows('SELECT COUNT(*) FROM pay_outbox')[0][0] == before
+    assert post('finish', email='intruder@example.test', code='0000000000', password=PASSWORD).status_code == 403
+    code = shop.setup_code(SECOND)
+    assert post('finish', email=SECOND, code='0000000000', password=PASSWORD).status_code == 403
+    assert shop.rows('SELECT code_tries FROM pay_reviewers WHERE email=?', (SECOND,))[0][0] == 1
+    assert post('finish', email=SECOND, code=code, password='short').status_code == 400
+    assert post('finish', email=SECOND, code=code, password=PASSWORD).status_code == 200
+    assert post('finish', email=SECOND, code=code, password=PASSWORD).status_code == 403  # the code works once
+    shop.add_passkey(SECOND)
+    again = shop.setup_code(SECOND)
+    assert post('finish', email=SECOND, code=again, password=PASSWORD).status_code == 409  # no way back to a password
+
+
+def test_two_codes_in_one_second_are_both_emailed(shop):
+    frozen = float(int(time.time()))
+    shop.monkeypatch.setattr(time, 'time', lambda: frozen)
+    first, second = shop.setup_code(SECOND), shop.setup_code(SECOND)
+    finish = lambda code: shop.owner.post('/api/owner/pay/setup/finish', headers=shop.owner_headers,  # noqa: E731
+                                          json={'email': SECOND, 'code': code, 'password': PASSWORD}).status_code
+    assert first != second and (finish(first), finish(second)) == (403, 200)
+
+
+def test_removed_people_cannot_decide_and_guessing_is_stopped(shop):
+    _web, order_id = shop.submitted()
     shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', SECOND)
-    assert shop.owner.get('/api/owner/pay/queue').status_code == 401
+    assert shop.approve(order_id).status_code == 403
+    shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', REVIEWER)
+    key = shop.add_passkey()
+    asked = shop.owner.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.owner_headers, json=APPROVAL).json()['confirm']
+    assert shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers, json={'email': REVIEWER}).status_code == 200
+    late = shop.owner.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.owner_headers, json={
+        **APPROVAL, 'confirm': {'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'])}})
+    assert late.status_code == 403 and shop.approve(order_id).status_code == 403
+    shop.run('DELETE FROM rate_limits')
+    shop.enrol()
+    guess = lambda password: shop.owner.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.owner_headers,  # noqa: E731
+                                             json={**APPROVAL, 'confirm': {'email': REVIEWER, 'password': password}}).status_code
+    frozen = time.time()  # the limit counts per quarter of an hour; do not let one end here
+    shop.monkeypatch.setattr(time, 'time', lambda: frozen)
+    assert [guess('wrong') for _ in range(5)] == [403] * 5
+    assert guess(PASSWORD) == 429  # even the right one waits now
+    nothing_happened(shop, order_id)
 
 
 @pytest.mark.parametrize('change', [{'utr': '999999999999'}, {'amount': 15000}, {'bank_checked': False}])
@@ -349,12 +487,12 @@ def test_approval_must_match_the_bank(shop, change):
 
 def test_concurrent_approvals_grant_one_term(shop):
     _web, order_id = shop.submitted()
-    body = {'totp': shop.code(), 'utr': UTR, 'amount_paise': 20000, 'account_type': 'external', 'bank_checked': True}
+    body = {**APPROVAL, 'confirm': SIGNED}
 
     def go(_):
         web = shop.client()
         web.cookies.update(shop.owner.cookies)
-        return web.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.pay_headers, json=body).status_code
+        return web.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.owner_headers, json=body).status_code
 
     with ThreadPoolExecutor(6) as pool:
         codes = list(pool.map(go, range(6)))
@@ -615,6 +753,36 @@ def test_feature_switches(shop):
     shop.monkeypatch.setenv('AVARA_PAY_UPLOADS', '1')
     shop.monkeypatch.setenv('AVARA_PAY_PILOT', 'customer1@example.test')
     assert other.post(f'/api/pay/orders/{second}/start').status_code == 404
+
+
+@pytest.mark.parametrize('value', [None, '', '0', 'true', 'on'])
+def test_switched_off_means_no_orders_and_no_evidence_by_any_route(shop, value):
+    """Off is the default and only exactly 1 turns it on. Every customer route is called directly, as a script would."""
+    web = shop.customer()
+    started = shop.order()
+    assert web.post(f'/api/pay/orders/{started}/start').status_code == 200
+    live_link = shop.link(web, started)  # handed out just before the switch
+    other = shop.customer(2)
+    fresh_order = shop.order(2)
+    if value is None:
+        shop.monkeypatch.delenv('AVARA_PAY_ENABLED')
+    else:
+        shop.monkeypatch.setenv('AVARA_PAY_ENABLED', value)
+    tables = ('pay_checkouts', 'pay_evidence', 'pay_upload_tokens', 'pay_receipts', 'owner_payment_events', 'entitlements')
+    look = lambda: ([shop.rows(f'SELECT * FROM {t}') for t in tables], sorted(map(str, shop.files.rglob('*'))))  # noqa: E731
+    before = look()
+    routes = {(method, r.path) for r in server.app.routes if getattr(r, 'path', '').startswith('/api/pay/')
+              and '/reviewer/' not in r.path for method in r.methods - {'GET', 'HEAD'}}
+    assert routes == {('POST', '/api/pay/orders/{order_id}/start'), ('POST', '/api/pay/orders/{order_id}/upload-link'),
+                      ('POST', '/api/pay/orders/{order_id}/cancel'), ('POST', '/api/pay/upload')}  # a new route must be added here
+    for browser, order_id in ((web, started), (other, fresh_order)):
+        for action in ('start', 'upload-link', 'cancel'):
+            assert browser.post(f'/api/pay/orders/{order_id}/{action}').status_code == 404
+    assert web.get('/api/pay/merchant-qr').status_code == 404
+    assert web.get(f'/api/pay/orders/{started}').json()['payee'] is None
+    assert shop.client().get('/api/pay/upload', headers={'X-Pay-Token': live_link}).status_code == 503
+    assert shop.upload(live_link).status_code == 503
+    assert look() == before
 
 
 def test_merchant_qr_cannot_be_swapped(shop):

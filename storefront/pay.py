@@ -1,7 +1,8 @@
 """AVARA Pay: merchant UPI QR, phone screenshot upload, and reviewed activation.
 
-A screenshot never activates anything. A named reviewer checks the bank, types what the bank shows and confirms with a
-fresh authenticator code; the plan, ledger entry, receipt, audit entry and emails are then written in one transaction.
+A screenshot never activates anything. From the signed-in Owner dashboard or phone app, a named authorised person checks the
+bank, types what the bank shows and confirms that exact decision with a passkey (or an approval password until they have
+one); the plan, ledger entry, receipt, audit entry and emails are then written in one transaction.
 Activation itself is the store's existing grant_license_order, so prices, terms and upgrades are unchanged.
 
 Every write uses BEGIN IMMEDIATE (one global advisory lock on PostgreSQL), so check-then-write is safe.
@@ -18,14 +19,13 @@ import os
 import re
 import secrets
 import sqlite3
-import struct
 import time
 import uuid
 import warnings
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 import urllib.request
 
 from fastapi import BackgroundTasks, HTTPException, Request, Response
@@ -47,19 +47,22 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000
 MAX_CORRECTIONS = 5
 REVIEW_HOURS = 24
-REVIEWER_COOKIE = 'avara_pay_reviewer'
-REVIEWER_SESSION_SECONDS = 30 * 60
+CONFIRM_SECONDS = 180
+MAX_PASSKEYS = 10
 OPEN_STATES = ('awaiting_upload', 'correction_requested')
 LOCKED_STATES = ('under_review', 'correction_requested')  # money may have moved: nothing else may decide these
-TABLES = ('pay_reviewers', 'pay_reviewer_sessions', 'pay_checkouts', 'pay_upload_tokens', 'pay_evidence',
+TABLES = ('pay_reviewers', 'pay_passkeys', 'pay_challenges', 'pay_checkouts', 'pay_upload_tokens', 'pay_evidence',
           'pay_receipts', 'pay_refunds', 'pay_outbox', 'pay_settings', 'owner_payment_events', 'owner_account_segments')
 
 SQLITE_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS pay_reviewers (
-  email TEXT PRIMARY KEY, salt BLOB, password BLOB, totp_secret TEXT, state TEXT NOT NULL
-  CHECK(state IN ('invited','enrolling','active','revoked')), code_hash TEXT, code_expires INTEGER NOT NULL DEFAULT 0,
-  code_tries INTEGER NOT NULL DEFAULT 0, last_step INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS pay_reviewer_sessions (token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL);
+  email TEXT PRIMARY KEY, salt BLOB, password BLOB, state TEXT NOT NULL CHECK(state IN ('invited','active','revoked')),
+  code_hash TEXT, code_expires INTEGER NOT NULL DEFAULT 0, code_tries INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS pay_passkeys (
+  credential_id TEXT PRIMARY KEY, email TEXT NOT NULL REFERENCES pay_reviewers(email), public_key BLOB NOT NULL,
+  sign_count INTEGER NOT NULL, created INTEGER NOT NULL, last_used INTEGER);
+CREATE TABLE IF NOT EXISTS pay_challenges (
+  id TEXT PRIMARY KEY, session_hash TEXT NOT NULL, action_hash TEXT NOT NULL, challenge TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS pay_checkouts (
   order_id INTEGER PRIMARY KEY REFERENCES license_orders(id), user_id INTEGER NOT NULL REFERENCES users(id),
   reference TEXT NOT NULL UNIQUE, amount_paise INTEGER NOT NULL CHECK(amount_paise>0),
@@ -451,75 +454,176 @@ def merchant(con) -> dict | None:
     return {'version': row[0], 'payee_name': row[1], 'vpa': row[2], 'object': row[3], 'sha256': row[4]}
 
 
-# ------------------------------------------------------------------ reviewers
+# ------------------------------------------------------------------ who may see and decide
 
-def totp(secret_b32: str, step: int) -> str:
-    key = base64.b32decode(secret_b32)
-    digest = hmac.new(key, struct.pack('>Q', step), hashlib.sha1).digest()
-    offset = digest[-1] & 15
-    return f'{(struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1_000_000:06d}'
-
-
-def _accept_totp(con, email: str, secret_cipher: str, last_step: int, code: str) -> bool:
-    """Each code works once: the step it belongs to must be newer than the last one used."""
-    secret_b32, step = unseal(secret_cipher), int(time.time()) // 30
-    for candidate in (step - 1, step, step + 1):
-        if candidate > last_step and hmac.compare_digest(totp(secret_b32, candidate), code.strip()):
-            con.execute('UPDATE pay_reviewers SET last_step=? WHERE email=?', (candidate, email))
-            return True
-    return False
+def _owner(request: Request, phone: bool = False) -> str:
+    """The signed-in Owner. The phone app's own session is accepted only on the routes that say so."""
+    if phone:
+        try:
+            token = _store.owner_mobile_session(request, Response())
+        except HTTPException:
+            token = ''
+        if token:
+            if request.method not in ('GET', 'HEAD') and not hmac.compare_digest(
+                    request.headers.get('x-csrf-token', ''), _store.owner_csrf(token)):
+                raise HTTPException(403, 'Security check failed. Reload the Owner app and try again.')
+            return 'owner:mobile'
+    return _store.owner_session(request)
 
 
-def _reviewer(request: Request) -> str:
-    """Owner session AND a named reviewer's own session. The shared owner key alone decides nothing."""
-    _store.owner_session(request)
-    token = request.cookies.get(REVIEWER_COOKIE, '')
-    if not token or len(token) > 128:
-        raise HTTPException(401, 'Reviewer sign-in required.')
+class Confirm(BaseModel):
+    email: str = Field(default='', max_length=200)
+    password: str = Field(default='', max_length=200)
+    challenge_id: str = Field(default='', max_length=64)
+    credential: dict | None = None
+
+
+class Signed(BaseModel):
+    confirm: Confirm | None = None
+
+
+class ConfirmNeeded(Exception):
+    """The decision is valid but nobody has confirmed it yet. Answered with 428 and a challenge for exactly this request."""
+
+
+def passkey_site() -> tuple[str, str] | None:
+    """(relying party, origin) where browsers allow passkeys: an HTTPS name, or localhost while testing."""
+    site = urlsplit(os.getenv('AVARA_STORE_PUBLIC_URL', '').strip())
+    host = site.hostname or ''
+    named = site.scheme == 'https' and not re.fullmatch(r'[\d.]+|.*:.*', host)
+    return (host, f'{site.scheme}://{site.netloc}') if host and (named or host == 'localhost') else None
+
+
+def _webauthn():
+    try:
+        import webauthn
+        from webauthn.helpers import structs
+    except ImportError:
+        raise HTTPException(503, 'Passkey support is not installed on this server.') from None
+    return webauthn, structs
+
+
+def _session_hash(request: Request) -> str:
+    return hashlib.sha256((request.cookies.get(_store.OWNER_COOKIE) or request.headers.get('authorization', '')).encode()).hexdigest()
+
+
+def _action_hash(request: Request, data: Signed) -> str:
+    """Ties a confirmation to one route, one order and the exact values in the form."""
+    return hashlib.sha256(f'{request.url.path}?{request.url.query}\n{data.model_dump_json(exclude={"confirm"})}'.encode()).hexdigest()
+
+
+def _new_challenge(request: Request, action_hash: str, challenge: bytes) -> str:
+    now, challenge_id = int(time.time()), secrets.token_urlsafe(24)
     with _store.db() as con:
-        require_ready(con)
-        row = con.execute("SELECT r.email FROM pay_reviewer_sessions s JOIN pay_reviewers r ON r.email=s.email "
-                          "WHERE s.token_hash=? AND s.expires>? AND r.state='active'",
-                          (hashlib.sha256(token.encode()).hexdigest(), int(time.time()))).fetchone()
-    if not row or row[0] not in reviewer_emails():
-        raise HTTPException(401, 'Reviewer sign-in required.')
-    if request.method not in ('GET', 'HEAD'):
-        supplied = request.headers.get('x-pay-csrf', '')
-        if not hmac.compare_digest(supplied, _csrf(token)):
-            raise HTTPException(403, 'Security check failed. Reload the page and try again.')
+        con.execute('DELETE FROM pay_challenges WHERE expires<=?', (now,))
+        con.execute('INSERT INTO pay_challenges(id,session_hash,action_hash,challenge,expires) VALUES (?,?,?,?,?)',
+                    (challenge_id, _session_hash(request), action_hash, base64.b64encode(challenge).decode(), now + CONFIRM_SECONDS))
+    return challenge_id
+
+
+def _take_challenge(request: Request, challenge_id: str, action_hash: str) -> bytes | None:
+    """Gone once read, so one confirmation can never be used twice."""
+    with _store.db() as con:
+        row = con.execute('DELETE FROM pay_challenges WHERE id=? AND session_hash=? AND action_hash=? AND expires>? RETURNING challenge',
+                          (challenge_id, _session_hash(request), action_hash, int(time.time()))).fetchone()
+    return base64.b64decode(row[0]) if row else None
+
+
+def approvers(con) -> list[dict]:
+    return [{'email': r[0], 'passkeys': r[1]} for r in con.execute(
+        "SELECT r.email,(SELECT COUNT(*) FROM pay_passkeys k WHERE k.email=r.email) FROM pay_reviewers r WHERE r.state='active' "
+        'ORDER BY r.email').fetchall() if r[0] in reviewer_emails()]
+
+
+def confirm_options(request: Request, action_hash: str) -> dict:
+    with _store.db() as con:
+        people = approvers(con)
+        keys = [r[0] for r in con.execute('SELECT credential_id,email FROM pay_passkeys').fetchall()
+                if r[1] in {p['email'] for p in people}]
+    site, found = passkey_site(), {'people': people}
+    if site and keys:
+        webauthn, structs = _webauthn()
+        options = webauthn.generate_authentication_options(
+            rp_id=site[0], timeout=60_000, user_verification=structs.UserVerificationRequirement.REQUIRED,
+            allow_credentials=[structs.PublicKeyCredentialDescriptor(id=webauthn.base64url_to_bytes(k)) for k in keys])
+        found.update(origin=site[1], challenge_id=_new_challenge(request, action_hash, options.challenge),
+                     publicKey=json.loads(webauthn.options_to_json(options)))
+    return found
+
+
+def confirmed(request: Request, data: Signed) -> str | None:
+    """Who confirmed exactly this request, or None when nobody has yet. Runs before the money transaction, so a wrong or
+    reused confirmation is spent and counted even though nothing else is written."""
+    _store.rate_limit(f'pay-action:{_session_hash(request)[:16]}', 60, 900)  # a decision is two calls
+    proof = data.confirm
+    if proof is None:
+        return None
+    _store.rate_limit(f'pay-confirm-ip:{_store.client_ip(request)}', 30, 900)
+    if proof.credential is None:
+        return _password_confirmed(proof)
+    refused = HTTPException(403, 'The passkey was not accepted or took too long. Try again.')
+    challenge, site = _take_challenge(request, proof.challenge_id, _action_hash(request, data)), passkey_site()
+    credential_id = proof.credential.get('id')
+    if not challenge or not site or not isinstance(credential_id, str):
+        raise refused
+    with _store.db() as con:
+        row = con.execute('SELECT email,public_key,sign_count FROM pay_passkeys WHERE credential_id=?', (credential_id,)).fetchone()
+    if not row:
+        raise refused
+    webauthn, _structs = _webauthn()
+    try:
+        checked = webauthn.verify_authentication_response(
+            credential=proof.credential, expected_challenge=challenge, expected_rp_id=site[0], expected_origin=site[1],
+            credential_public_key=bytes(row[1]), credential_current_sign_count=row[2], require_user_verification=True)
+    except Exception:  # the library raises many types; none may reveal or allow anything
+        raise refused from None
+    with _store.db() as con:
+        con.execute('UPDATE pay_passkeys SET sign_count=?, last_used=? WHERE credential_id=?',
+                    (checked.new_sign_count, int(time.time()), credential_id))
     return row[0]
 
 
-def _csrf(token: str) -> str:
-    return hmac.new(token.encode(), b'avara-pay-csrf-v1', hashlib.sha256).hexdigest()
+def _password_confirmed(proof: Confirm) -> str:
+    email = proof.email.strip().lower()
+    failures = f'pay-confirm-fail:{email[:80]}'
+    if _store.rate_limit_hits(failures, 900) >= 5:
+        raise HTTPException(429, 'Too many wrong passwords. Wait 15 minutes and try again.')
+    with _store.db() as con:
+        row = con.execute("SELECT salt,password FROM pay_reviewers WHERE email=? AND state='active'", (email,)).fetchone()
+        has_passkey = con.execute('SELECT 1 FROM pay_passkeys WHERE email=?', (email,)).fetchone()
+    if has_passkey:
+        raise HTTPException(403, 'Use your passkey. The password stopped working when you added one.')
+    if not (row and row[1] and email in reviewer_emails()
+            and hmac.compare_digest(bytes(row[1]), _store._hash_password(proof.password, bytes(row[0])))):
+        _store.rate_limit(failures, 5, 900)
+        raise HTTPException(403, 'Wrong approval password.')
+    return email
 
 
-def fresh(con, email: str, code: str) -> None:
-    """Called inside the money transaction, so a code is spent only together with what it authorised."""
-    row = con.execute("SELECT totp_secret,last_step FROM pay_reviewers WHERE email=? AND state='active'", (email,)).fetchone()
-    if not row or not _accept_totp(con, email, row[0], row[1], code):
-        raise HTTPException(401, 'That authenticator code is wrong or already used. Wait for the next one.')
+def authorise(con, email: str | None) -> None:
+    """Last step before the first write, inside the money transaction: somebody confirmed and is still authorised."""
+    if email is None:
+        raise ConfirmNeeded
+    if email not in reviewer_emails() or not con.execute(
+            "SELECT 1 FROM pay_reviewers WHERE email=? AND state='active'", (email,)).fetchone():
+        raise HTTPException(403, 'This person may not decide payments any more.')
 
 
-class EnrollCode(BaseModel):
+class ApproverEmail(BaseModel):
     email: str = Field(min_length=3, max_length=200)
 
 
-class Enroll(EnrollCode):
+class SetupCode(ApproverEmail):
     code: str = Field(min_length=6, max_length=64)
-    password: str = Field(min_length=12, max_length=200)
 
 
-class Confirm(EnrollCode):
-    totp: str = Field(pattern=r'^\d{6}$')
+class SetupFinish(SetupCode):
+    password: str = Field(default='', max_length=200)
+    challenge_id: str = Field(default='', max_length=64)
+    credential: dict | None = None
 
 
-class ReviewerLogin(Confirm):
-    password: str = Field(min_length=1, max_length=200)
-
-
-class Decision(BaseModel):
-    totp: str = Field(pattern=r'^\d{6}$')
+class Decision(Signed):
     reason: str = Field(default='', max_length=500)
 
 
@@ -636,7 +740,7 @@ def install(app, store) -> None:
 
     @app.get('/api/pay/orders/{order_id}')
     def status(order_id: int, request: Request):
-        user_id, _name, _email = store.session(request)  # status stays readable when Pay is switched off
+        user_id, _name, email = store.session(request)  # status stays readable when Pay is switched off
         now = int(time.time())
         with store.db() as con:
             require_ready(con)
@@ -646,7 +750,7 @@ def install(app, store) -> None:
             if not checkout:
                 raise HTTPException(404, 'Order not found.')
             view = _view(con, checkout, order, now)
-            shop = merchant(con)
+            shop = merchant(con) if enabled() and pilot_allows(email) else None  # off: show nowhere to send money
         view['payee'] = {'name': shop['payee_name'], 'vpa': shop['vpa'], 'version': shop['version']} if shop else None
         return no_store(view)
 
@@ -844,11 +948,24 @@ def install(app, store) -> None:
 
     # ---- reviewer identity
 
-    @app.post('/api/pay/reviewer/enroll-code')
-    def enroll_code(data: EnrollCode, request: Request, background_tasks: BackgroundTasks):
+    # ---- one-time setup of an authorised person's device
+
+    def setup_code(con, email: str, code: str) -> None:
+        """Proves the mailbox of somebody on the hosting allow list. Wrong tries are counted."""
+        row = con.execute('SELECT code_hash,code_expires,code_tries FROM pay_reviewers WHERE email=?', (email,)).fetchone()
+        if email in reviewer_emails() and row and row[0] and row[1] > time.time() and row[2] < 5:
+            if hmac.compare_digest(row[0], fingerprint('enroll', code.strip().lower())):
+                return
+            con.execute('UPDATE pay_reviewers SET code_tries=code_tries+1 WHERE email=?', (email,))
+            con.commit()
+        raise HTTPException(403, 'That code is wrong or expired.')
+
+    @app.post('/api/owner/pay/setup/code')
+    def setup_send_code(data: ApproverEmail, request: Request, background_tasks: BackgroundTasks):
+        actor = _owner(request, phone=True)
         email, now = data.email.strip().lower(), int(time.time())
         limited(f'enroll-ip:{store.client_ip(request)}', 5, 3600)
-        answer = {'message': 'If that address is an authorised reviewer, a code is on its way. It lasts 30 minutes.'}
+        answer = {'message': 'If that address may approve payments, a code is on its way. It lasts 30 minutes.'}
         if email not in reviewer_emails():
             return no_store(answer)
         limited(f'enroll:{email}', 3, 3600)
@@ -859,105 +976,100 @@ def install(app, store) -> None:
             con.execute("INSERT INTO pay_reviewers(email,state,code_hash,code_expires,updated) VALUES (?,'invited',?,?,?) "
                         'ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash, code_expires=excluded.code_expires, '
                         'code_tries=0, updated=excluded.updated', (email, fingerprint('enroll', code), now + 1800, now))
-            enqueue(con, f'enroll:{email}:{now}', None, email, 'pay_admin', 'Your AVARA Pay reviewer code',
-                    f'Enrolment code: {code}\nIt lasts 30 minutes. If you did not ask for it, tell the owner.')
-            store.audit(con, 'pay', 'pay_reviewer_code_sent', f'reviewer:{email}', None, store.client_ip(request))
+            # the code is part of the key: two requests in one second are two emails, and only the newest code works
+            enqueue(con, f"enroll:{email}:{fingerprint('enroll', code)[:16]}", None, email, 'pay_admin', 'Your AVARA payment approval code',
+                    f'Setup code: {code}\nIt lasts 30 minutes. If you did not ask for it, somebody is signed in to your Owner '
+                    'page: change the Owner key.')
+            store.audit(con, actor, 'pay_reviewer_code_sent', f'reviewer:{email}', None, store.client_ip(request))
         if os.getenv('RENDER') != 'true' and os.getenv('AVARA_PAY_PRINT_CODES') == '1':  # local preview only
-            logger.warning('AVARA Pay local enrolment code for %s: %s', email, code)
+            logger.warning('AVARA Pay local setup code for %s: %s', email, code)
         background_tasks.add_task(send_outbox)
         return no_store(answer)
 
-    @app.post('/api/pay/reviewer/enroll')
-    def enroll(data: Enroll, request: Request):
-        email, now = data.email.strip().lower(), int(time.time())
-        limited(f'enroll-try:{store.client_ip(request)}', 10, 900)
-        refused = HTTPException(401, 'That code is wrong or expired.')
+    def setup_hash(email: str) -> str:
+        return hashlib.sha256(f'setup:{email}'.encode()).hexdigest()
+
+    @app.post('/api/owner/pay/setup/start')
+    def setup_start(data: SetupCode, request: Request):
+        """Checks the emailed code and, where passkeys can work, returns the options for creating one."""
+        _owner(request, phone=True)
+        email, site = data.email.strip().lower(), passkey_site()
+        limited(f'enroll-try:{store.client_ip(request)}', 20, 900)
+        with store.db() as con:
+            require_ready(con)
+            setup_code(con, email, data.code)
+            keys = [r[0] for r in con.execute('SELECT credential_id FROM pay_passkeys WHERE email=?', (email,)).fetchall()]
+        if not site:
+            return no_store({'has_passkey': bool(keys)})
+        if len(keys) >= MAX_PASSKEYS:
+            raise HTTPException(409, 'This person already has the most passkeys allowed. Remove their access and set up again.')
+        webauthn, structs = _webauthn()
+        options = webauthn.generate_registration_options(
+            rp_id=site[0], rp_name='AVARA Owner', user_id=hashlib.sha256(f'avara-pay:{email}'.encode()).digest(), user_name=email,
+            timeout=60_000, attestation=structs.AttestationConveyancePreference.NONE,
+            authenticator_selection=structs.AuthenticatorSelectionCriteria(
+                resident_key=structs.ResidentKeyRequirement.PREFERRED,
+                user_verification=structs.UserVerificationRequirement.REQUIRED),
+            exclude_credentials=[structs.PublicKeyCredentialDescriptor(id=webauthn.base64url_to_bytes(k)) for k in keys])
+        return no_store({'has_passkey': bool(keys), 'origin': site[1],
+                         'challenge_id': _new_challenge(request, setup_hash(email), options.challenge),
+                         'publicKey': json.loads(webauthn.options_to_json(options))})
+
+    @app.post('/api/owner/pay/setup/finish')
+    def setup_finish(data: SetupFinish, request: Request, background_tasks: BackgroundTasks):
+        actor = _owner(request, phone=True)
+        email, now, checked = data.email.strip().lower(), int(time.time()), None
+        limited(f'enroll-try:{store.client_ip(request)}', 20, 900)
+        if data.credential is not None:
+            challenge, site = _take_challenge(request, data.challenge_id, setup_hash(email)), passkey_site()
+            try:
+                if not challenge or not site:
+                    raise ValueError
+                webauthn, _structs = _webauthn()
+                checked = webauthn.verify_registration_response(
+                    credential=data.credential, expected_challenge=challenge, expected_rp_id=site[0], expected_origin=site[1],
+                    require_user_verification=True)
+            except HTTPException:
+                raise
+            except Exception:  # the library raises many types; none may reveal or allow anything
+                raise HTTPException(400, 'The passkey was not saved. Try again.') from None
+        elif len(data.password) < 12:
+            raise HTTPException(400, 'Use at least 12 characters.')
         with store.db() as con:
             require_ready(con)
             con.execute('BEGIN IMMEDIATE')
-            row = con.execute('SELECT code_hash,code_expires,code_tries FROM pay_reviewers WHERE email=?', (email,)).fetchone()
-            if email not in reviewer_emails() or not row or not row[0] or row[1] <= now or row[2] >= 5:
-                raise refused
-            if not hmac.compare_digest(row[0], fingerprint('enroll', data.code.strip().lower())):
-                con.execute('UPDATE pay_reviewers SET code_tries=code_tries+1 WHERE email=?', (email,))
-                con.commit()
-                raise refused
-            salt = secrets.token_bytes(16)
-            secret_b32 = base64.b32encode(secrets.token_bytes(20)).decode()
-            con.execute("UPDATE pay_reviewers SET salt=?, password=?, totp_secret=?, state='enrolling', code_tries=0, "
-                        'last_step=0, updated=? WHERE email=?',
-                        (salt, store._hash_password(data.password, salt), seal(secret_b32), now, email))
-            con.execute('DELETE FROM pay_reviewer_sessions WHERE email=?', (email,))
-        return no_store({'secret': secret_b32,
-                         'uri': f'otpauth://totp/AVARA%20Pay:{quote(email)}?secret={secret_b32}&issuer=AVARA%20Pay'})
-
-    @app.post('/api/pay/reviewer/confirm')
-    def confirm(data: Confirm, request: Request):
-        email, now = data.email.strip().lower(), int(time.time())
-        limited(f'confirm:{store.client_ip(request)}', 10, 900)
-        with store.db() as con:
-            require_ready(con)
-            con.execute('BEGIN IMMEDIATE')
-            row = con.execute("SELECT totp_secret,last_step,code_expires FROM pay_reviewers WHERE email=? AND state='enrolling'",
-                              (email,)).fetchone()
-            if email not in reviewer_emails() or not row or row[2] <= now or not _accept_totp(con, email, row[0], row[1], data.totp):
-                raise HTTPException(401, 'That authenticator code is wrong or enrolment timed out.')
-            con.execute("UPDATE pay_reviewers SET state='active', code_hash=NULL, code_expires=0, updated=? WHERE email=?",
-                        (now, email))
-            store.audit(con, f'reviewer:{email}', 'pay_reviewer_enrolled', f'reviewer:{email}', None, store.client_ip(request))
-            tell_reviewers(con, f'enrolled:{email}:{now}', 'AVARA Pay: a reviewer was enrolled', [f'{email} at {when(now)}'])
-        return no_store({'message': 'Enrolled. Sign in with your password and the next authenticator code.'})
-
-    @app.post('/api/pay/reviewer/login')
-    def reviewer_login(data: ReviewerLogin, request: Request):
-        email, now = data.email.strip().lower(), int(time.time())
-        store.owner_session(request)
-        limited(f'login-ip:{store.client_ip(request)}', 10, 900)
-        limited(f'login:{email[:80]}', 8, 900)
-        token = secrets.token_urlsafe(32)
-        with store.db() as con:
-            require_ready(con)
-            con.execute('BEGIN IMMEDIATE')
-            row = con.execute("SELECT salt,password,totp_secret,last_step FROM pay_reviewers WHERE email=? AND state='active'",
-                              (email,)).fetchone()
-            ok = bool(row and email in reviewer_emails()
-                      and hmac.compare_digest(bytes(row[1]), store._hash_password(data.password, bytes(row[0]))))
-            if not ok or not _accept_totp(con, email, row[2], row[3], data.totp):
-                raise HTTPException(401, 'Sign-in failed. Check the password and use a new authenticator code.')
-            con.execute('DELETE FROM pay_reviewer_sessions WHERE expires<?', (now,))
-            con.execute('INSERT INTO pay_reviewer_sessions(token_hash,email,expires) VALUES (?,?,?)',
-                        (hashlib.sha256(token.encode()).hexdigest(), email, now + REVIEWER_SESSION_SECONDS))
-            store.audit(con, f'reviewer:{email}', 'pay_reviewer_login', None, None, store.client_ip(request))
-        response = no_store({'email': email, 'csrf': _csrf(token), 'expires': now + REVIEWER_SESSION_SECONDS})
-        response.set_cookie(REVIEWER_COOKIE, token, httponly=True, secure=store.cookie_secure(), samesite='strict',
-                            max_age=REVIEWER_SESSION_SECONDS, path='/api')
-        return response
-
-    @app.post('/api/pay/reviewer/logout')
-    def reviewer_logout(request: Request):
-        token = request.cookies.get(REVIEWER_COOKIE, '')
-        with store.db() as con:
-            if ready(con):
-                con.execute('DELETE FROM pay_reviewer_sessions WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),))
-        response = no_store({'message': 'Signed out.'})
-        response.delete_cookie(REVIEWER_COOKIE, path='/api', secure=store.cookie_secure(), httponly=True, samesite='strict')
-        return response
-
-    @app.get('/api/owner/pay/reviewer')
-    def reviewer_whoami(request: Request):
-        email = _reviewer(request)
-        return no_store({'email': email, 'csrf': _csrf(request.cookies[REVIEWER_COOKIE])})
+            setup_code(con, email, data.code)
+            if checked:
+                credential_id = base64.urlsafe_b64encode(checked.credential_id).rstrip(b'=').decode()
+                if con.execute('SELECT 1 FROM pay_passkeys WHERE credential_id=?', (credential_id,)).fetchone():
+                    raise HTTPException(409, 'This passkey is already saved.')
+                salt = password = None  # a passkey replaces the password, it does not sit beside it
+                con.execute('INSERT INTO pay_passkeys(credential_id,email,public_key,sign_count,created) VALUES (?,?,?,?,?)',
+                            (credential_id, email, checked.credential_public_key, checked.sign_count, now))
+            else:
+                if con.execute('SELECT 1 FROM pay_passkeys WHERE email=?', (email,)).fetchone():
+                    raise HTTPException(409, 'This person already uses a passkey. Add this device as another passkey instead.')
+                salt = secrets.token_bytes(16)
+                password = store._hash_password(data.password, salt)
+            con.execute("UPDATE pay_reviewers SET state='active', salt=?, password=?, code_hash=NULL, code_expires=0, updated=? "
+                        'WHERE email=?', (salt, password, now, email))
+            how = 'a passkey' if checked else 'an approval password'
+            store.audit(con, actor, 'pay_reviewer_enrolled', f'reviewer:{email}', {'with': how}, store.client_ip(request))
+            tell_reviewers(con, f'enrolled:{email}:{secrets.token_hex(8)}', 'AVARA Pay: somebody can now approve payments',
+                           [f'{email} saved {how} at {when(now)}.', 'If this was not you, change the Owner key and remove their access now.'])
+        background_tasks.add_task(send_outbox)
+        return no_store({'message': f'Done. {email} can now approve payments with {how}.'})
 
     @app.post('/api/owner/pay/reviewers/revoke')
-    def revoke(data: EnrollCode, request: Request):
+    def revoke(data: ApproverEmail, request: Request):
         """Taking access away only needs the owner session; giving it needs the Render allow list and the mailbox."""
         actor = store.owner_session(request)
         email = data.email.strip().lower()
         with store.db() as con:
             require_ready(con)
-            con.execute("UPDATE pay_reviewers SET state='revoked', code_hash=NULL, totp_secret=NULL, password=NULL, updated=? "
+            con.execute("UPDATE pay_reviewers SET state='revoked', code_hash=NULL, salt=NULL, password=NULL, updated=? "
                         'WHERE email=?', (int(time.time()), email))
-            con.execute('DELETE FROM pay_reviewer_sessions WHERE email=?', (email,))
+            con.execute('DELETE FROM pay_passkeys WHERE email=?', (email,))
             store.audit(con, actor, 'pay_reviewer_revoked', f'reviewer:{email}', None, store.client_ip(request))
         return no_store({'message': f'{email} can no longer review payments.'})
 
@@ -982,13 +1094,13 @@ def install(app, store) -> None:
             states = {r[0]: (r[1], r[2]) for r in con.execute(
                 'SELECT state,COUNT(*),SUM(amount_paise) FROM pay_checkouts GROUP BY state').fetchall()}
             stuck = con.execute("SELECT COUNT(*) FROM pay_outbox WHERE status='failed'").fetchone()[0]
-            shop = merchant(con)
+            shop, people = merchant(con), approvers(con)
         gross, refunds = int(money.get('receipt') or 0), int(money.get('refund') or 0)
         return no_store({'gross_paise': gross, 'refund_paise': refunds, 'net_paise': gross - refunds,
                          'paying_customers': paying, 'active_paid': active,
                          'pending': states.get('under_review', (0, 0))[0], 'pending_paise': int(states.get('under_review', (0, 0))[1] or 0),
                          'approved': states.get('approved', (0, 0))[0], 'rejected': states.get('rejected', (0, 0))[0],
-                         'failed_emails': stuck, 'enabled': enabled(), 'uploads': uploads_enabled(),
+                         'failed_emails': stuck, 'enabled': enabled(), 'uploads': uploads_enabled(), 'approvers': people,
                          'merchant': {'name': shop['payee_name'], 'vpa': shop['vpa']} if shop else None,
                          'scope': 'External customers only, AVARA Pay payments only.'})
 
@@ -1023,7 +1135,7 @@ def install(app, store) -> None:
 
     @app.get('/api/owner/pay/queue')
     def queue(request: Request, state: str = '', q: str = ''):
-        _reviewer(request)
+        _owner(request, phone=True)
         with store.db() as con:
             require_ready(con)
             items = records(con, state, q.strip())
@@ -1039,23 +1151,23 @@ def install(app, store) -> None:
 
     @app.get('/api/owner/pay/evidence/{evidence_id}')
     def evidence(evidence_id: str, request: Request):
-        email = _reviewer(request)
+        actor = _owner(request, phone=True)
         with store.db() as con:
             row = con.execute('SELECT object_path,order_id FROM pay_evidence WHERE id=? AND deleted_at IS NULL '
                               "AND state<>'uploading'", (evidence_id,)).fetchone()
             if not row:
                 raise HTTPException(404, 'Screenshot not found. It may have been deleted on schedule.')
-            store.audit(con, f'reviewer:{email}', 'pay_evidence_viewed', f'license_order:{row[1]}', None, store.client_ip(request))
+            store.audit(con, actor, 'pay_evidence_viewed', f'license_order:{row[1]}', None, store.client_ip(request))
         return Response(storage('GET', row[0]), media_type='image/jpeg',
                         headers={'Cache-Control': 'no-store', 'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff'})
 
     @app.get('/api/owner/pay/export.csv')
     def export(request: Request):
-        email = _reviewer(request)
+        actor = store.owner_session(request)
         with store.db() as con:
             require_ready(con)
             items = records(con, limit=5000)
-            store.audit(con, f'reviewer:{email}', 'pay_export', None, {'rows': len(items)}, store.client_ip(request))
+            store.audit(con, actor, 'pay_export', None, {'rows': len(items)}, store.client_ip(request))
 
         def cell(value):
             text = '' if value is None else str(value)
@@ -1073,12 +1185,19 @@ def install(app, store) -> None:
         return Response(out.getvalue(), media_type='text/csv', headers={
             'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="avara-pay.csv"'})
 
-    # ---- money actions: reviewer session plus a fresh authenticator code
+    # ---- money actions: an Owner session, then a passkey or password given for this decision
 
-    def action_start(request: Request) -> str:
-        email = _reviewer(request)
-        limited(f'action:{email}', 30, 900)
-        return email
+    @app.exception_handler(ConfirmNeeded)
+    async def ask_to_confirm(request: Request, _exc: ConfirmNeeded):
+        found = await run_in_threadpool(confirm_options, request, request.state.pay_action)
+        return JSONResponse({'detail': 'Confirm it is you.', 'confirm': found}, 428, headers={'Cache-Control': 'no-store'})
+
+    def action_start(request: Request, data: Signed, phone: bool = False) -> str | None:
+        _owner(request, phone)
+        with store.db() as con:
+            require_ready(con)
+        request.state.pay_action = _action_hash(request, data)
+        return confirmed(request, data)
 
     def under_review(con, order_id: int, now: int) -> dict:
         checkout = _checkout(con, order_id, now)
@@ -1090,7 +1209,7 @@ def install(app, store) -> None:
 
     @app.post('/api/owner/pay/orders/{order_id}/approve')
     def approve(order_id: int, data: Approval, request: Request, background_tasks: BackgroundTasks):
-        email = action_start(request)
+        email = action_start(request, data, phone=True)
         if not data.bank_checked:
             raise HTTPException(400, 'Check the money arrived in the merchant account first.')
         actor, ip = f'reviewer:{email}', store.client_ip(request)
@@ -1102,7 +1221,6 @@ def install(app, store) -> None:
             if done:  # asked twice: same answer, nothing changes
                 return no_store({'message': 'Already approved.', 'receipt': done[0]})
             checkout = under_review(con, order_id, now)
-            fresh(con, email, data.totp)
             proof = con.execute("SELECT id,utr_fingerprint,utr_cipher FROM pay_evidence WHERE order_id=? AND state='pending'",
                                 (order_id,)).fetchone()
             if not proof:
@@ -1117,6 +1235,7 @@ def install(app, store) -> None:
                 raise HTTPException(409, 'The computer in this order is not signed in to the buyer\'s account any more, so nothing '
                                          'was activated. Ask the buyer to sign in to AVARA on that computer, then approve; or '
                                          'reject and refund.')
+            authorise(con, email)
             # A reviewed payment must not fail because the 48-hour code ran out while it waited.
             con.execute("UPDATE activation_codes SET expires_at=? WHERE code_hash=? AND status='pending' AND expires_at<=?",
                         (now + DAY, order[8], now))
@@ -1163,7 +1282,7 @@ def install(app, store) -> None:
                          'receipt': number})
 
     def decide(order_id: int, data: Decision, request: Request, state: str) -> str:
-        email = action_start(request)
+        email = action_start(request, data, phone=True)
         reason = data.reason.strip()
         if len(reason) < 5:
             raise HTTPException(400, 'Tell the customer why, in at least five characters.')
@@ -1173,10 +1292,10 @@ def install(app, store) -> None:
             con.execute('BEGIN IMMEDIATE')
             now = int(time.time())
             checkout = under_review(con, order_id, now)
-            fresh(con, email, data.totp)
             order = _order(con, order_id, checkout['user_id'])
             if state == 'correction_requested' and checkout['corrections'] >= MAX_CORRECTIONS:
                 raise HTTPException(409, 'This order has had too many corrections. Reject it and help by email.')
+            authorise(con, email)
             con.execute("UPDATE pay_evidence SET state=?, resolved_at=?, delete_after=? WHERE order_id=? AND state='pending'",
                         ('rejected' if state == 'rejected' else 'replaced', now, now + EVIDENCE_KEEP_SECONDS, order_id))
             expires = now + REVIEW_HOLD_SECONDS
@@ -1214,7 +1333,7 @@ def install(app, store) -> None:
     @app.post('/api/owner/pay/orders/{order_id}/refund')
     def refund(order_id: int, data: Refund, request: Request, background_tasks: BackgroundTasks):
         """Records a refund already made at the bank. The plan is changed separately, on purpose."""
-        email = action_start(request)
+        email = action_start(request, data)
         reason = data.reason.strip()
         if len(reason) < 5:
             raise HTTPException(400, 'Give the reason for the refund.')
@@ -1231,7 +1350,7 @@ def install(app, store) -> None:
             already = int(con.execute('SELECT COALESCE(SUM(amount_paise),0) FROM pay_refunds WHERE order_id=?', (order_id,)).fetchone()[0])
             if already + data.amount_paise > checkout['amount_paise']:
                 raise HTTPException(409, f"Only {rupees(checkout['amount_paise'] - already)} is left to refund.")
-            fresh(con, email, data.totp)
+            authorise(con, email)
             refund_id = 'payrefund_' + uuid.uuid4().hex
             con.execute('INSERT INTO pay_refunds(id,order_id,reference_fingerprint,amount_paise,reason,recorded_at,recorded_by) '
                         'VALUES (?,?,?,?,?,?,?)', (refund_id, order_id, reference, data.amount_paise, reason, now, actor))
@@ -1253,11 +1372,11 @@ def install(app, store) -> None:
 
     @app.post('/api/owner/pay/orders/{order_id}/dispute')
     def dispute(order_id: int, data: Decision, request: Request, disputed: bool = True):
-        email = action_start(request)
+        email = action_start(request, data)
         with store.db() as con:
             require_ready(con)
             con.execute('BEGIN IMMEDIATE')
-            fresh(con, email, data.totp)
+            authorise(con, email)
             changed = con.execute('UPDATE pay_evidence SET disputed=? WHERE order_id=? AND deleted_at IS NULL',
                                   (int(disputed), order_id)).rowcount
             store.audit(con, f'reviewer:{email}', 'pay_dispute_on' if disputed else 'pay_dispute_off',
@@ -1266,13 +1385,15 @@ def install(app, store) -> None:
 
     @app.post('/api/owner/pay/settings')
     def settings(data: Settings, request: Request, background_tasks: BackgroundTasks):
-        email = action_start(request)
+        email = action_start(request, data)
         try:
             raw = base64.b64decode(data.qr_base64, validate=True)
         except ValueError:
             raise HTTPException(400, 'Choose the QR picture again.') from None
         image = clean_image(raw, keep_png=True)
         digest = hashlib.sha256(image).hexdigest()
+        if email is None:  # nothing is stored for somebody who has not confirmed
+            raise ConfirmNeeded
         path = f'merchant/{digest}.png'
         if not _stored(path):  # the same picture uploaded again is already there
             storage('POST', path, image, 'image/png')
@@ -1280,7 +1401,7 @@ def install(app, store) -> None:
             require_ready(con)
             con.execute('BEGIN IMMEDIATE')
             now = int(time.time())
-            fresh(con, email, data.totp)
+            authorise(con, email)
             version = con.execute('SELECT COALESCE(MAX(version),0)+1 FROM pay_settings').fetchone()[0]
             con.execute('INSERT INTO pay_settings(version,payee_name,vpa,qr_object,qr_sha256,created,created_by) VALUES (?,?,?,?,?,?,?)',
                         (version, data.payee_name.strip(), data.vpa.strip(), path, digest, now, email))
@@ -1301,11 +1422,15 @@ def install(app, store) -> None:
             return False
 
     @app.post('/api/owner/pay/cleanup')
-    def run_cleanup(request: Request, apply: bool = False):
+    def run_cleanup(request: Request, data: Signed | None = None, apply: bool = False):
         """Dry run unless apply=true."""
         actor = store.owner_session(request)
         if apply:
-            actor = f'reviewer:{_reviewer(request)}'
+            email = action_start(request, data or Signed())
+            with store.db() as con:
+                require_ready(con)
+                authorise(con, email)
+            actor = f'reviewer:{email}'
         result = cleanup(apply)
         if apply:
             store.record(actor, 'pay_cleanup', None, result, store.client_ip(request))

@@ -80,9 +80,9 @@ with server.db() as con:
     pay.storage('POST', f'merchant/{digest}.png', code.getvalue(), 'image/png')
     con.execute('INSERT INTO pay_settings(version,payee_name,vpa,qr_object,qr_sha256,created,created_by) VALUES (1,?,?,?,?,?,?)',
                 ('PREVIEW ONLY - do not pay', 'preview@invalid', f'merchant/{digest}.png', digest, int(time.time()), 'preview'))
-    salt, secret = secrets.token_bytes(16), base64.b32encode(secrets.token_bytes(20)).decode()
-    con.execute("INSERT INTO pay_reviewers(email,salt,password,totp_secret,state,updated) VALUES (?,?,?,?,'active',?)",
-                ('reviewer@example.test', salt, server._hash_password(REVIEWER_PASSWORD, salt), pay.seal(secret), int(time.time())))
+    salt = secrets.token_bytes(16)
+    con.execute("INSERT INTO pay_reviewers(email,salt,password,state,updated) VALUES (?,?,?,'active',?)",
+                ('reviewer@example.test', salt, server._hash_password(REVIEWER_PASSWORD, salt), int(time.time())))
 
 
 def customer(n: int, name: str, plan: str):
@@ -112,22 +112,18 @@ def submit(web, order: int, utr: str):
 
 web1, first = customer(1, 'Demo Customer', 'pro')
 check(web1.post(f'/api/pay/orders/{first}/start'))  # waiting to be paid: try the two QRs with this one
+for n in range(11, 23):                             # spare unpaid orders for phone testing
+    web, order = customer(n, f'Demo Phone Test {n}', 'pro')
+    check(web.post(f'/api/pay/orders/{order}/start'))
 web2, second = customer(2, 'Demo Customer B', 'six_month_basic')
 submit(web2, second, '222222222222')                # waiting for your review
 web3, third = customer(3, 'Demo Customer C', 'basic')
 submit(web3, third, '333333333333')                 # already approved
 owner = client()
 csrf = check(owner.post('/api/owner/login', json={'key': owner_key}))['csrf']
-headers = {'X-CSRF-Token': csrf}
-now_code = lambda: pay.totp(secret, int(time.time()) // 30)  # noqa: E731
-signed = check(owner.post('/api/pay/reviewer/login', headers=headers, json={
-    'email': 'reviewer@example.test', 'password': REVIEWER_PASSWORD, 'totp': now_code()}))
-with server.db() as con:
-    con.execute('UPDATE pay_reviewers SET last_step=0')
-check(owner.post(f'/api/owner/pay/orders/{third}/approve', headers={**headers, 'X-Pay-CSRF': signed['csrf']}, json={
-    'totp': now_code(), 'utr': '333333333333', 'amount_paise': 15000, 'account_type': 'external', 'bank_checked': True}))
-with server.db() as con:
-    con.execute('UPDATE pay_reviewers SET last_step=0')
+check(owner.post(f'/api/owner/pay/orders/{third}/approve', headers={'X-CSRF-Token': csrf}, json={
+    'utr': '333333333333', 'amount_paise': 15000, 'account_type': 'external', 'bank_checked': True,
+    'confirm': {'email': 'reviewer@example.test', 'password': REVIEWER_PASSWORD}}))
 
 # One of every other kind of subscription, so labels, countdowns and Change plan can be tried.
 DAY, now = 86400, int(time.time())
@@ -153,15 +149,14 @@ AVARA Pay preview (synthetic data only)
 
   Customer      {base}/account   then {base}/pay
                 customer1@example.test (to pay), customer2 (in review), customer3 (approved),
-                customer4 to customer10 (Free, trials, granted, paused, expired, cancelled)
+                customer4 to customer10 (Free, trials, granted, paused, expired, cancelled),
+                customer11 to customer22 (spare unpaid orders for phone testing)
                 password: {PASSWORD}
   Owner         {base}/owner   > AVARA Pay
                 owner key: {owner_key}
-  Owner phone   {base}/owner/app/   (read-only)
+  Owner phone   {base}/owner/app/   (payment review; everything else read-only)
                 phone key: {mobile_key}
-  Reviewer      reviewer@example.test / {REVIEWER_PASSWORD}
-                authenticator key: {secret}
-                code right now: {now_code()}  (python -c "from storefront.pay import totp;import time;print(totp('{secret}',int(time.time())//30))")
+  Approvals     approval password: {REVIEWER_PASSWORD}   (asked for at each decision, on either page)
 ''', flush=True)
 
 if __name__ == '__main__':

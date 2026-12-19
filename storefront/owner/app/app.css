@@ -8,3 +8,5 @@
 @media(max-width:759px){main{padding-bottom:calc(132px + var(--safe))}}
 
 @media(max-width:759px){.app-shell{height:100svh;min-height:100svh;overflow:hidden;padding-bottom:0}main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:calc(24px + var(--safe))}.tabbar{position:relative;left:auto;bottom:auto;transform:none;width:100%;margin:0;flex:none;border-radius:18px 18px 0 0;box-shadow:0 -8px 28px #0005}}
+
+.btn{min-height:44px;padding:0 16px;margin:8px 4px 0 0;border:1px solid var(--line);border-radius:12px;background:#15231a;color:var(--text);font:650 13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.btn:disabled{opacity:.55}#tool-results .panel-head h2{font-size:15px}#tool-results input:not([type=checkbox]),#tool-results select,.pay-dialog input,.pay-dialog select{width:100%;font-size:16px}#tool-results p,.pay-dialog p{overflow-wrap:anywhere}#tool-results .notice{color:var(--warn)}.pay-dialog::backdrop{background:#000a}

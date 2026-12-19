@@ -14,6 +14,7 @@ drop table if exists avara_store.pay_receipts;
 drop table if exists avara_store.pay_evidence;
 drop table if exists avara_store.pay_upload_tokens;
 drop table if exists avara_store.pay_checkouts;
-drop table if exists avara_store.pay_reviewer_sessions;
+drop table if exists avara_store.pay_challenges;
+drop table if exists avara_store.pay_passkeys;
 drop table if exists avara_store.pay_reviewers;
 commit;
