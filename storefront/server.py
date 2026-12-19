@@ -3635,6 +3635,12 @@ def register_installation(data: InstallationRegistration, request: Request, resp
             raise HTTPException(403, 'Sign in to your AVARA account first, so the owner knows who the order is from.')
         if email_unconfirmed(con, contact[0]):
             raise HTTPException(403, CONFIRM_FIRST)
+        elsewhere = paid_plan_elsewhere(con, contact[0], inst_id, now)
+        if elsewhere:  # signing in again moves it here (carry_plan_to_installation), so never sell it twice
+            until = time.strftime('%d %b %Y', time.gmtime(elsewhere[1] + 19800))
+            raise HTTPException(409, f'You already have AVARA {elsewhere[0]} until {until}, in use on another computer. You do not '
+                                     'need to pay again. To use it here, choose "Use a different account" and sign in with '
+                                     'this same email. Your plan then moves to this computer.')
         new_order = None
         pending = con.execute(
             '''SELECT o.id, o.plan_id, c.expires_at FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash
@@ -3691,6 +3697,18 @@ def register_installation(data: InstallationRegistration, request: Request, resp
                              {'plan': plan['name'], 'price_inr': plan['price_inr'], 'code': code_info and code_info.get('code'),
                               'code_expires': code_info and code_info.get('expires_at')}, ref=f'license_order:{new_order}')
     return signed_status(payload, code_info, account)
+
+
+def paid_plan_elsewhere(con, user_id: int, inst_id: str, now: int):
+    """(plan name, expiry) of the account's active paid plan on another computer, or None when this one has its own."""
+    paid = "e.plan_id NOT IN ('free','pro_trial','free_week')"
+    if con.execute(f"SELECT 1 FROM entitlements e WHERE e.installation_id=? AND {paid} AND (e.state='paused' OR "
+                   "(e.state='active' AND e.expires_at>?))", (inst_id, now)).fetchone():
+        return None
+    return con.execute("SELECT p.name, e.expires_at FROM entitlements e JOIN app_installations i ON i.id=e.installation_id "
+                       f"JOIN plans p ON p.id=e.plan_id WHERE i.user_id=? AND e.installation_id<>? AND {paid} "
+                       "AND e.state='active' AND e.expires_at>? ORDER BY e.expires_at DESC LIMIT 1",
+                       (user_id, inst_id, now)).fetchone()
 
 
 def carry_plan_to_installation(con, user_id: int, inst_id: str, now: int, *, allow_free=True):
