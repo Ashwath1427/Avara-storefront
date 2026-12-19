@@ -6,9 +6,13 @@ self.addEventListener('push', event => {
   const ring = data.state === 'ring';
   const actions = ring ? [{action: 'answer', title: 'Answer'}, {action: 'decline', title: 'Decline'}]
     : data.state === 'missed' ? [{action: 'snooze', title: 'Snooze 10 min'}, {action: 'answer', title: 'Call me now'}] : [];
-  event.waitUntil(self.registration.showNotification(data.title || 'AVARA', {
-    body: data.body || '', icon: '/phone-icon.png', tag: 'avara-' + data.call, renotify: ring, requireInteraction: ring,
-    vibrate: ring ? [600, 300, 600, 300, 600] : [200], actions, data}));
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(data.title || 'AVARA', {
+      body: data.body || '', icon: '/phone-icon.png', tag: 'avara-' + data.call, renotify: ring, requireInteraction: ring,
+      vibrate: ring ? [600, 300, 600, 300, 600] : [200], actions, data}),
+    // an AVARA page that is already open shows the incoming call itself
+    ring && clients.matchAll({type: 'window', includeUncontrolled: true}).then(open => open
+      .filter(w => new URL(w.url).pathname === '/phone').forEach(w => w.postMessage({call: data.call, do: 'show'})))]));
 });
 
 self.addEventListener('notificationclick', event => {

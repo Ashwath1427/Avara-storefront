@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#060c08"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="AVARA">
+<link rel="manifest" href="/app/manifest.webmanifest"><link rel="apple-touch-icon" href="/site3d/avara-assets/avara-doomsday-192.png">
+<link rel="icon" href="/site3d/avara-assets/avara-doomsday-192.png">
+<title>AVARA</title><link rel="stylesheet" href="/app/app.css"><link rel="stylesheet" href="/site3d/theme.css?v=1">
+</head>
+<body>
+<section id="sign-in" hidden>
+  <img src="/site3d/avara-assets/avara-doomsday-192.png" alt="" width="76" height="76"><h1>AVARA</h1>
+  <p>Sign in with your AVARA account, the one you use on your computer.</p>
+  <form id="login">
+    <label for="email">Email</label><input id="email" type="email" autocomplete="username" required maxlength="254">
+    <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required maxlength="200">
+    <button class="main" type="submit">Sign in</button>
+  </form>
+  <p id="login-note" role="alert"></p>
+  <p><a href="/account.html">Create an account or get help signing in</a></p>
+</section>
+
+<div id="shell" hidden>
+  <header><img src="/site3d/avara-assets/avara-wordmark.svg" alt="AVARA" width="104" height="18"><span id="offline" role="status" hidden>No internet</span></header>
+  <main>
+    <section class="view" id="home">
+      <h1 id="hello" tabindex="-1">Hello</h1><p id="today"></p>
+      <button class="box" id="install" hidden><b>Put AVARA on your Home Screen</b><span id="install-how"></span></button>
+      <p class="box warn" id="confirm" hidden>Confirm your email to use AVARA: enter the code we emailed you under <a href="/account.html">Account</a>.</p>
+      <div class="box"><b id="plan">Your plan</b><span id="plan-note"></span></div>
+      <div class="box"><b>AI messages this week</b><span id="usage"></span><progress id="usage-bar" max="1" value="0" aria-label="AI messages used" hidden></progress></div>
+      <div class="pair"><button class="box" data-open="chat"><b>Ask AVARA</b><span>Chat from your phone</span></button>
+        <button class="box" data-open="remote"><b>Your computer</b><span class="link-state"></span></button></div>
+      <h2>Next calls</h2><ul class="booked"></ul>
+    </section>
+    <section class="view" id="chat" hidden>
+      <h1 tabindex="-1">Ask AVARA</h1>
+      <div id="talk" role="log" aria-live="polite"></div>
+      <form id="ask"><label class="sr" for="text">Message</label><textarea id="text" rows="1" maxlength="4000" placeholder="Message AVARA" required></textarea><button class="main" id="send" type="submit">Send</button></form>
+      <p class="small">Uses your plan's AI messages. Answers can be wrong; check anything important. <button class="plain" id="clear" type="button">Clear this chat</button></p>
+    </section>
+    <section class="view" id="calls" hidden>
+      <h1 tabindex="-1">Calls</h1><p>AVARA can ring this phone for reminders and wake-up calls, and talk with you.</p>
+      <div class="box"><b class="link-title"></b><span class="link-state"></span></div>
+      <button class="main wide connect" type="button">Connect this phone</button>
+      <a class="main wide linked" href="/phone">Open Calls</a>
+      <h2>Next calls</h2><ul class="booked"></ul>
+      <p class="small">Silent mode and Do Not Disturb can keep a call quiet. If you can't hear AVARA, turn up the media volume.</p>
+    </section>
+    <section class="view" id="remote" hidden>
+      <h1 tabindex="-1">Your computer</h1><p>See your computer's screen here and control it by touch. Your computer asks you to allow it every time.</p>
+      <div class="box"><b class="link-title"></b><span class="link-state"></span></div>
+      <button class="main wide connect" type="button">Connect this phone</button>
+      <a class="main wide linked keyed" href="/phone">Open remote control</a>
+      <p class="small linked unkeyed">This phone is connected for calls only. To control your computer too, scan the code in AVARA › Phone.</p>
+      <button class="plain linked connect-again" type="button">Connect to a different computer</button>
+    </section>
+    <section class="view" id="account" hidden>
+      <h1 tabindex="-1">Account</h1>
+      <div class="box"><b id="who"></b><span id="computer"></span></div>
+      <div class="box"><b id="plan2"></b><span id="plan2-note"></span></div>
+      <a class="line wide" href="/account.html">Plans, orders and email</a>
+      <button class="line wide" id="others" type="button">Sign out my other phones and browsers</button>
+      <button class="line wide" id="sign-out" type="button">Sign out of this phone</button>
+      <p class="small">Signing out also removes this phone's chat and its connection to your computer. <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a></p>
+    </section>
+    <p id="note" role="status"></p>
+  </main>
+  <nav aria-label="Main"><button data-open="home">Home</button><button data-open="chat">Chat</button><button data-open="calls">Calls</button><button data-open="remote">Remote</button><button data-open="account">Account</button></nav>
+</div>
+
+<dialog id="scan" aria-labelledby="scan-title">
+  <h2 id="scan-title">Connect this phone</h2>
+  <p>On your computer, open AVARA › Phone. Point this phone at the square code shown there.</p>
+  <video id="camera" playsinline muted hidden></video>
+  <button class="main wide" id="use-camera" type="button">Scan with the camera</button>
+  <form id="typed"><label for="code">Or type the code (calls only)</label><input id="code" maxlength="9" autocomplete="off" autocapitalize="characters" required><button class="line wide" type="submit">Use this code</button></form>
+  <p id="scan-note" role="alert"></p><button class="plain" id="scan-close" type="button">Close</button>
+</dialog>
+<script src="/app/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "id": "/app/",
+  "name": "AVARA",
+  "short_name": "AVARA",
+  "description": "AVARA on your phone: chat, calls, and remote control of your own computer.",
+  "start_url": "/app/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#060c08",
+  "theme_color": "#060c08",
+  "icons": [
+    {"src": "/site3d/avara-assets/avara-doomsday-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/site3d/avara-assets/avara-doomsday-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

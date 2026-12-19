@@ -34,9 +34,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 try:  # Imported as storefront.server in tests, as server on Render.
-    from . import ai_chat, calls, licensing, remote, asp_security, csp, shared_free, retention
+    from . import ai_chat, calls, licensing, live_facts, mobile, remote, asp_security, csp, shared_free, retention
 except ImportError:
     import ai_chat
+    import live_facts
+    import mobile
     import calls
     import licensing
     import shared_free
@@ -1371,6 +1373,7 @@ def classic_home():
 
 
 app.mount('/site3d', StaticFiles(directory=ROOT / 'site3d'), name='site3d')
+app.mount('/app', StaticFiles(directory=ROOT / 'app', html=True), name='avara_mobile_app')
 app.mount('/owner/app', StaticFiles(directory=ROOT / 'owner' / 'app', html=True), name='avara_owner_mobile_app')
 
 
@@ -3099,6 +3102,14 @@ def grant_license_order(con, order_id: int, actor: str, method: str = 'manual', 
     plan = plan_row(con, plan_id, active_only=False)
     if not plan:
         raise LicenseError(409, 'This plan no longer exists.', 'unknown_plan')
+    owner = con.execute('SELECT user_id FROM app_installations WHERE id=?', (inst_id,)).fetchone()
+    elsewhere = paid_plan_elsewhere(con, int(owner[0]), inst_id, now) if owner and owner[0] else None
+    if elsewhere:  # an order placed before the plan moved: approving it would sell the same customer two plans
+        until = time.strftime('%d %b %Y', time.gmtime(elsewhere[1] + 19800))
+        running = 'paused' if elsewhere[2] == 'paused' else f'active until {until}'
+        raise LicenseError(409, f'Not approved: this customer already has AVARA {elsewhere[0]} ({running}) on another computer. Cancel this '
+                                'order, and ask them to sign in with the same email on the computer they want to use: the plan moves '
+                                'there. To add time after a payment, extend the plan they have.', 'plan_elsewhere')
     if not con.execute("UPDATE activation_codes SET status='approved', used_at=? WHERE code_hash=? AND status='pending'",
                        (now, digest)).rowcount:
         raise LicenseError(409, 'This code was already used. A code can activate only once.', 'code_reuse')
@@ -3635,6 +3646,15 @@ def register_installation(data: InstallationRegistration, request: Request, resp
             raise HTTPException(403, 'Sign in to your AVARA account first, so the owner knows who the order is from.')
         if email_unconfirmed(con, contact[0]):
             raise HTTPException(403, CONFIRM_FIRST)
+        elsewhere = paid_plan_elsewhere(con, contact[0], inst_id, now)
+        if elsewhere and elsewhere[2] == 'paused':
+            raise HTTPException(409, f'You already have AVARA {elsewhere[0]}, which is paused right now. You do not need to buy it '
+                                     'again. Contact the AVARA team to resume it; the paused days are added back.')
+        if elsewhere:  # signing in again moves it here (carry_plan_to_installation), so never sell it twice
+            until = time.strftime('%d %b %Y', time.gmtime(elsewhere[1] + 19800))
+            raise HTTPException(409, f'You already have AVARA {elsewhere[0]} until {until}, in use on another computer. You do not '
+                                     'need to pay again. To use it here, choose "Use a different account" and sign in with '
+                                     'this same email. Your plan then moves to this computer.')
         new_order = None
         pending = con.execute(
             '''SELECT o.id, o.plan_id, c.expires_at FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash
@@ -3691,6 +3711,20 @@ def register_installation(data: InstallationRegistration, request: Request, resp
                              {'plan': plan['name'], 'price_inr': plan['price_inr'], 'code': code_info and code_info.get('code'),
                               'code_expires': code_info and code_info.get('expires_at')}, ref=f'license_order:{new_order}')
     return signed_status(payload, code_info, account)
+
+
+def paid_plan_elsewhere(con, user_id: int, inst_id: str, now: int):
+    """(plan name, expiry, state) of the account's running or paused paid plan on another computer, or None when this one
+    has its own."""
+    paid = "e.plan_id NOT IN ('free','pro_trial','free_week')"
+    if con.execute(f"SELECT 1 FROM entitlements e WHERE e.installation_id=? AND {paid} AND (e.state='paused' OR "
+                   "(e.state='active' AND e.expires_at>?))", (inst_id, now)).fetchone():
+        return None
+    return con.execute("SELECT p.name, e.expires_at, e.state FROM entitlements e JOIN app_installations i ON i.id=e.installation_id "
+                       f"JOIN plans p ON p.id=e.plan_id WHERE i.user_id=? AND e.installation_id<>? AND {paid} "
+                       "AND (e.state='paused' OR (e.state='active' AND e.expires_at>?)) "
+                       "ORDER BY CASE WHEN e.state='active' THEN 0 ELSE 1 END, e.expires_at DESC LIMIT 1",
+                       (user_id, inst_id, now)).fetchone()
 
 
 def carry_plan_to_installation(con, user_id: int, inst_id: str, now: int, *, allow_free=True):
@@ -6848,12 +6882,16 @@ def ai_status(data: AiStatusRequest, request: Request, response: Response):
 
 @app.post('/api/v2/ai/chat')
 def ai_chat_message(data: AiChatRequest, request: Request):
+    return ai_answer(licensing.installation_id(data.token), data, request)
+
+
+def ai_answer(inst_id: str, data: AiChatRequest, request: Request, links=False):
+    """One AVARA AI answer, counted against this computer's plan. The caller has proved who is asking."""
     if not ai_chat.enabled() or not any(ai_chat.keys().values()):
         raise HTTPException(503, 'AVARA AI is not switched on right now. Use your own key or the offline AI.')
     watch = data.kind == 'watch'
     if watch and (data.image or len(data.prompt) + len(data.system) > ai_chat.WATCH_MAX_CHARS):
         raise HTTPException(422, 'That is too long for a Watch mode check.')
-    inst_id = licensing.installation_id(data.token)
     rate_limit(f'ai-ip:{client_ip(request)}', 600, 600)
     now = int(time.time())
     with db() as con:
@@ -6881,6 +6919,17 @@ def ai_chat_message(data: AiChatRequest, request: Request):
         refill = 'They refill on Monday.' if account[1] == 'free' else 'They refill tomorrow.'
         raise HTTPException(402, 'You have used this period\'s AVARA AI messages. ' + refill + ' Your own key or the offline AI still work.')
     part, used = taken
+    # AVARA 1.3.5 checks the web itself; for older apps the same check happens here (no extra message is counted)
+    sources, today = None, live_facts.day(now)
+    if data.kind == 'chat' and not data.json_reply and not data.image and live_facts.MARK not in data.prompt:
+        question = live_facts.resolve(*live_facts.asked_in(data.prompt))
+        if live_facts.time_sensitive(question):
+            sources = live_facts.search(question, news=not data.no_backup)
+            checked = {**job, 'prompt': data.prompt + '\n\n' + live_facts.block(sources, today)}
+            if not ai_chat.too_big(checked):
+                job = checked
+            else:
+                sources = []
     answer = ai_chat.start(job)
     if not answer:
         ai_give_back(account, data.turn, part)
@@ -6888,10 +6937,13 @@ def ai_chat_message(data: AiChatRequest, request: Request):
     _provider, model, first, rest, notes = answer
 
     def lines():
-        yield json.dumps({'t': first}) + '\n'
         try:
-            for piece in rest:
-                yield json.dumps({'t': piece}) + '\n'
+            if sources is None:
+                yield json.dumps({'t': first}) + '\n'
+                for piece in rest:
+                    yield json.dumps({'t': piece}) + '\n'
+            else:  # the source marks can only be turned into real sources once the whole answer is there
+                yield json.dumps({'t': live_facts.finish(first + ''.join(rest), sources, today, links=links)}) + '\n'
         except (OSError, ValueError, KeyError, TypeError):
             yield json.dumps({'error': 'The answer was cut off. Please ask again.'}) + '\n'
             return
@@ -7006,3 +7058,4 @@ def receive_crash_report(data: CrashReport, request: Request, background_tasks: 
 # AVARA calls you (1.3.1): its routes live in calls.py
 calls_tick, calls_ring = calls.install(app, sys.modules[__name__])
 remote.install(app, sys.modules[__name__])  # 1.3.2: phone remote control (remote.py)
+mobile.install(app, sys.modules[__name__])  # 1.3.5: the customer app at /app/ (mobile.py)

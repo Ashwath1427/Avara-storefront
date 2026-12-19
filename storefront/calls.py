@@ -23,10 +23,11 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 try:
-    from . import ai_chat, licensing
+    from . import ai_chat, licensing, live_facts
 except ImportError:
     import ai_chat
     import licensing
+    import live_facts
 
 logger = logging.getLogger('avara.calls')
 
@@ -37,6 +38,7 @@ MAX_SECONDS = 300
 RETRY_SECONDS = 120
 ATTEMPTS = 3                  # the first ring and 2 retries
 RINGS, RING_GAP = 5, 6        # one "ring" is a few notifications in a row
+ANSWER_AGAIN = 20             # seconds in which the phone may repeat an answer whose reply was lost
 LATE_SECONDS = 1800           # found this late (server was down): say it was missed, don't ring
 KEEP_SECONDS = 30 * 86400
 # the server POSTs to the address the phone gives, so only real push services are accepted
@@ -336,7 +338,16 @@ def answer_turn(kind: str, note: str, tz: int, now: int, plan: str, history: lis
               + plan_line + (' Computer tasks require a connected AVARA PC and explicit approval in the phone remote interface.'
                              if pc_tasks_on() else ' You cannot control their computer or phone from this call yet.'))
     lines = [line[:300] for line in history[-6:] if line.startswith(('User: ', 'AVARA: '))]
-    return reply(system, '\n'.join([*lines, 'User: ' + heard]))
+    asked = '\n'.join([*lines, 'User: ' + heard])
+    question = live_facts.resolve(heard, [line[6:] for line in lines if line.startswith('User: ')])
+    if not live_facts.time_sensitive(question):
+        return reply(system, asked)
+    date = live_facts.day(now, tz)
+    sources = live_facts.search(question, seconds=3.5)  # someone is waiting on the line
+    said = live_facts.finish(reply(system, f'{asked}\n\n{live_facts.block(sources, date)}'), sources, date, links=False)
+    checked = said != live_facts.spoken(said)
+    said = live_facts.spoken(said)
+    return f'{said} I checked that online just now.' if checked else said
 
 
 def local_clock(epoch: int, tz: int) -> str:
@@ -431,7 +442,12 @@ def install(app, store):
                         state = con.execute('SELECT status FROM calls WHERE id=?', (call_id,)).fetchone()
                     if not state or state[0] != 'ringing':
                         return
-                push(json.loads(subscription), {'title': 'AVARA is calling', 'body': body, 'call': call_id, 'state': 'ring'})
+                try:
+                    push(json.loads(subscription), {'title': 'AVARA is calling', 'body': body, 'call': call_id, 'state': 'ring'})
+                except OSError as error:  # one lost notification must not silence the rest of the ring
+                    if wait:
+                        raise
+                    logger.warning('call push %d of %d failed (%s)', number + 1, RINGS, type(error).__name__)
                 if wait:
                     return start(ring, call_id, False, False, number + 1)
         except LookupError:  # the phone removed the app or its permission
@@ -650,7 +666,7 @@ def install(app, store):
         return row[0]
 
     def call_of(con, inst: str, call_id: int):
-        row = con.execute('SELECT kind, note, tz, status, subject, answered_at, plain FROM calls WHERE id=? AND installation_id=?',
+        row = con.execute('SELECT kind, note, tz, status, subject, answered_at, plain, seconds FROM calls WHERE id=? AND installation_id=?',
                           (call_id, inst)).fetchone()
         if not row:
             raise HTTPException(404, 'That call is gone.')
@@ -700,7 +716,7 @@ def install(app, store):
         now = int(time.time())
         with database() as con:
             inst = phone_of(con, request)
-            kind, note, tz, status, _who, answered_at, _plain = call_of(con, inst, data.id)
+            kind, note, tz, status, _who, answered_at, _plain, seconds = call_of(con, inst, data.id)
             if data.do == 'decline':
                 con.execute("UPDATE calls SET status='declined' WHERE id=? AND status IN ('booked','ringing')", (data.id,))
                 return {'message': 'Declined.'}
@@ -714,17 +730,20 @@ def install(app, store):
                 con.execute("UPDATE calls SET status='booked', attempts=0, due_at=?, next_at=? WHERE id=?",
                             (now + 600, now + 600, data.id))
                 return {'message': f'I will call again at {local_clock(now + 600, tz)}.'}
-            if status not in ('booked', 'ringing', 'missed'):
+            # the phone asks again when the first answer got lost on the way; the clock keeps its first start
+            again = status == 'answered' and not seconds and now - answered_at < ANSWER_AGAIN
+            if status not in ('booked', 'ringing', 'missed') and not again:
                 raise HTTPException(409, 'That call has already ended.')
             if not enabled():
                 raise HTTPException(503, OFF_MESSAGE)
-            con.execute("UPDATE calls SET status='answered', answered_at=? WHERE id=?", (now, data.id))
+            if not again:
+                con.execute("UPDATE calls SET status='answered', answered_at=? WHERE id=?", (now, data.id))
         hour = time.gmtime(now + tz * 60).tm_hour
         greeting = {'wake': f"Good {'morning' if hour < 12 else 'afternoon' if hour < 17 else 'evening'}! It's {local_clock(now, tz)}. This is your wake-up call.",
                     'task': f'Your PC has news: {note or "your task is finished"}.',
                     'test': 'This is your AVARA test call. Say something, or say goodbye.'}.get(
                         kind, f'Hi! Reminding you: {note}.' if note else 'Hi! This is the reminder you asked for.')
-        return {'say': greeting, 'seconds_left': MAX_SECONDS, 'tasks': pc_tasks_on()}
+        return {'say': greeting, 'seconds_left': MAX_SECONDS - (now - answered_at if again else 0), 'tasks': pc_tasks_on()}
 
     class Said(BaseModel):
         id: int
@@ -740,7 +759,7 @@ def install(app, store):
         now = int(time.time())
         with database() as con:
             inst = phone_of(con, request)
-            kind, note, tz, status, who, answered_at, _plain = call_of(con, inst, data.id)
+            kind, note, tz, status, who, answered_at, _plain, _seconds = call_of(con, inst, data.id)
             plan = con.execute('SELECT plan_text FROM call_phones WHERE installation_id=? AND plan_until>?', (inst, now)).fetchone()
         if status != 'answered' or not enabled():
             raise HTTPException(409, OFF_MESSAGE if not enabled() else 'This call has ended.')
