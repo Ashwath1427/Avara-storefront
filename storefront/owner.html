@@ -691,7 +691,7 @@ async function loadFreeComputers() {
   for (const computer of result.computers) {
     const card = el('article', 'item'), f = computer.features;
     card.append(el('strong', '', `Computer ${computer.computer} · ${computer.accounts} of ${computer.max_accounts} places`));
-    card.append(el('div', 'meta', `Used: websites ${f.website.used}/${f.website.limit} · presentations ${f.presentation.used}/${f.presentation.limit} · screen ${f.screen.used}/${f.screen.limit} · AI ${f.ai.used}/${f.ai.limit} · remote ${f.remote_minutes.used}/${f.remote_minutes.limit} min`));
+    card.append(el('div', 'meta', `Shared by every account on this computer. Used: websites ${f.website.used}/${f.website.limit} · presentations ${f.presentation.used}/${f.presentation.limit} · screen ${f.screen.used}/${f.screen.limit} · AI ${f.ai.used}/${f.ai.limit} · remote ${f.remote_minutes.used}/${f.remote_minutes.limit} min`));
     for (const place of computer.places) {
       const row = el('div', 'meta', `${place.name || 'Deleted account'}${place.email ? ' · ' + place.email : ''} · last used ${when(place.last_used)}${place.opens ? ' · given up, opens ' + when(place.opens) : ''} `);
       row.append(button('Release place', 'secondary', async () => {
@@ -726,8 +726,13 @@ function usageBars(item) {
     grid.append(u.limit === null ? usageBar(u.label, 'Unlimited on 1.3.3 · limits start with 1.3.4', 0)
       : usageBar(u.label, u.used + ' of ' + u.limit + ' used · ' + u.left + ' left', u.limit ? u.used / u.limit : 1));
   }
-  const reported = item.usage && item.usage.reported_at;
-  wrap.append(grid, el('div', 'meta', reported ? 'Usage as of ' + when(reported) : 'Usage not reported yet (it arrives with AVARA 1.2.5 or newer).'));
+  const usage = item.usage || {};
+  if (usage.shared_computer) {
+    wrap.append(el('div', 'meta', `Shared allowance of computer ${usage.shared_computer} (${usage.accounts} of ${usage.max_accounts} places): these are the totals of all its Free accounts, not of this installation alone.`), grid);
+    return wrap;
+  }
+  const own = item.plan_id === 'free' ? 'Counted by this installation only. ' : '';
+  wrap.append(grid, el('div', 'meta', own + (usage.reported_at ? 'Usage as of ' + when(usage.reported_at) : 'Usage not reported yet (it arrives with AVARA 1.2.5 or newer).')));
   return wrap;
 }
 function renderInstall(item) {

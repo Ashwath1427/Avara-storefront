@@ -154,7 +154,7 @@ def install(app, store):
     def reservation_error(plan: str, reason: str) -> str:
         if reason == 'unavailable':
             return 'Remote control is temporarily unavailable while its secure usage records are prepared. Please try again later.'
-        upgrade = ('Upgrade to Basic for 60 minutes/month.' if plan == 'free' else
+        upgrade = ('Upgrade to Plus for 60 minutes/month.' if plan == 'free' else
                    'Upgrade to Pro for 180 minutes/month.' if plan in ('basic', 'free_week') else
                    'The allowance resets next month.')
         return f'This plan’s {REMOTE_MONTH_SECONDS[plan] // 60}-minute monthly remote-control allowance is used. {upgrade}'
@@ -392,7 +392,7 @@ def install(app, store):
             return await refused(websocket, 'This phone is no longer connected. Scan a new code in AVARA.')
         entitled = await asyncio.to_thread(plan_for_installation, inst)
         if not entitled:
-            return await refused(websocket, 'Phone remote requires an active AVARA Free, Basic, or Pro plan.')
+            return await refused(websocket, 'Phone remote requires an active AVARA Free, Plus, or Pro plan.')
         plan, owner_key = entitled
         quota = None
         if ROOMS.get(inst, {}).get('pc') is not None:

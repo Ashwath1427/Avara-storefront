@@ -1082,7 +1082,7 @@ def customer_orders(request: Request):
             (user_id,),
         ).fetchall()
     return {'orders': [
-        {'id': row[0], 'plan': row[1], 'addon': row[2], 'created': row[3], 'status': row[4],
+        {'id': row[0], 'plan': licensing.plan_label(row[1]), 'addon': row[2], 'created': row[3], 'status': row[4],
          'approved_at': row[5], 'delivery_email_status': row[6],
          'platform': row[7], 'installer_downloads': installer_downloads(), 'download_ready': row[4] == 'approved' and plan_bundle_ready(row[1], row[7])}
         for row in rows
@@ -2007,7 +2007,7 @@ def _send_order_email(order_id, name, email, plan, addon, transport, platform='w
     msg = EmailMessage()
     msg['To'] = next(iter(OWNER_EMAILS), '')
     msg['Subject'] = f'AVARA cash order #{order_id}'
-    msg.set_content(f'Order #{order_id}\nCustomer: {name}\nEmail: {email}\nPlan: {plan}\nOperating system: {platform.title()}\nAdd-on: {addon}\nPayment: cash\nTerms: draft-1 accepted')
+    msg.set_content(f'Order #{order_id}\nCustomer: {name}\nEmail: {email}\nPlan: {licensing.plan_label(plan)}\nOperating system: {platform.title()}\nAdd-on: {addon}\nPayment: cash\nTerms: draft-1 accepted')
     if transport == 'brevo':
         for owner in OWNER_EMAILS:
             _send_text_email(owner, str(msg['Subject']), msg.get_content(), 'brevo')
@@ -2059,7 +2059,7 @@ def _send_ready_email(order_id, name, email, plan, public_url, transport):
     msg['To'] = email
     msg['Subject'] = f'Your AVARA order #{order_id} is ready'
     msg.set_content(
-        f'Hello {name},\n\nYour {plan} order has been approved and is ready.\n\n'
+        f'Hello {name},\n\nYour {licensing.plan_label(plan)} order has been approved and is ready.\n\n'
         f'1. Open {public_url}/#order and sign in with the account used for this order.\n'
         f'2. Open Your orders and choose Download AVARA.\n'
         f'3. Read the setup guide before starting: {public_url}/setup.html\n'
@@ -2161,7 +2161,7 @@ def admin_orders(request: Request, include_deleted: bool = False):
                WHERE (? OR orders.deleted_at IS NULL) ORDER BY orders.id DESC''', (include_deleted,)
         ).fetchall()
     return {'orders': [
-        {'id': row[0], 'name': row[1], 'email': row[2], 'plan': row[3], 'addon': row[4],
+        {'id': row[0], 'name': row[1], 'email': row[2], 'plan': licensing.plan_label(row[3]), 'addon': row[4],
          'created': row[5], 'status': row[6], 'approved_at': row[7], 'delivery_email_status': row[8],
          'platform': row[13], 'deleted_at': row[14], 'bundle_ready': row[14] is None and plan_bundle_ready(row[3], row[13]), 'activation_expires': row[9],
          'activation_plan': row[10], 'activation_state': row[11], 'activation_paused_at': row[12]}
@@ -2621,10 +2621,10 @@ def plan_catalog(con=None):
     if con is not None and licensing_ready(con):
         rows = con.execute('SELECT id,name,tier,price_inr,term_days,six_month,sort FROM plans WHERE active=1 ORDER BY sort,id').fetchall()
         if rows:
-            return [{'id': r[0], 'name': r[1], 'tier': r[2], 'price_inr': r[3], 'term_days': r[4],
+            return [{'id': r[0], 'name': licensing.plan_label(r[1]), 'tier': r[2], 'price_inr': r[3], 'term_days': r[4],
                      'six_month': bool(r[5])} for r in rows]
-    return [{key: plan[key] for key in ('id', 'name', 'tier', 'price_inr', 'term_days', 'six_month')}
-            for plan in licensing.DEFAULT_PLANS]
+    return [{**{key: plan[key] for key in ('id', 'tier', 'price_inr', 'term_days', 'six_month')},
+             'name': licensing.plan_label(plan['name'])} for plan in licensing.DEFAULT_PLANS]
 
 
 def plan_row(con, plan_id: str, active_only=True):
@@ -2634,7 +2634,7 @@ def plan_row(con, plan_id: str, active_only=True):
     if not active_only:
         row = con.execute('SELECT id,name,tier,price_inr,term_days,six_month FROM plans WHERE id=?', (plan_id,)).fetchone()
         if row:
-            return {'id': row[0], 'name': row[1], 'tier': row[2], 'price_inr': row[3], 'term_days': row[4], 'six_month': bool(row[5])}
+            return {'id': row[0], 'name': licensing.plan_label(row[1]), 'tier': row[2], 'price_inr': row[3], 'term_days': row[4], 'six_month': bool(row[5])}
     return None
 
 
@@ -2985,6 +2985,8 @@ def queue_customer_email(background_tasks, contact, kind: str, details: dict | N
         return False
     user_id, name, email = contact
     details = details or {}
+    if details.get('plan'):  # the templates already say AVARA before the plan
+        details = {**details, 'plan': licensing.plan_label(details['plan']).removeprefix('AVARA ')}
     subject = subject or ' '.join(EMAIL_SUBJECTS.get(kind, 'A message about your AVARA account').format(
         plan=details.get('plan', 'AVARA'), code=details.get('code') or '').split())
     body = body if body is not None else customer_email_body(kind, name, details)
@@ -3911,6 +3913,22 @@ def _shared_free_summary(con, device: str, now: int) -> dict:
         'screen': item(shared_free.used(con, device, 'screen_week', week), FREE_FEATURE_LIMITS['screen'], next_week),
         'ai': item(shared_free.used(con, device, 'ai', week), ai_chat.WEEKLY['free'], next_week),
         'remote_minutes': item(-(-remote_used // 60), remote.REMOTE_MONTH_SECONDS['free'] // 60, next_calendar_month)}}
+
+
+def _shared_free_usage(con, now: int) -> dict:
+    """installation id -> its computer's shared Free totals, for installations whose account holds a place."""
+    if not shared_free.enabled(con):
+        return {}
+    rows = con.execute('SELECT i.id,a.device_key FROM app_installations i JOIN free_device_accounts a '
+                       'ON a.user_id=i.user_id WHERE a.released IS NULL').fetchall()
+    totals = {device: _shared_free_summary(con, device, now) for device in {row[1] for row in rows}}
+    windows = {'website': 'month', 'presentation': 'month', 'screen': 'week'}
+    return {inst: {'shared_computer': device[:10], 'accounts': totals[device]['accounts'],
+                   'max_accounts': totals[device]['max_accounts'], 'reported_at': None,
+                   'items': [{'feature': key, 'label': USAGE_LABELS[key], 'window': window,
+                              'used': totals[device]['features'][key]['used'], 'limit': totals[device]['features'][key]['limit'],
+                              'left': totals[device]['features'][key]['remaining']} for key, window in windows.items()]}
+            for inst, device in rows}
 
 
 def _release_free_place(con, user_id: int, now: int, *, hold: bool) -> bool:
@@ -4842,7 +4860,7 @@ def _order_rows(con, where: str, params: tuple, limit=200):
     now = int(time.time())
     return [{
         'id': r[0], 'status': 'expired' if r[1] == 'pending' and r[6] <= now else r[1],
-        'plan_id': r[2], 'plan_name': r[3], 'price_inr': r[4], 'created': r[5], 'code_expires': r[6],
+        'plan_id': r[2], 'plan_name': licensing.plan_label(r[3]), 'price_inr': r[4], 'created': r[5], 'code_expires': r[6],
         'code_status': r[7], 'code_hint': r[8], 'installation_id': r[9], 'platform': r[10], 'app_version': r[11],
         'last_seen': r[12], 'decided_at': r[13], 'decided_by': r[14], 'payment_reference': r[15],
         'entitlement_state': r[16], 'entitlement_expires': r[17], 'entitlement_plan_id': r[18], 'note': r[19],
@@ -4970,7 +4988,7 @@ def _website_order_rows(con, status: str, q: str, now: int):
         label = str(r[1] or '')
         name = label.split(' — ')[0].strip() or label
         price = re.search(r'₹\s*([0-9][0-9,]*)', label)
-        item = {'id': r[0], 'source': 'website', 'status': r[2], 'plan_id': None, 'plan_name': name,
+        item = {'id': r[0], 'source': 'website', 'status': r[2], 'plan_id': None, 'plan_name': licensing.plan_label(name),
                 'price_inr': int(price.group(1).replace(',', '')) if price else None, 'created': r[3],
                 'code_expires': None, 'code_status': None, 'code_hint': 'Website order (no app code)',
                 'installation_id': r[11] or '', 'platform': r[5], 'app_version': None, 'last_seen': None,
@@ -5137,13 +5155,15 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
         modern = {r[1] for r in rows if r[1] and app_134(con, r[1])}
         now = int(time.time())
         grandfathered = {r[0] for r in rows if grandfathered_until(con, r[3], r[7], r[8], r[9], r[11], r[12], now)}
+        shared = _shared_free_usage(con, now)
     now = int(time.time())
     return {'entitlements': [{
-        'id': r[0], 'installation_id': r[1], 'legacy': bool(r[2]), 'plan_id': r[3], 'plan_name': r[4], 'tier': r[5],
+        'id': r[0], 'installation_id': r[1], 'legacy': bool(r[2]), 'plan_id': r[3], 'plan_name': licensing.plan_label(r[4]), 'tier': r[5],
         'six_month': bool(r[6]), 'state': 'expired' if r[7] == 'active' and r[9] <= now else r[7],
         'starts_at': r[8], 'expires_at': r[9], 'paused_at': r[10], 'source_order_id': r[11],
         'legacy_order_id': r[12], 'updated_at': r[13], 'platform': r[14], 'last_seen': r[15],
-        'customer_name': r[16], 'customer_email': r[17], 'usage': plan_usage(r[5], r[6], r[18], r[19], r[3], r[1] in modern, r[0] in grandfathered),
+        'customer_name': r[16], 'customer_email': r[17],
+        'usage': (r[3] == 'free' and shared.get(r[1])) or plan_usage(r[5], r[6], r[18], r[19], r[3], r[1] in modern, r[0] in grandfathered),
         'first_seen': r[20], 'origin': entitlement_origin(r[3], r[12], r[11], r[21], r[22], r[23]),
     } for r in rows], 'plans': plans, 'server_time': now}
 
@@ -5283,7 +5303,7 @@ def owner_accounts(request: Request, response: Response):
             add_pc(buyer, inst_id, platform, version, pc_created, pc_last_seen)
         if buyer and inst_id and pc_user != buyer:
             unlinked.setdefault(buyer, []).append({'entitlement_id': ent_id, 'installation_id': inst_id,
-                                                   'platform': platform, 'plan_name': plan_name,
+                                                   'platform': platform, 'plan_name': licensing.plan_label(plan_name),
                                                    'linked_to': pc_user_name if pc_user else None})
         live = state == 'active' and expires_at > now
         rank = (live, expires_at)
@@ -5302,7 +5322,7 @@ def owner_accounts(request: Request, response: Response):
                          'first_pc_at': extra['first_pc_at'], 'app_last_seen': extra['app_last_seen'],
                          'last_web_sign_in': last_web, 'last_active': last_active,
                          'active': bool(last_active and now - last_active <= ACTIVE_DAYS * 86400),
-                         'plan': {'name': plan[1], 'state': plan[2], 'expires_at': plan[3]} if plan else None,
+                         'plan': {'name': licensing.plan_label(plan[1]), 'state': plan[2], 'expires_at': plan[3]} if plan else None,
                          'unlinked_plans': unlinked.get(user_id, [])})
     with db() as con:  # Google's limit for an unverified app: 100 users (counted from the apps' own reports)
         google_pcs = con.execute("SELECT COUNT(DISTINCT user_id) FROM app_installations WHERE usage_json LIKE ?",
@@ -5342,17 +5362,17 @@ def account_footprint(con, user_id: int, now: int) -> dict | None:
     count = lambda sql: con.execute(sql, (user_id,)).fetchone()[0]  # noqa: E731
     pcs = [{'id': r[0], 'platform': r[1], 'app_version': r[2]} for r in con.execute(
         'SELECT id, platform, app_version FROM app_installations WHERE user_id=? ORDER BY created', (user_id,))]
-    web_orders = [{'id': r[0], 'plan': r[1], 'status': r[2], 'created': r[3], 'approved_at': r[4]} for r in con.execute(
+    web_orders = [{'id': r[0], 'plan': licensing.plan_label(r[1]), 'status': r[2], 'created': r[3], 'approved_at': r[4]} for r in con.execute(
         'SELECT id, plan, status, created, approved_at FROM orders WHERE user_id=? ORDER BY id', (user_id,))]
     app_orders, paid_plan = [], None
     for pc in pcs:
-        app_orders += [{'id': r[0], 'plan': r[1], 'price_inr': r[2], 'status': r[3], 'created': r[4], 'pc': pc['id']}
+        app_orders += [{'id': r[0], 'plan': licensing.plan_label(r[1]), 'price_inr': r[2], 'status': r[3], 'created': r[4], 'pc': pc['id']}
                        for r in con.execute('SELECT o.id, p.name, o.price_inr, o.status, o.created FROM license_orders o '
                                             'JOIN plans p ON p.id=o.plan_id WHERE o.installation_id=? ORDER BY o.id', (pc['id'],))]
         plan = con.execute("SELECT p.name, e.expires_at FROM entitlements e JOIN plans p ON p.id=e.plan_id WHERE e.installation_id=? "
                            "AND e.state='active' AND e.expires_at>? AND p.price_inr>0", (pc['id'], now)).fetchone()
         if plan and (not paid_plan or plan[1] > paid_plan['expires_at']):
-            paid_plan = {'name': plan[0], 'expires_at': plan[1]}
+            paid_plan = {'name': licensing.plan_label(plan[0]), 'expires_at': plan[1]}
     return {'id': user[0], 'name': user[1], 'email': user[2],
             'sessions': count('SELECT COUNT(*) FROM sessions WHERE user_id=?'),
             'emails': con.execute('SELECT COUNT(*) FROM email_log WHERE user_id=? OR lower(to_email)=?',
@@ -5788,10 +5808,10 @@ def account_installations(request: Request):
                WHERE i.user_id=? AND o.status='pending' AND c.expires_at>? ORDER BY o.id DESC''', (user_id, now),
         ).fetchall()
     return {'installations': [{
-        'id': r[0], 'plan_name': r[1], 'tier': r[2], 'state': 'expired' if r[3] == 'active' and r[4] <= now else r[3],
+        'id': r[0], 'plan_name': licensing.plan_label(r[1]), 'tier': r[2], 'state': 'expired' if r[3] == 'active' and r[4] <= now else r[3],
         'expires_at': r[4], 'platform': r[5] or 'unknown', 'legacy_order_id': r[7],
         'needs_new_app': r[6] is None} for r in rows],
-        'pending': [{'order_id': r[0], 'plan_name': r[1], 'price_inr': r[2], 'code_expires': r[3], 'platform': r[4]}
+        'pending': [{'order_id': r[0], 'plan_name': licensing.plan_label(r[1]), 'price_inr': r[2], 'code_expires': r[3], 'platform': r[4]}
                     for r in pending]}
 
 

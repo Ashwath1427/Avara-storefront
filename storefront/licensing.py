@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 
 # Default catalog. The database `plans` table overrides prices/availability once
@@ -32,6 +33,11 @@ CODE_PREFIX = 'AVR'
 CODE_LENGTH = 8
 CODE_TTL_SECONDS = 48 * 3600
 TICKET_VERSION = 1
+
+
+def plan_label(name):
+    """What people read: the plan stored as Basic is sold as Plus. Ids and stored rows keep their names."""
+    return re.sub(r'\bBasic\b', 'Plus', name) if name else name
 
 
 def legacy_plan_id(label: str):

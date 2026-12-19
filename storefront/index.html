@@ -615,7 +615,7 @@ async function loadInstallations() {
       const where = row.platform === 'mac' ? 'Mac' : row.platform === 'windows' ? 'Windows' : 'Computer';
       const note = row.needs_new_app && row.state === 'active'
         ? 'Get AVARA 1.1.0 from Download above and install it on the same computer: your plan carries over automatically.' : '';
-      list.append(item('AVARA ' + row.plan_name + ' · ' + where, (labels[row.state] || row.state) + (row.state === 'active' ? ' until ' + day(row.expires_at) : ' · ended ' + day(row.expires_at)), note));
+      list.append(item('AVARA ' + row.plan_name.replace(/^AVARA /, '') + ' · ' + where, (labels[row.state] || row.state) + (row.state === 'active' ? ' until ' + day(row.expires_at) : ' · ended ' + day(row.expires_at)), note));
     }
     for (const row of result.pending) list.append(item(row.plan_name + ' · ₹' + Number(row.price_inr).toLocaleString('en-IN'), 'Waiting for owner approval', 'Code valid until ' + day(row.code_expires)));
     if (!list.children.length) list.textContent = 'No computer is linked yet. Enter the code shown in AVARA below to see its plan here.';

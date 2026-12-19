@@ -546,7 +546,7 @@ def install(app, store):
                           'message': why + " I'll send your phone a notification instead." if plain else ''}
             elif data.action == 'test':
                 if limit == 0:
-                    raise HTTPException(402, 'Phone calls require Basic or Pro.')
+                    raise HTTPException(402, 'Phone calls require Plus or Pro.')
                 if not enabled():
                     raise HTTPException(503, OFF_MESSAGE)
                 store.rate_limit(f'calls-test:{inst}', 20, 3600)  # only against runaway clicking
