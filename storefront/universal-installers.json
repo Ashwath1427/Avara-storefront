@@ -103,7 +103,7 @@
     "Backups are safer: one-click \"Back up now\" saves to Downloads, AVARA keeps its own automatic backups, and a restore always saves a safety copy first."
   ],
   "email": {
-    "intro": "AVARA 1.3.4 is out for Windows. If you use AVARA 1.3.3, update from inside the app. If you use an older Windows version, download the installer from the official website and install it over the old one. On Apple silicon Macs, AVARA 1.3.3 is still the current version.",
+    "intro": "AVARA 1.3.4 is out for Windows. If you use AVARA 1.3.3, update from inside the app. If you use an older Windows version, make a backup first if your version has one in Settings, then download the installer from the official website and install it over the old one. On Apple silicon Macs, AVARA 1.3.3 is still the current version.",
     "sections": [
       {
         "title": "What's new",
