@@ -10,7 +10,7 @@ main{max-width:1100px;margin:auto;padding:28px 4% 60px}h1{font-size:34px;letter-
 .eyebrow{font-size:11px;color:var(--green);letter-spacing:2px;text-transform:uppercase}
 .panel{background:linear-gradient(140deg,#14231acc,#101914cc);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;padding:20px;margin-top:16px;animation:in .25s ease-out}
 @keyframes in{from{opacity:0;transform:translateY(6px)}}@media(prefers-reduced-motion:reduce){*{animation:none!important}}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.center{text-align:center}#checkout .grid+button{margin-top:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.center{text-align:center}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
 .row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}.row:last-child{border:0}.muted{color:var(--muted)}
 button,.btn{font:inherit;min-height:44px;border:1px solid var(--line);border-radius:9px;background:#18261d;color:var(--text);padding:9px 16px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 .primary{background:var(--green);border-color:var(--green);color:#092013;font-weight:750}button:focus-visible,a:focus-visible{outline:2px solid var(--green);outline-offset:2px}
@@ -39,7 +39,7 @@ button,.btn{font:inherit;min-height:44px;border:1px solid var(--line);border-rad
 (()=>{'use strict';
 const $=id=>document.getElementById(id),el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
 const day=t=>new Date(t*1000).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric'});
-const stateName=s=>s.replace('_',' ');
+const stateName=o=>o.cash&&o.state==='awaiting_upload'?'awaiting cash':o.state.replace('_',' ');
 let current=null,timer=null,link=null,support='';
 async function api(path,method='GET'){
   const r=await fetch(path,{method,credentials:'same-origin',cache:'no-store'});let d={};try{d=await r.json()}catch{}
@@ -52,8 +52,8 @@ async function load(){
   $('notice').textContent=d.available?'Signed in as '+d.name+'.':'Online payment is not available for this account right now. Your history stays here.';
   $('plans').replaceChildren(...(d.plans.length?d.plans.map(p=>{const box=el('div');const badge=el('span','badge'),paint=s=>{badge.className='badge '+(s==='active'?'approved':s==='expired'?'expired':'cancelled');badge.textContent=s};paint(AvaraTime.describe(p).state);const head=el('strong','',p.name+' ');box.append(row(head,badge),AvaraTime.countdown(p,{onState:paint}),el('p','',(p.state==='cancelled'?'Was due to end ':'Ends ')+AvaraTime.date(p.expires_at)));
     if(p.state==='active'&&p.limits&&p.limits.screen!=null)box.append(el('p','',`From AVARA 1.3.4: ${p.limits.website} websites and ${p.limits.presentation} presentations a week, ${p.limits.screen} screen actions a day.`));return box}):[el('p','','No plan yet.')]));
-  $('waiting').replaceChildren(...((d.waiting||[]).length?d.waiting.map(o=>row(`${o.plan} · ${o.amount}`,button('Pay by UPI','primary',async()=>{await api(`/api/pay/orders/${o.order_id}/start`,'POST');await load();await open(o.order_id)}))):[el('p','','Nothing is waiting. Choose a plan in AVARA to start.')]));
-  $('history').replaceChildren(...(d.orders.length?d.orders.map(o=>{const actions=el('span');actions.append(el('span','badge '+o.state,stateName(o.state)),' ');
+  $('waiting').replaceChildren(...((d.waiting||[]).length?d.waiting.map(o=>row(`${o.plan} · ${o.amount}`,ways(o.order_id))):[el('p','','Nothing is waiting. Choose a plan in AVARA to start.')]));
+  $('history').replaceChildren(...(d.orders.length?d.orders.map(o=>{const actions=el('span');actions.append(el('span','badge '+o.state,stateName(o)),' ');
     actions.append(button('Open','',()=>open(o.order_id)));
     if(o.receipt){const a=el('a','btn','Receipt');a.href='/pay/receipt/'+encodeURIComponent(o.receipt);a.target='_blank';a.rel='noopener';actions.append(' ',a)}
     return row(`${o.reference} · ${o.plan} · ${o.amount} · ${day(o.created)}`,actions)}):[el('p','','No payments yet.')]));
@@ -61,6 +61,10 @@ async function load(){
   const first=d.orders.find(o=>['awaiting_upload','under_review','correction_requested'].includes(o.state));
   if(!current&&first)await open(first.order_id);
 }
+const start=(id,cash)=>async()=>{await api(`/api/pay/orders/${id}/start`,'POST');if(cash)await api(`/api/pay/orders/${id}/pay-by/cash`,'POST');await load();if(current?.order_id!==id)await open(id)}; // load() may have opened it; a second upload QR would cancel the first
+const ways=id=>{const n=el('span');n.append(button('Pay by UPI','primary',start(id,false)),' ',button('Pay in cash','',start(id,true)));return n};
+const payBy=(o,way)=>async()=>{await api(`/api/pay/orders/${o.order_id}/pay-by/${way}`,'POST');await load();await open(o.order_id)};
+const cancelButton=o=>button('Cancel this checkout','',async()=>{if(!confirm('Cancel? Do this only if you have not paid.'))return;await api(`/api/pay/orders/${o.order_id}/cancel`,'POST');current=null;$('checkout').hidden=true;await load()});
 async function open(id){clearTimeout(timer);link=null;current={order_id:id};await refresh(true);$('checkout').scrollIntoView({behavior:'smooth'})}
 async function refresh(redraw){
   clearTimeout(timer);if(!current)return;const id=current.order_id;
@@ -74,8 +78,9 @@ async function refresh(redraw){
 function draw(){
   const o=current,box=$('checkout');box.hidden=false;box.replaceChildren();
   box.append(el('div','eyebrow',`Order ${o.reference} · ${o.plan} · ${o.term_days} days`));
-  const head=el('h2','',o.amount+'  ');head.append(el('span','badge '+o.state,stateName(o.state)));box.append(head,el('p','',o.message));
+  const head=el('h2','',o.amount+'  ');head.append(el('span','badge '+o.state,stateName(o)));box.append(head,el('p','',o.message));
   if(o.reason){const r=el('p','panel warn','Reason: '+o.reason);box.append(r)}
+  if(o.cash&&o.state==='awaiting_upload'){const c=el('div','panel center');c.append(el('div','eyebrow','Cash payment'),el('h2','',`Pay exactly ${o.amount} in cash`),el('p','','Your order number'),el('strong','',o.reference),el('p','','Nothing is paid or active yet. This page updates by itself when the AVARA team confirms your cash.'));const acts=el('div','actions');acts.append(button('Pay by UPI instead','',payBy(o,'upi')),cancelButton(o));box.append(c,acts);return}
   if(!o.can_upload)return;
   const pay=o.state==='awaiting_upload',grid=el('div','grid');
   if(pay){const a=el('div','panel center');a.append(el('div','eyebrow','Step 1'),el('h2','',`Scan and pay exactly ${o.amount}`));
@@ -83,7 +88,7 @@ function draw(){
     else a.append(el('p','','Payment QR is unavailable. Do not pay; contact support.'));grid.append(a)}
   const b=el('div','panel center');b.id='uploadbox';b.append(el('div','eyebrow',pay?'Step 2':'Upload only — do not pay again'),el('h2','','Send the screenshot from your phone'));
   const slot=el('div');b.append(slot);grid.append(b);box.append(grid);
-  if(pay)box.append(button('Cancel this checkout','',async()=>{if(!confirm('Cancel? Do this only if you have not paid.'))return;await api(`/api/pay/orders/${o.order_id}/cancel`,'POST');current=null;box.hidden=true;await load()}));
+  if(pay){const acts=el('div','actions');acts.append(button('Pay in cash instead','',payBy(o,'cash')),cancelButton(o));box.append(acts)}
   makeLink(o.order_id,slot);
 }
 async function makeLink(id,slot){
@@ -97,5 +102,6 @@ async function makeLink(id,slot){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(false)});
 load();
+setInterval(()=>{const typing=['INPUT','SELECT'].includes(document.activeElement?.tagName);if(!document.hidden&&!typing&&(!current||['approved','rejected','cancelled','expired'].includes(current.state)))load().catch(()=>{})},15000);
 })();
 </script></body></html>

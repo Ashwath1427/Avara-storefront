@@ -225,6 +225,8 @@ async def security_headers(request: Request, call_next):
     path = request.url.path
     if path.startswith(('/api/owner', '/api/admin')):  # private data must never be stored by a browser
         response.headers['Cache-Control'] = 'no-store'
+    if path.startswith('/owner/app'):  # check for a new version every time, or a phone keeps opening an old saved copy
+        response.headers['Cache-Control'] = 'no-cache'
     if path.startswith('/owner'):
         response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     if response.headers.get('content-type', '').startswith('text/html'):
@@ -4587,20 +4589,31 @@ def owner_login(data: OwnerLogin, request: Request):
     if not hmac.compare_digest(data.key.strip(), expected):
         record('anonymous', 'owner_login_failed', None, None, ip)
         raise HTTPException(401, 'Owner key is incorrect.')
-    token = secrets.token_urlsafe(32)
-    now = int(time.time())
+    return start_owner_session(request, 'full', 'owner_login')
+
+
+def start_owner_session(request: Request, role: str, action: str, target=None, check=None):
+    """Signs the Owner in. `check` runs in the same transaction and raises when this person may not."""
+    token, now, ip = secrets.token_urlsafe(32), int(time.time()), client_ip(request)
+    digest = hashlib.sha256(token.encode()).hexdigest()
     with db() as con:
         require_licensing(con)
+        role_ready, archive_ready = owner_extension_schema(con)
+        if role == 'mobile' and not (role_ready and archive_ready):
+            raise HTTPException(503, 'Owner mobile security schema is unavailable. Apply the reviewed Owner migration before enabling mobile access.')
+        if check:
+            con.execute('BEGIN IMMEDIATE')
+            check(con)
         con.execute('DELETE FROM owner_sessions WHERE expires<?', (now,))
-        role_ready, _archive_ready = owner_extension_schema(con)
         if role_ready:
-            con.execute("INSERT INTO owner_sessions(token_hash,created,expires,ip,access_role) VALUES (?,?,?,?, 'full')",
-                        (hashlib.sha256(token.encode()).hexdigest(), now, now + OWNER_SESSION_SECONDS, ip))
+            con.execute('INSERT INTO owner_sessions(token_hash,created,expires,ip,access_role) VALUES (?,?,?,?,?)',
+                        (digest, now, now + OWNER_SESSION_SECONDS, ip, role))
         else:
             con.execute('INSERT INTO owner_sessions(token_hash,created,expires,ip) VALUES (?,?,?,?)',
-                        (hashlib.sha256(token.encode()).hexdigest(), now, now + OWNER_SESSION_SECONDS, ip))
-        audit(con, 'owner:session:' + hashlib.sha256(token.encode()).hexdigest()[:8], 'owner_login', None, None, ip)
-    response = JSONResponse({'csrf': owner_csrf(token), 'expires': now + OWNER_SESSION_SECONDS})
+                        (digest, now, now + OWNER_SESSION_SECONDS, ip))
+        audit(con, 'owner:mobile' if role == 'mobile' else 'owner:session:' + digest[:8], action, target, None, ip)
+    response = JSONResponse({'csrf': owner_csrf(token), 'expires': now + OWNER_SESSION_SECONDS,
+                             **({'access': 'read-only'} if role == 'mobile' else {})})
     response.set_cookie(OWNER_COOKIE, token, httponly=True, secure=cookie_secure(), samesite='strict',
                         max_age=OWNER_SESSION_SECONDS, path='/')
     response.headers['Cache-Control'] = 'no-store'
@@ -4618,21 +4631,7 @@ def owner_mobile_login(data: OwnerLogin, request: Request):
     if not hmac.compare_digest(data.key.strip(), expected):
         record('anonymous', 'owner_mobile_login_failed', None, None, ip)
         raise HTTPException(401, 'Mobile access key is incorrect.')
-    token, now = secrets.token_urlsafe(32), int(time.time())
-    with db() as con:
-        require_licensing(con)
-        role_ready, archive_ready = owner_extension_schema(con)
-        if not role_ready or not archive_ready:
-            raise HTTPException(503, 'Owner mobile security schema is unavailable. Apply the reviewed Owner migration before enabling mobile access.')
-        con.execute('DELETE FROM owner_sessions WHERE expires<?', (now,))
-        con.execute("INSERT INTO owner_sessions(token_hash,created,expires,ip,access_role) VALUES (?,?,?,?, 'mobile')",
-                    (hashlib.sha256(token.encode()).hexdigest(), now, now + OWNER_SESSION_SECONDS, ip))
-        audit(con, 'owner:mobile', 'owner_mobile_login', None, None, ip)
-    response = JSONResponse({'csrf': owner_csrf(token), 'expires': now + OWNER_SESSION_SECONDS, 'access': 'read-only'})
-    response.set_cookie(OWNER_COOKIE, token, httponly=True, secure=cookie_secure(), samesite='strict',
-                        max_age=OWNER_SESSION_SECONDS, path='/')
-    response.headers['Cache-Control'] = 'no-store'
-    return response
+    return start_owner_session(request, 'mobile', 'owner_mobile_login')
 
 
 def owner_mobile_session(request: Request, response: Response):
@@ -4840,6 +4839,15 @@ def owner_mobile_activity(request: Request, response: Response):
     with db() as con:
         rows = con.execute('SELECT at,action FROM audit_log ORDER BY at DESC LIMIT 100').fetchall()
     return {'entries': [{'at': r[0], 'action': r[1]} for r in rows]}
+
+
+@app.get('/api/owner/mobile/feedback')
+def owner_mobile_feedback(request: Request, response: Response):
+    """What customers wrote, newest first. Publishing and answering stay on the desktop Owner page."""
+    owner_mobile_session(request, response)
+    with db() as con:
+        rows = con.execute('SELECT u.name,r.body,r.status FROM reviews r JOIN users u ON u.id=r.user_id ORDER BY r.id DESC LIMIT 50').fetchall()
+    return {'feedback': [{'name': r[0], 'body': r[1], 'status': r[2]} for r in rows], 'read_only': True}
 
 
 @app.get('/api/owner/mobile/archive')
@@ -6530,7 +6538,7 @@ def owner_free_computer_release(data: FreePlaceRelease, request: Request):
 
 @app.get('/api/account/installations')
 def account_installations(request: Request):
-    user_id, _, _ = session(request)
+    user_id, _, email = session(request)
     now = int(time.time())
     with db() as con:
         if not licensing_ready(con):
@@ -6550,7 +6558,9 @@ def account_installations(request: Request):
                JOIN app_installations i ON i.id=o.installation_id
                WHERE i.user_id=? AND o.status='pending' AND c.expires_at>? ORDER BY o.id DESC''', (user_id, now),
         ).fetchall()
-    return {'installations': [{
+        # With payments off there is nothing to do on /pay, unless a payment is already being checked.
+        pay_link = bool(pending) and (pay.enabled() and pay.pilot_allows(email) or any(pay.blocking_state(con, r[0]) for r in pending))
+    return {'pay_link': pay_link, 'installations': [{
         'id': r[0], 'plan_name': licensing.plan_label(r[1]), 'tier': r[2], 'state': 'expired' if r[3] == 'active' and r[4] <= now else r[3],
         'expires_at': r[4], 'platform': r[5] or 'unknown', 'legacy_order_id': r[7],
         'plan_id': r[8], 'starts_at': r[9], 'paused_at': r[10],

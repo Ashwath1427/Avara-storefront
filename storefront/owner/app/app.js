@@ -1,99 +1,106 @@
+/* AVARA Owner on the phone: sign-in, navigation and the read-only lists. Payments, cash and customers are in /owner/pay.js.
+   Nothing is stored on the phone; leaving the app clears the screen. */
 (() => {
-  const $ = s => document.querySelector(s);
-  const state = { csrf:'', actor:'', panel:'overview', tool:'', pending:new Map(), controllers:new Set(), pageHidden:false, epoch:0, customerTicket:0, installTicket:0, customerPage:1 };
-  const labels = {overview:'Overview',customers:'Customers',orders:'Orders',installations:'Plans',activity:'Activity',more:'More'};
-  const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined&&text!==null)n.textContent=String(text);return n;};
-  const wipe=p=>(p.id==='panel-overview'?[p]:p.querySelectorAll('#customer-results,#order-results,#install-results,#activity-results,#tool-results')).forEach(x=>x.replaceChildren());
-  function wipeAll(){state.epoch++;state.controllers.forEach(c=>c.abort());state.controllers.clear();state.pending.clear();window.AvaraPay?.clear();document.querySelectorAll('[data-panel]').forEach(wipe);document.querySelectorAll('input[type=search]').forEach(x=>x.value='');}
-  function showLogin(message='') { wipeAll(); state.csrf=''; state.actor=''; state.tool=''; $('#dashboard').hidden=true; $('#tabs').hidden=true; $('#signout').hidden=true; $('#login').hidden=false; $('#login-message').textContent=message; }
-  function showDashboard(session) { state.csrf=session.csrf||state.csrf; state.actor=session.actor||state.actor; $('#login').hidden=true; $('#dashboard').hidden=false; $('#tabs').hidden=false; $('#signout').hidden=false; $('#login-message').textContent=''; openPanel('overview'); }
-  async function api(path,method='GET',body) {
-    const headers={Accept:'application/json'}; if(body!==undefined)headers['Content-Type']='application/json'; if(method!=='GET')headers['X-CSRF-Token']=state.csrf;
-    const controller=new AbortController();state.controllers.add(controller);let r;try{r=await fetch(path,{method,credentials:'same-origin',cache:'no-store',headers,body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal});}finally{state.controllers.delete(controller);}
-    if(r.status===401){showLogin('Your Owner session expired. Sign in again.');throw new Error('Owner session expired.');}
-    let data={}; try{data=await r.json();}catch{}
-    if(!r.ok)throw new Error(data.detail||`Request failed (${r.status}).`);
-    return data;
+  'use strict';
+  const $ = s => document.querySelector(s), pay = window.AvaraPay;
+  const TABS = {home: 'home', payments: 'payments', review: 'payments', cash: 'payments', customers: 'customers', customer: 'customers', activity: 'activity'};
+  const TITLES = {home: 'Business overview', payments: 'Payments', customers: 'Customers', activity: 'Activity', more: 'More', plans: 'Subscriptions', orders: 'Orders', history: 'Payment history', numbers: 'Growth and usage', early: 'Early Access', archive: 'Archive', support: 'Support'};
+  const WAIT = 20000; // milliseconds without an answer before saying there is no connection
+  let csrf = '', here = ['home'], trail = [], signedIn = false;
+
+  function leave() { pay?.clear(); $('#view').replaceChildren(); }
+  function showLogin(message = '') {
+    leave(); csrf = ''; here = ['home']; trail = []; signedIn = false;
+    $('#app').hidden = $('#tabs').hidden = $('#top-actions').hidden = $('#privacy-cover').hidden = true; $('#login').hidden = false; $('#login-message').textContent = message;
   }
-  function stat(label,value,note='Server data') { const c=el('article','stat-card');c.append(el('small','',label),el('strong','',value),el('p','',note));return c; }
-  function card(title,lines=[],tag='') { const c=el('article','data-card');c.append(el('h3','',title));lines.filter(x=>x!==undefined&&x!==null&&x!=='').forEach(x=>c.append(el('p','',x)));if(tag)c.append(el('span','tag',tag));return c; }
-  function empty(text) { return el('div','empty-card',text); }
-  async function once(key, fn) { if(state.pending.has(key))return state.pending.get(key);const p=fn().finally(()=>state.pending.delete(key));state.pending.set(key,p);return p; }
-  function panelMessage(panel,message){panel.replaceChildren(empty(message));}
-  function section(title,note='') { const n=el('div','section-head');n.append(el('h2','',title),el('span','',note));return n; }
-  async function loadOverview() {
-    const epoch=state.epoch;
-    const root=$('#panel-overview');root.replaceChildren((function(){const n=el('div','skeleton');for(let i=0;i<4;i++)n.append(el('i'));return n;})());
+  const expired = () => showLogin('You were signed out. Sign in again.');
+  function enter(session) {
+    csrf = session.csrf; signedIn = true; pay.connect(csrf, {phone: true, onExpired: expired});
+    $('#login').hidden = true; $('#login-message').textContent = ''; $('#app').hidden = $('#tabs').hidden = $('#top-actions').hidden = false; open();
+  }
+  async function api(path, method = 'GET') {
+    let r;
+    try { r = await fetch(path, {method, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(WAIT), headers: method === 'GET' ? {Accept: 'application/json'} : {Accept: 'application/json', 'X-CSRF-Token': csrf}}); }
+    catch { throw new Error('No connection. Check your internet and try again.'); }
+    if (r.status === 401) { const was = signedIn; showLogin(was ? 'You were signed out. Sign in again.' : ''); throw new Error(''); }
+    if (!r.ok) throw new Error('This could not be loaded. Try again.');
+    return r.json();
+  }
+
+  // ---------------------------------------------------------------- navigation: the phone's own Back works too
+
+  function open() {
+    const [name, arg] = here, fresh = document.createElement('div'); leave(); $('#view').append(fresh); $('#main').scrollTop = 0;
+    const own = ['review', 'cash', 'customer'].includes(name); // these draw their own title and Back
+    $('#page-head').hidden = own; $('#page-title').textContent = TITLES[name] || ''; $('#page-back').hidden = !MORE.some(m => m[0] === name);
+    document.querySelectorAll('#tabs [data-tab]').forEach(b => { if (b.dataset.tab === (TABS[name] || 'more')) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    ({home: () => pay.home(fresh, go), payments: () => pay.payments(fresh, go), review: () => pay.review(fresh, go, arg, back), cash: () => pay.cash(fresh, go, arg, back),
+      customers: () => pay.customers(fresh, go), customer: () => pay.customer(fresh, go, arg, back), more: () => more(fresh)}[name] || (() => list(fresh, name)))();
+  }
+  function go(name, arg) { trail.push(here); history.pushState(null, ''); here = [name, arg]; open(); }
+  const back = () => history.back();
+  addEventListener('popstate', () => { if (!signedIn) return; here = trail.pop() || ['home']; if ($('#privacy-cover').hidden) open(); });
+
+  // ---------------------------------------------------------------- read-only lists
+
+  const MORE = [['plans', 'Subscriptions', 'Active, trial and ended plans'], ['orders', 'Orders', 'Plans customers asked for'], ['history', 'Payment history', 'Received and refunded money'], ['numbers', 'Growth and usage', 'Growth, trials, renewals and usage'],
+    ['support', 'Support', 'What customers wrote'], ['early', 'Early Access', 'Registrations'], ['archive', 'Archive', 'Records put away']];
+  function more(root) {
+    const {el, box, button} = pay.kit, rows = box('ap-list'), note = el('p', 'ap-problem');
+    MORE.forEach(([name, title, text]) => { const b = el('button', 'ap-row'); b.type = 'button'; b.append(box('', el('strong', '', title), el('span', 'ap-muted', text)), pay.kit.icon('next')); b.onclick = () => go(name); rows.append(b); });
+    root.classList.add('ap'); root.append(rows, button(window.isSecureContext && window.PublicKeyCredential ? `Set up ${pay.unlock} on this device` : 'Set up payment approvals', '', async () => pay.setupDevice(), note, 'face'), button('Sign out', 'danger', signOut, note), note,
+      el('p', 'ap-muted', 'Payment QR, refunds, plan changes and other advanced settings are on the Owner page on your computer.'));
+  }
+  async function signOut() { await api('/api/owner/mobile/logout', 'POST'); showLogin('Signed out.'); }
+
+  const LISTS = {
+    activity: ['/api/owner/mobile/activity', d => d.entries, (x, k) => [k.actionName(x.action), k.when(x.at)], 'Nothing has happened yet.'],
+    plans: ['/api/owner/mobile/installations', d => d.installations, (x, k) => [x.plan, `${x.type_label || ''}${x.platform ? ' · ' + x.platform : ''}`, AvaraTime.describe({...x, state: x.status}).text, x.status], 'No subscriptions yet.'],
+    orders: ['/api/owner/mobile/orders', d => d.orders, (x, k) => [x.plan, k.when(x.created), '', x.status], 'No orders yet.'],
+    support: ['/api/owner/mobile/feedback', d => d.feedback, x => [x.name, x.body, '', x.status], 'No messages yet.'],
+    archive: ['/api/owner/mobile/archive', d => d.archives, (x, k) => [String(x.type || 'record').replaceAll('_', ' '), k.when(x.archived_at)], 'The archive is empty.'],
+    early: ['/api/owner/mobile/early-access', d => d.registrations, (x, k) => [x.email, `${x.preferred_plan || 'No plan chosen'} · ${k.when(x.created_at)}`, '', x.status], 'No registrations yet.', true],
+    history: ['/api/owner/mobile/payments?limit=25', d => d.events, (x, k) => [(x.event_type === 'refund' ? '− ' : '') + k.money(x.amount_paise), k.when(x.occurred_at), '', x.event_type === 'refund' ? 'Refund' : 'Received'], 'No payments yet.', true]
+  };
+  const good = state => ['active', 'approved', 'Received'].includes(state) ? 'good' : ['pending', 'new'].includes(state) ? 'wait' : '';
+
+  function list(root, name, page = 1) {
+    const k = pay.kit; if (name === 'numbers') return numbers(root);
+    const [path, pick, line, none, paged] = LISTS[name];
+    return k.show(root, () => api(path + (paged ? `${path.includes('?') ? '&' : '?'}page=${page}` : '')), d => {
+      const rows = (pick(d) || []).map(x => { const [title, text, extra, state] = line(x, k), n = k.box('ap-row', k.box('', k.el('strong', '', title || '—'), text ? k.el('span', 'ap-muted', text) : null, extra ? k.el('span', 'ap-muted', extra) : null)); if (state) n.append(k.chip(state[0].toUpperCase() + state.slice(1), good(state))); return n; });
+      root.replaceChildren(k.box('ap-list', ...(rows.length ? rows : [k.empty(none)])));
+      const pages = paged && d.total ? Math.ceil(d.total / (d.per_page || 25)) : 1;
+      if (pages > 1) { const older = k.button('Older', '', () => list(root, name, page + 1)), newer = k.button('Newer', '', () => list(root, name, page - 1)); older.disabled = page >= pages; newer.disabled = page <= 1; root.append(k.box('ap-pager', newer, k.el('span', 'ap-muted', `${page} of ${pages}`), older)); }
+    }, !paged);
+  }
+  function numbers(root, days = 30) {
+    const k = pay.kit;
+    return k.show(root, () => api('/api/owner/mobile/overview?days=' + days), d => {
+      const m = d.metrics || {}, bar = k.box('ap-tabs'), joined = (d.growth || []).reduce((n, x) => n + x.count, 0), facts = rows => k.box('ap-card', ...rows.map(([a, b]) => k.fact(a, b ?? '—')));
+      [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']].forEach(([n, text]) => { const b = k.el('button', '', text); b.type = 'button'; b.setAttribute('aria-pressed', String(n === days)); b.onclick = () => numbers(root, n); bar.append(b); });
+      root.replaceChildren(bar, facts([['New customers', joined], ['All accounts', m.accounts], ['Active plans', m.active], ['On AVARA Free', m.free], ['On trial', m.trials], ['Computers used in 30 days', m.installations], ['Renewals in 30 days', m.renewals_30d], ['Feedback to read', m.pending_reviews]]),
+        k.el('h3', '', 'Features used'), d.usage?.features?.length ? facts(d.usage.features.map(f => [f.feature.replaceAll('_', ' '), f.count])) : k.empty('No usage recorded in this period.'));
+    });
+  }
+
+  // ---------------------------------------------------------------- sign-in, and hiding the screen when the app is left
+
+  document.querySelectorAll('#tabs [data-tab]').forEach(b => b.addEventListener('click', () => { if (here[0] === b.dataset.tab) open(); else go(b.dataset.tab); }));
+  $('#page-back').addEventListener('click', back);
+  $('#bell').addEventListener('click', () => go('payments'));
+  $('#gear').addEventListener('click', () => { if (here[0] !== 'more') go('more'); });
+  addEventListener('avara-waiting', e => { $('#bell').classList.toggle('on', e.detail > 0); $('#bell').setAttribute('aria-label', e.detail ? `${e.detail} payments waiting` : 'No payments waiting'); });
+  if (pay) $('#face-login').append(pay.signInButton('mobile', enter, $('#login-message')));
+  $('#login-form').addEventListener('submit', async e => {
+    e.preventDefault(); const field = $('#owner-key'), send = $('#login-form button'), key = field.value.trim(); field.value = ''; send.disabled = true; $('#login-message').textContent = 'Signing in…';
     try {
-      const period=Number($('#mobile-period').value||30);const data=await api('/api/owner/mobile/overview?days='+period); $('#synthetic-banner').hidden=data.environment!=='synthetic'; const m=data.metrics||{};
-      if(epoch!==state.epoch||state.panel!=='overview')return;
-      root.replaceChildren();const grid=el('div','stats');[
-        stat('Customer accounts',m.accounts??'Unavailable','Registered account records (classification pending)'),
-        stat('Active entitlements',m.active??'Unavailable','Server-reported active plans'),
-        stat('AVARA Free',m.free??'Unavailable','Active free entitlements'),
-        stat('Trials',m.trials??'Unavailable','Active trial entitlements'),
-        stat('Installations',m.installations??'Unavailable','Seen in the last 30 days'),
-        stat('Feature usage',data.usage?.available?data.usage.total:'Unavailable',data.usage?.available?'Recorded feature events only':'Usage source unavailable'),
-        stat('Renewals due',m.renewals_30d??'Unavailable','Next 30 days'),
-        stat('Pending feedback',m.pending_reviews??'Unavailable','Customer review queue'),
-        stat('AVARA Pay to review',m.pay_waiting??'Unavailable','Check the bank, then decide here'),
-        stat('Orders awaiting review',m.pending_orders??'Unavailable','Pending order records'),
-        stat('Paying customers',data.payments?.paying_customers??'Unavailable','External accounts · verified receipts'),stat('Verified receipts',data.payments?.verified_receipts??'Unavailable','Verified payment evidence only'),stat('Gross receipts',data.payments?.verified_receipt_paise==null?'Unavailable':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(data.payments.verified_receipt_paise/100),'Verified receipts only'),stat('Verified refunds',data.payments?.verified_refunds??'Unavailable','Verified refund events only'),stat('Refund amount',data.payments?.verified_refund_paise==null?'Unavailable':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(data.payments.verified_refund_paise/100),'Verified refund events only')
-      ].forEach(x=>grid.append(x));root.append(grid);
-      root.append(section('Customer growth',`New account events · last ${period} days`));root.append(growthChart(data.growth||[]));
-      root.append(section('Payments','Verified source records only'));
-      root.append(empty(data.payments?.net_verified_paise==null?'Verified receipt evidence is unavailable. Amounts are not inferred from plan prices.':`Net verified receipts: ${new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(data.payments.net_verified_paise/100)} · ${data.payments.verified_receipts} receipts · ${data.payments.verified_refunds} refunds`));
-      root.append(section('Usage by feature',data.usage?.available?'Recorded events only':'Unavailable'));if(data.usage?.available&&data.usage.features?.length){data.usage.features.forEach(x=>root.append(card(x.feature.replaceAll('_',' '),[`${x.count} events in the selected period`],'Recorded usage')))}else root.append(empty('No approved usage event source is configured.'));
-      root.append(section('Recent activity','Latest 6 entries'));
-      const entries=Array.isArray(data.activity)?data.activity:[];if(!entries.length)root.append(empty('No recent activity.'));
-      entries.forEach(x=>root.append(card(humanAction(x.action),[date(x.at)])));
-      if((m.pay_waiting||0)>0){const b=el('button','primary',`Review ${m.pay_waiting} waiting payment${m.pay_waiting>1?'s':''}`);b.type='button';b.addEventListener('click',()=>{openPanel('more');loadPayReview();});root.prepend(b);}
-      if((m.pending_orders||0)>0)root.prepend(el('div','message status-warn',`${m.pending_orders} order record(s) are awaiting Owner review.`));
-    } catch(e) { if(epoch===state.epoch&&state.panel==='overview')panelMessage(root,e.message); }
-  }
-  function date(t){const n=Number(t);return n?new Date(n*1000).toLocaleString(): 'Time unavailable';}
-  function growthChart(points){if(!points.length)return empty('No customer creation events are available for this period.');const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 360 132');svg.setAttribute('class','mobile-chart');svg.setAttribute('role','img');svg.setAttribute('aria-label','New customer accounts by day');const max=Math.max(1,...points.map(x=>x.count)),path=document.createElementNS(svg.namespaceURI,'path');const coords=points.map((x,i)=>[12+(points.length<2?168:i*336/(points.length-1)),112-x.count/max*90]);path.setAttribute('d',coords.map((p,i)=>(i?'L':'M')+p[0]+' '+p[1]).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke','#9bd7a9');path.setAttribute('stroke-width','2.5');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);return svg;}
-  function humanAction(a){return ({account_created:'Created a customer account',app_account_created:'Created an AVARA account',app_signed_in:'Signed in to the AVARA app',owner_login:'Signed in to Owner',owner_mobile_login:'Started a read-only mobile session',owner_mobile_logout:'Ended a read-only mobile session',owner_record_archived:'Archived a financial record',owner_record_restored:'Restored an archived record'})[a]||String(a||'Activity').replaceAll('_',' ').replace(/^./,x=>x.toUpperCase());}
-  async function loadInstallations(query='') {
-    const epoch=state.epoch,ticket=++state.installTicket;
-    const root=$('#install-results');root.replaceChildren(el('div','skeleton'));const q=query.trim().toLowerCase();
-    try { const data=await api('/api/owner/mobile/installations'); if(epoch!==state.epoch||ticket!==state.installTicket||state.panel!=='installations')return; const all=Array.isArray(data.installations)?data.installations:[],rows=q?all.filter(x=>`${x.plan||''} ${x.status||''} ${x.type_label||''} ${x.platform||''}`.toLowerCase().includes(q)):all;root.replaceChildren(section('Subscriptions & installations',`${rows.length} shown · read-only`));if(!rows.length){root.append(empty('No matching installation or plan records.'));return;}
-      AvaraTime.sync(data.server_time);rows.forEach(x=>{const c=card(x.plan||'Plan',[`${x.type_label||'Type unavailable'} · ${x.platform||'Platform unavailable'}`,`Last seen ${date(x.last_seen)}`,x.expires_at?`Ends ${AvaraTime.date(x.expires_at)}`:''],x.status||'Plan'),tag=c.querySelector('.tag');c.insertBefore(AvaraTime.countdown({...x,state:x.status},{onState:s=>{tag.textContent=s}}),tag);root.append(c);});
-    }catch(e){if(epoch===state.epoch&&ticket===state.installTicket&&state.panel==='installations')panelMessage(root,e.message);}
-  }
-  let searchTimer=0;
-  async function loadCustomers(query='',page=state.customerPage) {
-    const epoch=state.epoch,ticket=++state.customerTicket;
-    state.customerPage=page;
-    const root=$('#customer-results');root.replaceChildren(el('div','skeleton'));const q=query.trim();
-    try {const data=await api('/api/owner/mobile/customers/search','POST',{page,q});if(epoch!==state.epoch||ticket!==state.customerTicket||state.panel!=='customers')return;
-      const rows=Array.isArray(data.customers)?data.customers:[];root.replaceChildren(section('Customer directory',`${data.total??rows.length} accounts · page ${data.page||1}`));
-      if(!rows.length){root.append(empty(q?'No matching accounts.':'No customer accounts are available.'));return;}
-      rows.forEach(x=>root.append(card(x.name||'Customer',[x.email||'Email hidden',`${x.entitlements||0} entitlement records`],'Account')));
-      const pager=el('div','pager');const prev=el('button','quiet','Previous'),next=el('button','quiet','Next');prev.type=next.type='button';prev.disabled=page<=1;next.disabled=page*data.per_page>=data.total;prev.addEventListener('click',()=>loadCustomers(query,page-1));next.addEventListener('click',()=>loadCustomers(query,page+1));pager.append(prev,el('span','fine',`Page ${page} of ${Math.max(1,Math.ceil(data.total/data.per_page))}`),next);root.append(pager);
-      root.append(el('p','fine','Read-only account directory. Customer email addresses are masked in the mobile view.'));
-    }catch(e){if(epoch===state.epoch&&ticket===state.customerTicket&&state.panel==='customers')panelMessage(root,e.message);}
-  }
-  let orderTicket=0;
-  async function loadOrders(query='') {const epoch=state.epoch,ticket=++orderTicket,root=$('#order-results');root.replaceChildren(el('div','skeleton'));try{const q=query.trim().toLowerCase(),d=await api('/api/owner/mobile/orders');if(epoch!==state.epoch||ticket!==orderTicket||state.panel!=='orders')return;const all=Array.isArray(d.orders)?d.orders:[],rows=q?all.filter(x=>`${x.plan||''} ${x.status||''}`.toLowerCase().includes(q)):all;root.replaceChildren(section('Recent orders',`${rows.length} records · read-only`));if(!rows.length){root.append(empty('No matching order records.'));return;}rows.forEach(x=>root.append(card(x.plan||'Plan unavailable',[x.status||'Status unavailable',x.created?date(x.created):'Date unavailable'],'Order')))}catch(e){if(epoch===state.epoch&&ticket===orderTicket&&state.panel==='orders')panelMessage(root,e.message)}}
-  async function loadActivity(){const epoch=state.epoch,root=$('#activity-results');root.replaceChildren(el('div','skeleton'));try{const d=await api('/api/owner/mobile/activity');if(epoch!==state.epoch||state.panel!=='activity')return;const rows=Array.isArray(d.entries)?d.entries:[];root.replaceChildren(section('Audit activity',`${rows.length} recent records`));if(!rows.length)root.append(empty('No audit events are available.'));rows.forEach(x=>root.append(card(x.action||'Activity',[date(x.at)])))}catch(e){if(epoch===state.epoch&&state.panel==='activity')panelMessage(root,e.message)}}
-  function moreBack(root){const b=el('button','quiet','← More sections');b.type='button';b.addEventListener('click',()=>{root.hidden=true;$('#more-menu').hidden=false;state.tool='';$('#page-title').textContent='More';$('#page-subtitle').textContent='Payment review and read-only Owner tools'});return b;}
-  async function loadArchive(){const root=$('#tool-results'),epoch=state.epoch;$('#more-menu').hidden=true;root.hidden=false;root.replaceChildren(el('div','skeleton'));$('#page-title').textContent='Archive';$('#page-subtitle').textContent='Read-only archived financial history · record details remain protected';try{const d=await api('/api/owner/mobile/archive');if(epoch!==state.epoch||state.panel!=='more'||state.tool!=='archive')return;const rows=Array.isArray(d.archives)?d.archives:[];root.replaceChildren(moreBack(root),section('Archived records',`${rows.length} shown · read-only`));if(!rows.length){root.append(empty('No archived records are available.'));return;}rows.forEach(x=>root.append(card(x.type||'Archived record',[x.archived_at?date(x.archived_at):'Time unavailable'],'Protected history')));}catch(e){if(epoch===state.epoch&&state.panel==='more'){panelMessage(root,e.message);root.prepend(moreBack(root))}}}
-  async function loadMobileEarlyAccess(){const root=$('#tool-results'),epoch=state.epoch;$('#more-menu').hidden=true;root.hidden=false;root.replaceChildren(el('div','skeleton'));$('#page-title').textContent='Early Access';$('#page-subtitle').textContent='Read-only registrations · contact details masked';try{const d=await api('/api/owner/mobile/early-access');if(epoch!==state.epoch||state.panel!=='more'||state.tool!=='early')return;const rows=Array.isArray(d.registrations)?d.registrations:[];root.replaceChildren(moreBack(root),section('Registrations',`${d.total??rows.length} total · ${rows.length} on this page`));if(!rows.length){root.append(empty('No Early Access registrations are available.'));return;}rows.forEach(x=>root.append(card(x.preferred_plan||'Plan unavailable',[x.email||'Contact hidden',x.program_version||'Program unavailable',x.status||'Status unavailable',x.created_at?date(x.created_at):'Time unavailable'],'Registration')))}catch(e){if(epoch===state.epoch&&state.panel==='more'){panelMessage(root,e.message);root.prepend(moreBack(root))}}}
-  async function loadMobilePayments(filter=''){const root=$('#tool-results'),epoch=state.epoch;state.tool='payments';$('#more-menu').hidden=true;root.hidden=false;root.replaceChildren(el('div','skeleton'));$('#page-title').textContent='Payments';$('#page-subtitle').textContent='Verified external-account receipt and refund summaries · read-only';try{const controls=el('div','payment-filters'),select=el('select'),rows=el('div','payment-results');[['','All events'],['receipt','Receipts'],['refund','Refunds']].forEach(([v,label])=>{const o=el('option','',label);o.value=v;select.append(o)});select.value=filter;select.setAttribute('aria-label','Filter payment events');controls.append(select);const load=async page=>{const query=new URLSearchParams({page:String(page),limit:'25'});if(select.value)query.set('event_type',select.value);const d=await api('/api/owner/mobile/payments?'+query.toString());if(epoch!==state.epoch||state.panel!=='more'||state.tool!=='payments')return;rows.replaceChildren();root.replaceChildren(moreBack(root),controls,section('Verified payment events',d.total+' records · page '+page),rows);const values=Array.isArray(d.events)?d.events:[];if(!values.length)rows.append(empty('No verified receipt or refund records are available.'));values.forEach(x=>rows.append(card(x.event_type==='refund'?'Verified refund':'Verified receipt',[new Intl.NumberFormat('en-IN',{style:'currency',currency:x.currency||'INR',maximumFractionDigits:0}).format(x.amount_paise/100),date(x.occurred_at),x.source_type.replaceAll('_',' ')],'Verified · identity and evidence hidden')));const pager=el('div','pager'),prev=el('button','quiet','Previous'),next=el('button','quiet','Next');prev.disabled=page<=1;next.disabled=page*d.per_page>=d.total;prev.onclick=()=>load(page-1);next.onclick=()=>load(page+1);pager.append(prev,el('span','fine','Page '+page+' of '+Math.max(1,Math.ceil(d.total/d.per_page))),next);rows.append(pager)};select.addEventListener('change',()=>load(1));await load(1)}catch(e){if(epoch===state.epoch&&state.panel==='more'){panelMessage(root,e.message);root.prepend(moreBack(root))}}}
-  async function loadPayReview(){const root=$('#tool-results');state.tool='review';$('#more-menu').hidden=true;root.hidden=false;$('#page-title').textContent='Review payments';$('#page-subtitle').textContent='Check the bank first. A screenshot is not proof.';const box=el('div');root.replaceChildren(moreBack(root),box);await window.AvaraPay.render(box,state.csrf,{phone:true,onExpired:()=>showLogin('Your Owner session expired. Sign in again.')});}
-  function showMoreMenu(){const menu=$('#more-menu'),out=$('#tool-results');out.hidden=true;menu.hidden=false;menu.replaceChildren();[['review','✓','Review payments'],['plans','▣','Plans'],['archive','▤','Archive'],['payments','₹','Payments'],['early','↗','Early Access'],['support','?','Support'],['usage','◷','Usage'],['internal','◎','Internal accounts'],['settings','⚙','Settings']].forEach(([id,icon,title])=>{const b=el('button','tool-button');b.type='button';b.append(el('span','',icon),document.createTextNode(title));b.addEventListener('click',()=>{if(id==='plans')return openPanel('installations');state.tool=id;if(id==='review')return loadPayReview();if(id==='archive')return loadArchive();if(id==='early')return loadMobileEarlyAccess();if(id==='payments')return loadMobilePayments();menu.hidden=true;out.hidden=false;$('#page-title').textContent=title;$('#page-subtitle').textContent='Read-only business information';const availability={support:'Customer feedback is answered on the desktop Owner page.',usage:'Usage by feature is on the Overview page.',internal:'Founder and test accounts are listed on the desktop Owner page only.',settings:'Settings are on the desktop Owner page only.'};panelMessage(out,availability[id]||'This read-only section is unavailable.');out.prepend(moreBack(out));});menu.append(b);});}
-  function openPanel(name){state.epoch++;state.panel=name;state.tool='';document.querySelectorAll('#tabs [data-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===name)));document.querySelectorAll('[data-panel]').forEach(p=>{const active=p.dataset.panel===name;p.hidden=!active;p.classList.toggle('active',active);if(!active)wipe(p);});$('#page-title').textContent=labels[name]||'Overview';$('#page-subtitle').textContent=name==='overview'?'Server reported data · read-only':name==='more'?'Payment review and read-only Owner tools':'Server-authorized, online-only data';if(name==='overview')loadOverview();if(name==='customers')loadCustomers($('#customer-search').value);if(name==='orders')loadOrders($('#order-search').value);if(name==='installations')loadInstallations($('#install-search').value);if(name==='activity')loadActivity();if(name==='more')showMoreMenu();}
-  document.querySelectorAll('#tabs [data-tab]').forEach((b,i,arr)=>{b.addEventListener('click',()=>openPanel(b.dataset.tab));b.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight'].includes(e.key))return;e.preventDefault();arr[(i+(e.key==='ArrowRight'?1:-1)+arr.length)%arr.length].focus();});});
-  $('#refresh').addEventListener('click',()=>openPanel(state.panel));
-  $('#mobile-period').addEventListener('change',()=>{if(state.panel==='overview')loadOverview()});
-  $('#customer-search').addEventListener('input',()=>{state.customerPage=1;clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadCustomers($('#customer-search').value,1),350);});
-  $('#order-search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadOrders($('#order-search').value),350);});
-  $('#install-search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadInstallations($('#install-search').value),350);});
-  $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const field=$('#owner-key'),button=e.submitter;button.disabled=true;$('#login-message').textContent='Signing in…';const key=field.value;field.value='';try{const r=await fetch('/api/owner/mobile/login',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({key})});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.detail||`Sign-in failed (${r.status}).`);state.csrf=d.csrf||'';showDashboard({actor:'owner:mobile',csrf:state.csrf});}catch(err){$('#login-message').textContent=err.message;field.value='';field.focus();}finally{button.disabled=false;}});
-  $('#signout').addEventListener('click',async()=>{const b=$('#signout');b.disabled=true;try{await api('/api/owner/mobile/logout','POST',{});showLogin('Signed out. The server session was revoked.');}catch(e){$('#notice').textContent=e.message;}finally{b.disabled=false;}});
-  $('#resume').addEventListener('click',async()=>{const cover=$('#privacy-cover');try{const session=await api('/api/owner/mobile/session');cover.hidden=true;$('#dashboard').hidden=false;$('#tabs').hidden=false;showDashboard(session);}catch(e){cover.hidden=true;showLogin(e.message);}});
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&!$('#dashboard').hidden){state.pageHidden=true;$('#dashboard').hidden=true;$('#tabs').hidden=true;$('#privacy-cover').hidden=false;wipeAll();state.pending.clear();}});
-  if('serviceWorker'in navigator)addEventListener('load',()=>navigator.serviceWorker.register('/owner/app/sw.js',{scope:'/owner/app/'}).catch(()=>{}),{once:true});
-  api('/api/owner/mobile/session').then(showDashboard).catch(()=>showLogin());
+      const r = await fetch('/api/owner/mobile/login', {method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(WAIT), headers: {'Content-Type': 'application/json', Accept: 'application/json'}, body: JSON.stringify({key})}), d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : 'Check the key and try again.'); enter(d);
+    } catch (err) { $('#login-message').textContent = err instanceof TypeError || err.name === 'TimeoutError' ? 'No connection. Check your internet and try again.' : err.message; } finally { send.disabled = false; }
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && signedIn && !pay.busy()) { leave(); $('#app').hidden = $('#tabs').hidden = $('#top-actions').hidden = true; $('#privacy-cover').hidden = false; $('#resume-message').textContent = ''; } });
+  $('#resume').addEventListener('click', async () => { try { const session = await api('/api/owner/mobile/session'); $('#privacy-cover').hidden = true; enter(session); } catch (e) { $('#resume-message').textContent = e.message; } });
+  if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/owner/app/sw.js', {scope: '/owner/app/'}).catch(() => {}), {once: true});
+  if (pay) api('/api/owner/mobile/session').then(enter).catch(e => showLogin(e.message)); else showLogin('No connection. Open the app again when you are online.');
 })();

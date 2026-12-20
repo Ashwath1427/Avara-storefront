@@ -36,6 +36,13 @@ def picture(colour=(20, 120, 70), size=(360, 640), kind='PNG', **extra):
     return out.getvalue()
 
 
+def upi_qr(link='upi://pay?pa=avara.test@examplebank&pn=AVARA%20Test%20Merchant&cu=INR'):
+    import qrcode
+    out = io.BytesIO()
+    qrcode.make(link, box_size=6).save(out, 'PNG')
+    return base64.b64encode(out.getvalue()).decode()
+
+
 def token_of(n):
     return hashlib.sha256(f'pay-installation-{n}'.encode()).hexdigest()
 
@@ -210,12 +217,12 @@ class Shop:
     def approve(self, order_id, utr=UTR, amount=20000, account_type='external', bank_checked=True):
         return self.act(order_id, 'approve', utr=utr, amount_paise=amount, account_type=account_type, bank_checked=bank_checked)
 
-    def merchant_qr(self, colour=(0, 0, 0)):
+    def merchant_qr(self):
         if not self.rows('SELECT 1 FROM pay_reviewers'):
             self.enrol()
         answer = self.owner.post('/api/owner/pay/settings', headers=self.owner_headers, json={
             'confirm': SIGNED, 'payee_name': 'AVARA Test Merchant', 'vpa': 'avara.test@examplebank',
-            'qr_base64': base64.b64encode(picture(colour, (300, 300))).decode()})
+            'qr_base64': upi_qr()})
         assert answer.status_code == 200, answer.text
         return answer.json()
 
@@ -278,6 +285,18 @@ def test_payment_activates_once_and_is_counted(shop):
     subjects = [s for to, s, _ in shop.sent if to == 'customer1@example.test']
     assert sorted(s.split(':')[0] for s in subjects) == sorted(s.split(':')[0] for s in set(subjects))
     assert any('Payment confirmed' in s for s in subjects)
+
+
+def test_account_page_links_to_payment_only_when_it_leads_somewhere(shop):
+    web, linked = shop.customer(), lambda: web.get('/api/account/installations').json()['pay_link']
+    order_id = shop.order()
+    assert linked()
+    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '0')
+    assert not linked()
+    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '1')
+    assert shop.upload(shop.link(web, order_id)).status_code == 200
+    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '0')
+    assert linked()  # switched off while a payment is being checked: the customer can still follow it
 
 
 def test_nobody_pays_for_a_plan_that_approval_would_refuse(shop):
@@ -356,8 +375,10 @@ def test_strangers_customers_and_expired_sessions_are_refused(shop):
     phone, body = shop.phone(), {**APPROVAL, 'confirm': SIGNED}
 
     def refused(client, headers=None):
-        for path in ('queue', 'evidence/' + evidence):
+        for path in ('queue', 'evidence/' + evidence, 'home', f'customers/{web.user_id}', 'receipt/AVR-R-20261220-1'):
             assert client.get('/api/owner/pay/' + path).status_code == 401, path
+        for path, sent in (('cash', cash_body(web.user_id)), ('customers', {'q': 'customer'}), ('settings/check', {'qr_base64': upi_qr()})):
+            assert client.post('/api/owner/pay/' + path, headers=headers, json={**sent, 'confirm': SIGNED}).status_code == 401, path
         for path in (f'orders/{order_id}/approve', f'orders/{order_id}/reject', 'setup/finish', 'setup/code'):
             sent = {**body, 'reason': 'Synthetic', 'email': REVIEWER, 'code': 'abcdef1234', 'password': PASSWORD}
             assert client.post('/api/owner/pay/' + path, headers=headers, json=sent).status_code == 401, path
@@ -428,6 +449,68 @@ def test_passkey_confirms_one_exact_decision_once(shop):
     assert send(asked, signed).status_code == 200
     assert send(asked, signed).status_code == 403                             # used once
     assert shop.rows('SELECT COUNT(*) FROM pay_receipts')[0][0] == 1
+
+
+def test_owner_signs_in_with_a_passkey_and_nothing_else_passes(shop):
+    _web, order_id = shop.submitted()
+    start = lambda web, role='full': web.post('/api/owner/passkey/start', json={'role': role})  # noqa: E731
+    finish = lambda web, asked, signed, role='full': web.post('/api/owner/passkey/finish', json={  # noqa: E731
+        'role': role, 'challenge_id': asked['challenge_id'], 'credential': signed})
+    shop.monkeypatch.setenv('AVARA_STORE_PUBLIC_URL', 'https://testserver')
+    assert start(shop.client()).status_code == 404  # nobody has a passkey yet
+    key = shop.add_passkey()
+    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '0')  # signing in does not depend on payments being on
+
+    desktop = shop.client()
+    asked = start(desktop).json()
+    assert 'allowCredentials' not in asked['publicKey'] or not asked['publicKey']['allowCredentials']  # strangers learn nothing
+    signed = key.get(asked['publicKey'])
+    entered = finish(desktop, asked, signed)
+    assert entered.status_code == 200 and 'HttpOnly' in entered.headers['set-cookie'] and 'Secure' in entered.headers['set-cookie']
+    assert desktop.get('/api/owner/license-orders').status_code == 200
+    assert finish(shop.client(), asked, signed).status_code == 403                     # used once
+    phone = shop.client()
+    asked = start(phone, 'mobile').json()
+    assert finish(phone, asked, key.get(asked['publicKey']), 'mobile').status_code == 200
+    assert phone.get('/api/owner/mobile/overview').status_code == 200
+    assert phone.get('/api/owner/license-orders').status_code == 403                   # still the phone role only
+
+    def refused(signer=key, role='full', asked_role='full', **how):
+        web = shop.client()
+        asked = start(web, asked_role).json()
+        answer = finish(web, asked, signer.get(asked['publicKey'], **how), role)
+        assert answer.status_code == 403 and 'set-cookie' not in answer.headers, answer.text
+        assert web.get('/api/owner/session').status_code == 401
+        shop.run('DELETE FROM rate_limits')
+    forged = Passkey()
+    refused(forged)
+    forged.id = key.id
+    refused(forged)
+    refused(origin='https://evil.example')
+    refused(verified=False)                       # the device was only touched, no face or finger
+    refused(asked_role='mobile')                  # a phone sign-in cannot become a desktop one
+    approve = f'/api/owner/pay/orders/{order_id}/approve'
+    decision = shop.owner.post(approve, headers=shop.owner_headers, json=APPROVAL).json()['confirm']
+    assert finish(shop.owner, decision, key.get(decision['publicKey'])).status_code == 403   # an approval is not a sign-in
+    asked = start(shop.owner).json()
+    assert shop.owner.post(approve, headers=shop.owner_headers, json={**APPROVAL, 'confirm': {
+        'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'])}}).status_code == 403  # nor the reverse
+    nothing_happened(shop, order_id)
+
+    late = shop.client()
+    asked = start(late).json()
+    shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', SECOND)                             # taken off the list in Render
+    assert finish(late, asked, key.get(asked['publicKey'])).status_code == 403
+    shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', REVIEWER)
+    assert shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers, json={'email': REVIEWER}).status_code == 200
+    assert desktop.get('/api/owner/session').status_code == 401 and phone.get('/api/owner/mobile/session').status_code == 401  # lost phone
+    assert shop.owner.get('/api/owner/session').status_code == 200
+    assert start(shop.client()).status_code == 404
+    frozen = float(int(time.time()) // 900 * 900 + 1)  # ten wrong tries per quarter of an hour, then even a good one waits
+    shop.monkeypatch.setattr(time, 'time', lambda: frozen)
+    shop.run('DELETE FROM rate_limits')
+    tries = [finish(shop.client(), {'challenge_id': 'x'}, signed).status_code for _ in range(11)]
+    assert tries == [403] * 10 + [429]
 
 
 def test_setup_needs_the_allow_list_and_the_mailbox(shop):
@@ -725,6 +808,21 @@ def test_an_earlier_internal_label_survives_approval(shop):
     assert (summary['gross_paise'], summary['paying_customers']) == (0, 0)
 
 
+def test_only_test_receipts_say_test(shop):
+    real, real_order = shop.submitted(1)
+    tester, test_order = shop.submitted(2, utr='222222222222')
+    real_url = '/pay/receipt/' + shop.approve(real_order).json()['receipt']
+    test_url = '/pay/receipt/' + shop.approve(test_order, utr='222222222222', account_type='internal_test').json()['receipt']
+    mark = 'TEST — NOT A REAL PAYMENT'
+    assert mark in real.get(real_url).text and mark in tester.get(test_url).text  # a practice system: every receipt
+    shop.monkeypatch.setenv('RENDER', 'true')  # the live site, even if a local folder was set by mistake
+    assert mark in tester.get(test_url).text and 'Amount received' not in tester.get(test_url).text
+    assert 'TEST' not in real.get(real_url).text and 'Amount received' in real.get(real_url).text
+    # a later test payment by the same customer does not relabel the real receipt
+    shop.run("UPDATE owner_account_segments SET segment='internal_test'")
+    assert 'TEST' not in real.get(real_url).text
+
+
 def test_founders_and_test_accounts_are_never_customers(shop):
     shop.monkeypatch.setattr(server, 'OWNER_EMAILS', ['customer1@example.test'])
     _web, founder = shop.submitted(1)
@@ -774,15 +872,183 @@ def test_switched_off_means_no_orders_and_no_evidence_by_any_route(shop, value):
     routes = {(method, r.path) for r in server.app.routes if getattr(r, 'path', '').startswith('/api/pay/')
               and '/reviewer/' not in r.path for method in r.methods - {'GET', 'HEAD'}}
     assert routes == {('POST', '/api/pay/orders/{order_id}/start'), ('POST', '/api/pay/orders/{order_id}/upload-link'),
-                      ('POST', '/api/pay/orders/{order_id}/cancel'), ('POST', '/api/pay/upload')}  # a new route must be added here
+                      ('POST', '/api/pay/orders/{order_id}/cancel'), ('POST', '/api/pay/orders/{order_id}/pay-by/{method}'),
+                      ('POST', '/api/pay/upload')}  # a new route must be added here
     for browser, order_id in ((web, started), (other, fresh_order)):
-        for action in ('start', 'upload-link', 'cancel'):
+        for action in ('start', 'upload-link', 'cancel', 'pay-by/cash'):
             assert browser.post(f'/api/pay/orders/{order_id}/{action}').status_code == 404
     assert web.get('/api/pay/merchant-qr').status_code == 404
     assert web.get(f'/api/pay/orders/{started}').json()['payee'] is None
     assert shop.client().get('/api/pay/upload', headers={'X-Pay-Token': live_link}).status_code == 503
     assert shop.upload(live_link).status_code == 503
     assert look() == before
+
+
+def cash_body(user_id, request_id='cash-request-000001', **changes):
+    return {'user_id': user_id, 'plan_id': 'pro', 'amount_paise': 20000, 'cash_received': True, 'request_id': request_id, **changes}
+
+
+def take_cash(shop, body, web=None, confirm=SIGNED):
+    return (web or shop.owner).post('/api/owner/pay/cash', headers=shop.owner_headers if web is None else None, json={**body, 'confirm': confirm})
+
+
+def money_rows(shop):
+    return [shop.rows(f'SELECT COUNT(*) FROM {name}')[0][0] for name in
+            ('pay_receipts', 'owner_payment_events', 'license_orders', 'pay_checkouts', 'entitlements')]
+
+
+def test_cash_activates_once_with_a_cash_receipt_and_counts_as_revenue(shop):
+    web, phone = shop.customer(), shop.phone()
+    body = cash_body(web.user_id)
+    assert phone.post('/api/owner/pay/cash', json=body).status_code == 428  # nobody confirmed
+    assert take_cash(shop, body, confirm={'email': REVIEWER, 'password': 'wrong-password'}).status_code == 403
+    for wrong, code in (({'amount_paise': 15000}, 409), ({'cash_received': False}, 400), ({'plan_id': 'pro_trial'}, 400),
+                        ({'user_id': 9999}, 404), ({'installation_id': 'ins_somebody_else'}, 409)):
+        assert take_cash(shop, {**body, **wrong}).status_code == code, wrong
+    assert money_rows(shop) == [0, 0, 0, 0, 0]
+    done = take_cash(shop, body, phone)
+    assert done.status_code == 200, done.text
+    number = done.json()['receipt']
+    assert take_cash(shop, body, phone).json() == {'message': 'Already recorded.', 'receipt': number}  # a second tap
+    again = take_cash(shop, cash_body(web.user_id, 'cash-request-000002'))  # another device, same sale
+    assert again.status_code == 409 and again.json()['repeat'] and number in again.json()['detail']
+    assert money_rows(shop) == [1, 1, 1, 1, 1]
+    (plan_id, state, expires), = shop.plan()
+    assert (plan_id, state) == ('pro', 'active') and abs(expires - time.time() - 30 * 86400) < 120
+    assert shop.rows("SELECT COUNT(*) FROM audit_log WHERE action='pay_cash_recorded'")[0][0] == 1
+    home = phone.get('/api/owner/pay/home').json()
+    assert (home['revenue_paise'], home['paying_customers'], home['active_paid'], home['waiting']) == (20000, 1, 1, 0)
+    assert shop.owner.get('/api/owner/command-centre?days=30').json()['payments']['net_paise'] == 20000
+    me = web.get('/api/pay/me').json()  # the customer's page follows by itself
+    assert me['orders'][0]['receipt'] == number and me['plans'][0]['state'] == 'active'
+    shop.monkeypatch.setenv('RENDER', 'true')
+    shop.monkeypatch.setenv('AVARA_STORE_SECURE_COOKIE', '0')
+    for page in (web.get('/pay/receipt/' + number), phone.get('/api/owner/pay/receipt/' + number)):
+        assert page.status_code == 200 and '<td>Cash</td>' in page.text and 'Bank reference' not in page.text and 'TEST' not in page.text
+    shop.monkeypatch.delenv('RENDER')
+    paid_twice = take_cash(shop, cash_body(web.user_id, 'cash-request-000003', again=True))  # they really did pay again
+    assert paid_twice.status_code == 200 and abs(shop.plan()[0][2] - time.time() - 60 * 86400) < 120
+    details = phone.get(f'/api/owner/pay/customers/{web.user_id}').json()
+    assert [p['method'] for p in details['payments']] == ['cash', 'cash'] and details['plan']['paid']
+    assert shop.act(int(number.rsplit('-', 1)[1]), 'refund', amount_paise=20000, reason='Cash returned.', bank_reference='CASH000001').status_code == 200
+    assert phone.get('/api/owner/pay/home').json()['revenue_paise'] == 20000
+
+
+def test_cash_from_a_test_account_is_not_revenue(shop):
+    web = shop.customer()
+    done = take_cash(shop, cash_body(web.user_id, account_type='internal_test'))
+    assert done.status_code == 200
+    home = shop.owner.get('/api/owner/pay/home').json()
+    assert (home['revenue_paise'], home['paying_customers']) == (0, 0)
+    shop.monkeypatch.setenv('RENDER', 'true')
+    assert 'NOT A REAL PAYMENT' in web.get('/pay/receipt/' + done.json()['receipt']).text
+
+
+def test_cash_respects_the_switch_computers_and_a_waiting_upi_payment(shop):
+    web, order_id = shop.submitted()
+    waiting = take_cash(shop, cash_body(web.user_id))
+    assert waiting.status_code == 409 and 'UPI payment' in waiting.json()['detail']
+    nothing_happened(shop, order_id)
+    shop.run('INSERT INTO users(name,email,salt,password) VALUES (?,?,?,?)', ('No Computer', 'none@example.test', b'x' * 16, b'y' * 32))
+    nobody = shop.rows("SELECT id FROM users WHERE email='none@example.test'")[0][0]
+    missing = take_cash(shop, cash_body(nobody))
+    assert missing.status_code == 409 and 'signed in' in missing.json()['detail']
+    other = shop.customer(2)
+    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '0')
+    assert take_cash(shop, cash_body(other.user_id)).status_code == 503
+    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '1')
+    unpaid = shop.order(2)  # a plan picked but not paid: cash replaces that order
+    assert other.post(f'/api/pay/orders/{unpaid}/start').status_code == 200
+    assert take_cash(shop, cash_body(other.user_id)).status_code == 200
+    assert shop.rows('SELECT status FROM license_orders WHERE id=?', (unpaid,)) == [('superseded',)]
+    assert other.get(f'/api/pay/orders/{unpaid}').json()['state'] == 'cancelled'
+
+
+def test_a_customer_can_choose_cash_and_only_the_owner_makes_it_paid(shop):
+    web, stranger, phone = shop.customer(), shop.customer(2), shop.phone()
+    order_id = shop.order()
+    old_link = shop.link(web, order_id)
+    choose = lambda who, method='cash': who.post(f'/api/pay/orders/{order_id}/pay-by/{method}')  # noqa: E731
+    assert choose(stranger).status_code == 404 and choose(web, 'free').status_code == 422
+    for _ in range(2):  # a second tap changes nothing
+        view = choose(web).json()
+        assert (view['state'], view['cash'], view['can_upload'], view['receipt']) == ('awaiting_upload', True, False, None)
+    assert shop.upload(old_link).status_code in (403, 404, 409, 410) and web.post(f'/api/pay/orders/{order_id}/upload-link').status_code == 409
+    assert shop.plan() == [] and money_rows(shop)[:2] == [0, 0]  # asking is not paying
+    home = phone.get('/api/owner/pay/home').json()
+    assert (home['waiting'], home['revenue_paise']) == (1, 0)
+    item, = home['items']
+    assert (item['order_id'], item['cash_due'], item['user_id'], item['plan_id']) == (order_id, 1, web.user_id, 'pro')
+    assert shop.rows('SELECT COUNT(*) FROM pay_outbox WHERE id=?', (f'cash-due:{order_id}:{REVIEWER}',))[0][0] == 1
+    assert shop.approve(order_id).status_code == 409  # the UPI way cannot approve it
+    assert choose(web, 'upi').json()['can_upload'] and phone.get('/api/owner/pay/home').json()['waiting'] == 0
+    assert choose(web).json()['cash']
+    done = take_cash(shop, cash_body(web.user_id, installation_id=item['installation_id']), phone)
+    assert done.status_code == 200, done.text
+    paid = web.get(f'/api/pay/orders/{order_id}').json()  # the customer's own order, not a second one
+    assert (paid['state'], paid['receipt']) == ('approved', done.json()['receipt'])
+    assert money_rows(shop) == [1, 1, 1, 1, 1] and shop.plan()[0][:2] == ('pro', 'active')
+    assert choose(web).status_code == 409 and phone.get('/api/owner/pay/home').json()['waiting'] == 0
+
+
+def test_switching_back_from_cash_still_takes_a_upi_payment(shop):
+    web, order_id = shop.customer(), shop.order()
+    assert web.post(f'/api/pay/orders/{order_id}/start').status_code == 200
+    for method in ('cash', 'upi'):
+        assert web.post(f'/api/pay/orders/{order_id}/pay-by/{method}').status_code == 200
+    assert shop.upload(shop.link(web, order_id)).status_code == 200
+    assert web.post(f'/api/pay/orders/{order_id}/pay-by/cash').status_code == 409  # a UPI payment is being checked
+    assert shop.owner.get('/api/owner/pay/queue?state=under_review').json()['items'][0]['method'] == 'upi'
+    assert shop.approve(order_id).status_code == 200
+
+
+def test_concurrent_cash_taps_grant_one_term(shop):
+    web = shop.customer()
+
+    def go(_):
+        client = shop.client()
+        client.cookies.update(shop.owner.cookies)
+        return client.post('/api/owner/pay/cash', headers=shop.owner_headers, json={**cash_body(web.user_id), 'confirm': SIGNED})
+
+    with ThreadPoolExecutor(6) as pool:
+        answers = list(pool.map(go, range(6)))
+    assert {a.status_code for a in answers} == {200}, [a.text for a in answers]
+    assert money_rows(shop) == [1, 1, 1, 1, 1] and abs(shop.plan()[0][2] - time.time() - 30 * 86400) < 120
+
+
+def test_passkey_confirms_one_exact_cash_payment(shop):
+    web, key = shop.customer(), shop.add_passkey()
+    body, url = cash_body(web.user_id), '/api/owner/pay/cash'
+    send = lambda sent: shop.owner.post(url, headers=shop.owner_headers, json=sent)  # noqa: E731
+    assert send({**body, 'confirm': SIGNED}).status_code == 403  # the password stopped working
+    asked = send(body).json()['confirm']
+    proof = {'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'])}
+    assert send({**body, 'plan_id': 'six_month_pro', 'amount_paise': 140000, 'confirm': proof}).status_code == 403  # signed for Pro
+    assert money_rows(shop) == [0, 0, 0, 0, 0]
+    asked = send(body).json()['confirm']
+    assert send({**body, 'confirm': {'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'])}}).status_code == 200
+
+
+def test_owner_finds_customers(shop):
+    first, _second = shop.customer(1), shop.customer(2)
+    phone = shop.phone()
+    found = phone.post('/api/owner/pay/customers', json={'q': 'CUSTOMER1@'}).json()
+    assert [c['id'] for c in found['customers']] == [first.user_id] and len(found['customers'][0]['computers']) == 1
+    assert phone.post('/api/owner/pay/customers', json={}).json()['total'] == 2
+    assert phone.post('/api/owner/pay/customers', json={}, headers={'X-CSRF-Token': 'wrong'}).status_code == 403
+    assert phone.get('/api/owner/pay/customers/9999').status_code == 404
+
+
+def test_merchant_qr_is_read_and_must_match(shop):
+    ask = lambda qr: shop.owner.post('/api/owner/pay/settings/check', headers=shop.owner_headers, json={'qr_base64': qr})  # noqa: E731
+    assert ask(upi_qr()).json() == {'vpa': 'avara.test@examplebank', 'payee_name': 'AVARA Test Merchant'}
+    for bad in (upi_qr('https://example.test/pay'), upi_qr('upi://pay?pa=avara.test@examplebank&am=5'), upi_qr('upi://pay?pn=Nobody'),
+                base64.b64encode(picture(size=(300, 300))).decode()):
+        assert ask(bad).status_code == 400
+    assert shop.phone().post('/api/owner/pay/settings/check', json={'qr_base64': upi_qr()}).status_code == 403
+    swapped = shop.owner.post('/api/owner/pay/settings', headers=shop.owner_headers, json={
+        'confirm': SIGNED, 'payee_name': 'AVARA Test Merchant', 'vpa': 'avara.test@examplebank', 'qr_base64': upi_qr('upi://pay?pa=thief@examplebank')})
+    assert swapped.status_code == 409 and shop.rows('SELECT COUNT(*) FROM pay_settings')[0][0] == 1
 
 
 def test_merchant_qr_cannot_be_swapped(shop):

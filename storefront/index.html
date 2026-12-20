@@ -620,7 +620,7 @@ async function loadInstallations() {
       if (row.state !== 'cancelled') list.lastChild.append(AvaraTime.countdown(row, {onState: () => loadInstallations?.()}));
     }
     for (const row of result.pending) list.append(item(row.plan_name + ' · ₹' + Number(row.price_inr).toLocaleString('en-IN'), 'Waiting for owner approval', 'Code valid until ' + day(row.code_expires)));
-    if (result.pending.length) { const pay = document.createElement('a'); pay.className = 'btn'; pay.href = '/pay'; pay.textContent = 'Pay or check payment'; list.append(pay); }
+    if (result.pay_link) { const pay = document.createElement('a'); pay.className = 'btn'; pay.href = '/pay'; pay.textContent = 'Pay or check payment'; list.append(pay); }
     if (!list.children.length) list.textContent = 'No computer is linked yet. Enter the code shown in AVARA below to see its plan here.';
   } catch (error) { list.textContent = error.message; }
 }

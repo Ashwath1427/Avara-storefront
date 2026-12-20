@@ -316,6 +316,8 @@ def test_mobile_payment_summaries_are_verified_masked_and_read_only(client):
 
 def test_only_the_owner_app_is_served_and_it_is_unlisted(client):
     page = client.get('/owner/app/')
+    for path in ('', 'app.js', 'sw.js'):  # an old saved copy must never outlive an update
+        assert client.get('/owner/app/' + path).headers['cache-control'] == 'no-cache'
     assert page.status_code == 200 and '<title>AVARA Owner</title>' in page.text
     assert 'noindex' in page.headers['x-robots-tag'] and 'name="robots" content="noindex' in page.text
     manifest = client.get('/owner/app/manifest.webmanifest').json()

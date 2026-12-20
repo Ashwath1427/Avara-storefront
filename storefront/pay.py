@@ -24,8 +24,9 @@ import uuid
 import warnings
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from typing import Literal
 from urllib.error import HTTPError
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 import urllib.request
 
 from fastapi import BackgroundTasks, HTTPException, Request, Response
@@ -49,6 +50,7 @@ MAX_CORRECTIONS = 5
 REVIEW_HOURS = 24
 CONFIRM_SECONDS = 180
 MAX_PASSKEYS = 10
+VPA = r'[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,64}'
 OPEN_STATES = ('awaiting_upload', 'correction_requested')
 LOCKED_STATES = ('under_review', 'correction_requested')  # money may have moved: nothing else may decide these
 TABLES = ('pay_reviewers', 'pay_passkeys', 'pay_challenges', 'pay_checkouts', 'pay_upload_tokens', 'pay_evidence',
@@ -262,6 +264,28 @@ def clean_image(raw: bytes, keep_png: bool = False) -> bytes:
 
 # ------------------------------------------------------------------ email outbox
 
+def read_upi_qr(image: bytes) -> dict:
+    """Who a merchant QR really pays. The picture is the only source, so a QR for somebody else cannot be saved by mistake.
+
+    shortcut: only plain upi:// codes are read, not the older bank format; add it if the merchant's bank still prints those.
+    """
+    import zxingcpp
+    from PIL import Image
+    found = zxingcpp.read_barcodes(Image.open(io.BytesIO(image)).convert('L'), formats=zxingcpp.BarcodeFormat.QRCode)
+    texts = {code.text for code in found}
+    if len(texts) != 1:
+        raise HTTPException(400, 'That picture shows more than one QR code. Crop it to your merchant QR.' if texts else
+                            'No QR code was found in that picture. Choose a clear picture that shows only your QR.')
+    link = urlsplit(texts.pop().strip())
+    values = {k.lower(): v[0].strip() for k, v in parse_qs(link.query).items()}
+    vpa = values.get('pa', '')
+    if link.scheme.lower() != 'upi' or not re.fullmatch(VPA, vpa):
+        raise HTTPException(400, 'That QR is not a UPI payment QR. Download the QR from your bank or UPI business app.')
+    if values.get('am'):
+        raise HTTPException(400, 'That QR has a fixed amount in it. Use the QR that lets the customer enter the amount.')
+    return {'vpa': vpa, 'payee_name': values.get('pn', '')[:80]}
+
+
 def enqueue(con, key: str, user_id, to_email: str, kind: str, subject: str, body: str) -> None:
     """Written in the same transaction as the event. The key makes a repeat of the event a no-op."""
     now = int(time.time())
@@ -368,8 +392,13 @@ def holds_computer(con, inst_id: str, user_id: int) -> bool:
         f"AND x.state IN ({','.join('?' * len(LOCKED_STATES))})", (inst_id, user_id, *LOCKED_STATES)).fetchone())
 
 
+# A customer who chose cash: nothing is paid or active until the Owner records the money. One value to bind: now.
+CASH_DUE = "(c.state='awaiting_upload' AND o.payment_method='cash' AND o.status='pending' AND c.expires_at>?)"
+
+
 def waiting_count(con) -> int | None:
-    return con.execute("SELECT COUNT(*) FROM pay_checkouts WHERE state='under_review'").fetchone()[0] if ready(con) else None
+    return con.execute('SELECT COUNT(*) FROM pay_checkouts c JOIN license_orders o ON o.id=c.order_id '
+                       f"WHERE c.state='under_review' OR {CASH_DUE}", (int(time.time()),)).fetchone()[0] if ready(con) else None
 
 
 def account_records(con, user_id: int) -> tuple[int, bool]:
@@ -408,15 +437,18 @@ def _checkout(con, order_id: int, now: int):
     con.execute("UPDATE pay_checkouts SET state='expired', updated=? WHERE order_id=? AND expires_at<=? AND "
                 "state IN ('awaiting_upload','correction_requested')", (now, order_id, now))
     row = con.execute('SELECT order_id,user_id,reference,amount_paise,state,reason,corrections,late,created,expires_at,'
-                      'submitted_at,decided_at FROM pay_checkouts WHERE order_id=?', (order_id,)).fetchone()
+                      "submitted_at,decided_at,(SELECT o.payment_method='cash' FROM license_orders o WHERE o.id=order_id) "
+                      'FROM pay_checkouts WHERE order_id=?', (order_id,)).fetchone()
     if not row:
         return None
     return dict(zip(('order_id', 'user_id', 'reference', 'amount_paise', 'state', 'reason', 'corrections', 'late',
-                     'created', 'expires_at', 'submitted_at', 'decided_at'), row))
+                     'created', 'expires_at', 'submitted_at', 'decided_at', 'cash'), row))
 
 
 def _can_upload(checkout: dict, order, now: int) -> bool:
     if order[1] != 'pending' or order[4] != 'pending':  # approved, rejected or replaced: nothing can activate it
+        return False
+    if checkout['cash'] and checkout['state'] == 'awaiting_upload':
         return False
     if checkout['state'] in OPEN_STATES:
         return True
@@ -434,12 +466,29 @@ def _view(con, checkout: dict, order, now: int) -> dict:
         'cancelled': 'This checkout was cancelled.',
         'expired': 'This checkout expired. If you already paid, send the screenshot now or contact support.',
     }[checkout['state']]
+    if checkout['cash'] and checkout['state'] == 'awaiting_upload':
+        message = 'Give the exact amount in cash to the AVARA team and tell them this order number. Your plan starts when they confirm it.'
     return {'order_id': checkout['order_id'], 'reference': checkout['reference'], 'plan': order[6], 'term_days': order[7],
             'amount_paise': checkout['amount_paise'], 'amount': rupees(checkout['amount_paise']),
-            'state': checkout['state'], 'message': message, 'reason': checkout['reason'], 'late': bool(checkout['late']),
+            'state': checkout['state'], 'cash': bool(checkout['cash']), 'message': message, 'reason': checkout['reason'], 'late': bool(checkout['late']),
             'created': checkout['created'], 'expires_at': checkout['expires_at'],
             'submitted_at': checkout['submitted_at'], 'decided_at': checkout['decided_at'],
             'receipt': receipt[0] if receipt else None, 'can_upload': uploads_enabled() and _can_upload(checkout, order, now)}
+
+
+def new_reference() -> str:
+    return 'AVP-' + ''.join(secrets.choice('23456789ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(8))
+
+
+def customer_computers(con, user_id: int, now: int) -> list[dict]:
+    """The customer's computers: the one with a working paid plan first, then the most recently used."""
+    rows = con.execute('SELECT i.id,i.platform,i.last_seen,p.name,p.price_inr,e.state,e.expires_at,e.plan_id,e.starts_at,e.paused_at '
+                       'FROM app_installations i LEFT JOIN entitlements e ON e.installation_id=i.id LEFT JOIN plans p ON p.id=e.plan_id '
+                       'WHERE i.user_id=? ORDER BY i.last_seen DESC', (user_id,)).fetchall()
+    found = [{'id': r[0], 'platform': r[1], 'last_seen': r[2], 'plan': None if not r[3] else {
+        'name': _store.licensing.plan_label(r[3]), 'paid': r[4] > 0, 'state': 'expired' if r[5] == 'active' and r[6] <= now else r[5],
+        'expires_at': r[6], 'plan_id': r[7], 'starts_at': r[8], 'paused_at': r[9]}} for r in rows]
+    return sorted(found, key=lambda c: not (c['plan'] and c['plan']['paid'] and c['plan']['state'] in ('active', 'paused')))
 
 
 def merchant(con) -> dict | None:
@@ -561,9 +610,13 @@ def confirmed(request: Request, data: Signed) -> str | None:
     _store.rate_limit(f'pay-confirm-ip:{_store.client_ip(request)}', 30, 900)
     if proof.credential is None:
         return _password_confirmed(proof)
+    return _passkey_owner(proof.credential, _take_challenge(request, proof.challenge_id, _action_hash(request, data)))
+
+
+def _passkey_owner(credential: dict, challenge: bytes | None) -> str:
+    """Whose passkey answered this challenge, with Face ID, a fingerprint or a PIN really used."""
     refused = HTTPException(403, 'The passkey was not accepted or took too long. Try again.')
-    challenge, site = _take_challenge(request, proof.challenge_id, _action_hash(request, data)), passkey_site()
-    credential_id = proof.credential.get('id')
+    site, credential_id = passkey_site(), credential.get('id')
     if not challenge or not site or not isinstance(credential_id, str):
         raise refused
     with _store.db() as con:
@@ -573,7 +626,7 @@ def confirmed(request: Request, data: Signed) -> str | None:
     webauthn, _structs = _webauthn()
     try:
         checked = webauthn.verify_authentication_response(
-            credential=proof.credential, expected_challenge=challenge, expected_rp_id=site[0], expected_origin=site[1],
+            credential=credential, expected_challenge=challenge, expected_rp_id=site[0], expected_origin=site[1],
             credential_public_key=bytes(row[1]), credential_current_sign_count=row[2], require_user_verification=True)
     except Exception:  # the library raises many types; none may reveal or allow anything
         raise refused from None
@@ -609,6 +662,15 @@ def authorise(con, email: str | None) -> None:
         raise HTTPException(403, 'This person may not decide payments any more.')
 
 
+class PasskeySignIn(BaseModel):
+    role: str = Field(pattern=r'^(full|mobile)$')
+
+
+class PasskeyAnswer(PasskeySignIn):
+    challenge_id: str = Field(max_length=64)
+    credential: dict
+
+
 class ApproverEmail(BaseModel):
     email: str = Field(min_length=3, max_length=200)
 
@@ -634,6 +696,26 @@ class Approval(Decision):
     bank_checked: bool
 
 
+class Cash(Signed):
+    user_id: int = Field(gt=0)
+    plan_id: str = Field(pattern=r'^[a-z_]{2,40}$')
+    amount_paise: int = Field(gt=0, le=10_000_000)
+    installation_id: str = Field(default='', max_length=80)
+    account_type: str = Field(default='external', pattern=r'^(external|internal_founder|internal_test)$')
+    cash_received: bool
+    again: bool = False  # a second cash payment for the same plan on the same day
+    request_id: str = Field(pattern=r'^[A-Za-z0-9-]{16,64}$')
+
+
+class CustomerSearch(BaseModel):
+    q: str = Field(default='', max_length=120)
+    page: int = Field(default=1, ge=1, le=10000)
+
+
+class QrPicture(BaseModel):
+    qr_base64: str = Field(min_length=100, max_length=7_000_000)
+
+
 class Refund(Decision):
     amount_paise: int = Field(gt=0, le=10_000_000)
     bank_reference: str = Field(pattern=r'^[A-Za-z0-9]{6,35}$')
@@ -641,7 +723,7 @@ class Refund(Decision):
 
 class Settings(Decision):
     payee_name: str = Field(min_length=2, max_length=80)
-    vpa: str = Field(pattern=r'^[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,64}$')
+    vpa: str = Field(pattern=f'^{VPA}$')
     qr_base64: str = Field(min_length=100, max_length=7_000_000)
 
 
@@ -671,6 +753,10 @@ def install(app, store) -> None:
     @app.get('/owner/pay.js')
     def owner_pay_script():
         return page('owner/pay.js', 'text/javascript')
+
+    @app.get('/owner/pay.css')
+    def owner_pay_style():
+        return page('owner/pay.css', 'text/css')
 
     # ---- customer
 
@@ -729,7 +815,7 @@ def install(app, store) -> None:
                     con.execute("UPDATE pay_checkouts SET state='awaiting_upload', expires_at=?, updated=? WHERE order_id=?",
                                 (order[5], now, order_id))
                 else:
-                    reference = 'AVP-' + ''.join(secrets.choice('23456789ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(8))
+                    reference = new_reference()
                     con.execute('INSERT INTO pay_checkouts(order_id,user_id,reference,amount_paise,state,created,updated,expires_at) '
                                 "VALUES (?,?,?,?,'awaiting_upload',?,?,?)",
                                 (order_id, user_id, reference, order[3] * 100, now, now, order[5]))
@@ -810,32 +896,70 @@ def install(app, store) -> None:
             store.audit(con, f'user:{user_id}', 'pay_checkout_cancelled', f'license_order:{order_id}')
         return no_store({'message': 'Checkout cancelled. Do not send money for it.'})
 
-    @app.get('/pay/receipt/{number}')
-    def receipt(number: str, request: Request):
-        user_id, _name, _email = store.session(request)
+    @app.post('/api/pay/orders/{order_id}/pay-by/{method}')
+    def pay_by(order_id: int, method: Literal['cash', 'upi'], request: Request):
+        """Choosing cash only tells the Owner to expect it. It records no money and activates nothing."""
+        user_id, name, _email = customer(request)
+        limited(f'pay-by:{user_id}', 30, 3600)
+        now = int(time.time())
         with store.db() as con:
             require_ready(con)
-            row = con.execute('SELECT r.snapshot,r.issued_at,r.order_id FROM pay_receipts r JOIN pay_checkouts c ON '
-                              'c.order_id=r.order_id WHERE r.number=? AND c.user_id=?', (number, user_id)).fetchone()
-            if not row:
+            con.execute('BEGIN IMMEDIATE')
+            order = _order(con, order_id, user_id)
+            checkout = _checkout(con, order_id, now)
+            if not checkout or checkout['state'] != 'awaiting_upload' or order[1] != 'pending' or order[4] != 'pending':
+                raise HTTPException(409, 'This order is not waiting to be paid.')
+            if bool(checkout['cash']) != (method == 'cash'):
+                con.execute("UPDATE license_orders SET payment_method=? WHERE id=? AND status='pending'",
+                            ('cash' if method == 'cash' else 'manual', order_id))
+                con.execute('UPDATE pay_upload_tokens SET expires_at=? WHERE order_id=? AND used_at IS NULL', (now, order_id))
+                store.audit(con, f'user:{user_id}', f'pay_{method}_chosen', f'license_order:{order_id}')
+                if method == 'cash':
+                    tell_reviewers(con, f'cash-due:{order_id}', f'AVARA Pay: {checkout["reference"]} will be paid in cash',
+                                   [f'{name}: {order[6]}, {rupees(checkout["amount_paise"])}',
+                                    'After you receive the money, record it in the Owner app.'])
+            view = _view(con, _checkout(con, order_id, now), order, now)
+        return no_store(view)
+
+    def receipt_page(number: str, user_id: int | None = None) -> HTMLResponse:
+        with store.db() as con:
+            require_ready(con)
+            row = con.execute('SELECT r.snapshot,r.issued_at,r.order_id,c.user_id FROM pay_receipts r JOIN pay_checkouts c ON '
+                              'c.order_id=r.order_id WHERE r.number=?', (number,)).fetchone()
+            if not row or user_id not in (None, row[3]):
                 raise HTTPException(404, 'Receipt not found.')
             refunded = con.execute('SELECT COALESCE(SUM(amount_paise),0) FROM pay_refunds WHERE order_id=?', (row[2],)).fetchone()[0]
         data = json.loads(row[0])
+        # Local screenshot storage is ignored on Render, so it means a practice system.
+        test = data.get('account_type') == 'internal_test' or _local_dir() is not None
+        mark = '<p class="test" role="note">TEST — NOT A REAL PAYMENT</p>' if test else ''
+        cash = data.get('method') == 'cash'
         lines = [('Receipt', number), ('Date', when(row[1])), ('Customer', data['customer']), ('Plan', data['plan']),
-                 ('Term', f"{data['term_days']} days"), ('Amount received', rupees(data['amount_paise'])), ('Method', 'UPI'),
-                 ('Bank reference', 'ending ' + data['utr_last4']), ('Order', data['reference']),
+                 ('Term', f"{data['term_days']} days"),
+                 ('Test amount' if test else 'Amount received', rupees(data['amount_paise'])), ('Method', 'Cash' if cash else 'UPI'),
+                 *([] if cash else [('Bank reference', 'ending ' + data['utr_last4'])]), ('Order', data['reference']),
                  ('Plan active until', when(data['expires']))]
         if refunded:
             lines.append(('Refunded', rupees(int(refunded))))
         rows = ''.join(f'<tr><th>{html.escape(k)}</th><td>{html.escape(str(v))}</td></tr>' for k, v in lines)
         return HTMLResponse(
             '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>AVARA receipt {html.escape(number)}</title><style>body{{font:15px/1.5 system-ui,sans-serif;max-width:560px;'
+            f'<title>{"TEST " if test else ""}AVARA receipt {html.escape(number)}</title><style>body{{font:15px/1.5 system-ui,sans-serif;max-width:560px;'
             'margin:32px auto;padding:0 18px;color:#101a15}h1{letter-spacing:3px}h1 span{color:#1c8a4c}table{width:100%;'
             'border-collapse:collapse}th,td{text-align:left;padding:10px 0;border-bottom:1px solid #d5e2da}th{color:#566b5f;'
-            'font-weight:600}p{color:#566b5f;font-size:13px}</style><h1>AVARA <span>PAY</span></h1><h2>Payment receipt</h2>'
-            f'<table>{rows}</table><p>This is a payment receipt, not a tax invoice. Plans never renew or debit automatically.</p>',
+            'font-weight:600}p{color:#566b5f;font-size:13px}.test{border:3px solid #b00020;color:#b00020;font-size:20px;font-weight:700;'
+            f'text-align:center;padding:12px}}</style><h1>AVARA <span>PAY</span></h1>{mark}<h2>Payment receipt</h2>'
+            f'<table>{rows}</table>{mark}<p>This is a payment receipt, not a tax invoice. Plans never renew or debit automatically.</p>',
             headers={'Cache-Control': 'no-store'})
+
+    @app.get('/pay/receipt/{number}')
+    def receipt(number: str, request: Request):
+        return receipt_page(number, store.session(request)[0])
+
+    @app.get('/api/owner/pay/receipt/{number}')
+    def owner_receipt(number: str, request: Request):
+        _owner(request, phone=True)
+        return receipt_page(number)
 
     # ---- phone upload (no sign-in: the token is the only authority, and it can only attach a screenshot)
 
@@ -918,6 +1042,7 @@ def install(app, store) -> None:
             late = int(bool(checkout['late']) or checkout['state'] == 'expired' or order[5] <= now)
             con.execute("UPDATE pay_evidence SET state='pending' WHERE id=?", (evidence_id,))
             con.execute('UPDATE pay_upload_tokens SET used_at=?, request_id=? WHERE token_hash=?', (now, request_id, digest))
+            con.execute("UPDATE license_orders SET payment_method='manual' WHERE id=? AND payment_method='cash'", (order_id,))
             con.execute("UPDATE pay_checkouts SET state='under_review', reason=NULL, late=?, submitted_at=?, updated=? "
                         'WHERE order_id=?', (late, now, now, order_id))
             keep = max(order[5], now + REVIEW_HOLD_SECONDS)
@@ -945,6 +1070,36 @@ def install(app, store) -> None:
         result = await run_in_threadpool(submit, request, await request.body(), utr, request_id)
         background_tasks.add_task(send_outbox)
         return no_store(result)
+
+    # ---- signing in to the Owner page or phone app with a saved passkey instead of the key
+
+    def sign_in_hash(role: str) -> str:  # never matches a payment decision or a device setup
+        return hashlib.sha256(f'sign-in:{role}'.encode()).hexdigest()
+
+    @app.post('/api/owner/passkey/start')
+    def passkey_start(data: PasskeySignIn, request: Request):
+        limited(f'sign-in-start:{store.client_ip(request)}', 30, 900)
+        site = passkey_site()
+        with store.db() as con:
+            if not site or not ready(con) or not any(p['passkeys'] for p in approvers(con)):
+                raise HTTPException(404, 'This is not set up yet. Sign in with your key, then set up this device.')
+        webauthn, structs = _webauthn()  # no list of passkeys: a stranger learns nothing, the device finds its own
+        options = webauthn.generate_authentication_options(
+            rp_id=site[0], timeout=60_000, user_verification=structs.UserVerificationRequirement.REQUIRED)
+        return no_store({'origin': site[1], 'challenge_id': _new_challenge(request, sign_in_hash(data.role), options.challenge),
+                         'publicKey': json.loads(webauthn.options_to_json(options))})
+
+    @app.post('/api/owner/passkey/finish')
+    def passkey_finish(data: PasskeyAnswer, request: Request):
+        ip = store.client_ip(request)
+        limited(f'sign-in:{ip}', 10, 900)
+        try:
+            email = _passkey_owner(data.credential, _take_challenge(request, data.challenge_id, sign_in_hash(data.role)))
+            return store.start_owner_session(request, data.role, 'owner_passkey_login', f'reviewer:{email}',
+                                             lambda con: authorise(con, email))
+        except HTTPException:
+            store.record('anonymous', 'owner_passkey_login_failed', None, None, ip)
+            raise
 
     # ---- reviewer identity
 
@@ -1008,7 +1163,7 @@ def install(app, store) -> None:
             rp_id=site[0], rp_name='AVARA Owner', user_id=hashlib.sha256(f'avara-pay:{email}'.encode()).digest(), user_name=email,
             timeout=60_000, attestation=structs.AttestationConveyancePreference.NONE,
             authenticator_selection=structs.AuthenticatorSelectionCriteria(
-                resident_key=structs.ResidentKeyRequirement.PREFERRED,
+                resident_key=structs.ResidentKeyRequirement.REQUIRED,  # signing in needs the device to find it by itself
                 user_verification=structs.UserVerificationRequirement.REQUIRED),
             exclude_credentials=[structs.PublicKeyCredentialDescriptor(id=webauthn.base64url_to_bytes(k)) for k in keys])
         return no_store({'has_passkey': bool(keys), 'origin': site[1],
@@ -1067,13 +1222,77 @@ def install(app, store) -> None:
         email = data.email.strip().lower()
         with store.db() as con:
             require_ready(con)
+            con.execute('BEGIN IMMEDIATE')
             con.execute("UPDATE pay_reviewers SET state='revoked', code_hash=NULL, salt=NULL, password=NULL, updated=? "
                         'WHERE email=?', (int(time.time()), email))
             con.execute('DELETE FROM pay_passkeys WHERE email=?', (email,))
+            con.execute('DELETE FROM owner_sessions WHERE token_hash<>?', (_session_hash(request),))  # a lost phone may still be signed in
             store.audit(con, actor, 'pay_reviewer_revoked', f'reviewer:{email}', None, store.client_ip(request))
-        return no_store({'message': f'{email} can no longer review payments.'})
+        return no_store({'message': f'{email} can no longer sign in with a passkey or approve payments. Every other device was signed out.'})
 
     # ---- owner views
+
+    @app.get('/api/owner/pay/home')
+    def home(request: Request):
+        """The first screen of both Owner apps. Money counts only verified payments of real customers."""
+        _owner(request, phone=True)
+        now = int(time.time())
+        real = ("FROM owner_payment_events p JOIN owner_account_segments s ON s.user_id=p.account_id AND s.segment='external' "
+                "WHERE p.verification_status='verified'")
+        net = "COALESCE(SUM(CASE WHEN p.event_type='receipt' THEN p.amount_paise ELSE -p.amount_paise END),0)"
+        with store.db() as con:
+            require_ready(con)
+            total = con.execute(f'SELECT {net} {real}').fetchone()[0]
+            month = con.execute(f'SELECT {net} {real} AND p.occurred_at>?', (now - 30 * DAY,)).fetchone()[0]
+            paying = con.execute(f'SELECT COUNT(*) FROM (SELECT p.account_id {real} GROUP BY p.account_id HAVING {net}>0) x').fetchone()[0]
+            paid, other = con.execute('SELECT COALESCE(SUM(CASE WHEN p.price_inr>0 THEN 1 ELSE 0 END),0),'
+                                      'COALESCE(SUM(CASE WHEN p.price_inr>0 THEN 0 ELSE 1 END),0) FROM entitlements e JOIN plans p ON '
+                                      "p.id=e.plan_id WHERE e.state='active' AND e.expires_at>?", (now,)).fetchone()
+            items = records(con, 'under_review')
+            failed = con.execute("SELECT COUNT(*) FROM pay_outbox WHERE status='failed'").fetchone()[0]
+            people, waiting = approvers(con), waiting_count(con)
+            plans = [{k: p[k] for k in ('id', 'name', 'price_inr', 'term_days')} for p in store.plan_catalog(con) if p['price_inr'] > 0]
+        site = passkey_site()
+        return no_store({'revenue_paise': int(total), 'revenue_30d_paise': int(month), 'paying_customers': paying,
+                         'active_paid': int(paid), 'active_other': int(other), 'waiting': waiting, 'items': items[:3],
+                         'failed_emails': failed, 'enabled': enabled(), 'plans': plans, 'server_time': now,
+                         'practice': _local_dir() is not None, 'approvers': len(people),
+                         'passkey_origin': site[1] if site and any(p['passkeys'] for p in people) else None})
+
+    def customer_view(con, row, now: int) -> dict:
+        computers = customer_computers(con, row[0], now)
+        segment = con.execute('SELECT segment FROM owner_account_segments WHERE user_id=?', (row[0],)).fetchone()
+        return {'id': row[0], 'name': row[1], 'email': row[2], 'computers': computers, 'account_type': segment[0] if segment else None,
+                'plan': next((c['plan'] for c in computers if c['plan']), None)}
+
+    @app.post('/api/owner/pay/customers')
+    def customers(data: CustomerSearch, request: Request):
+        """A search, sent as POST so that names and emails stay out of address logs."""
+        _owner(request, phone=True)
+        q, now, size = data.q.strip().lower(), int(time.time()), 25
+        where, args = 'u.email NOT LIKE ?', ['%@' + store.DELETED_EMAIL_DOMAIN]
+        if q:
+            where += ' AND (lower(u.name) LIKE ? OR lower(u.email) LIKE ?)'
+            args += [f'%{q}%'] * 2
+        with store.db() as con:
+            require_ready(con)
+            total = con.execute(f'SELECT COUNT(*) FROM users u WHERE {where}', tuple(args)).fetchone()[0]
+            rows = con.execute(f'SELECT u.id,u.name,u.email FROM users u WHERE {where} ORDER BY u.id DESC LIMIT ? OFFSET ?',
+                               (*args, size, (data.page - 1) * size)).fetchall()
+            found = [customer_view(con, r, now) for r in rows]
+        return no_store({'customers': found, 'total': total, 'page': data.page, 'per_page': size, 'server_time': now})
+
+    @app.get('/api/owner/pay/customers/{user_id}')
+    def customer_detail(user_id: int, request: Request):
+        _owner(request, phone=True)
+        now = int(time.time())
+        with store.db() as con:
+            require_ready(con)
+            row = con.execute('SELECT id,name,email FROM users WHERE id=?', (user_id,)).fetchone()
+            if not row or store.deleted_placeholder(row[2]):
+                raise HTTPException(404, 'Customer not found.')
+            found = {**customer_view(con, row, now), 'payments': records(con, user_id=user_id), 'server_time': now}
+        return no_store(found)
 
     @app.get('/api/owner/pay/summary')
     def summary(request: Request):
@@ -1108,9 +1327,15 @@ def install(app, store) -> None:
         return bool(con.execute('SELECT 1 FROM pay_checkouts x JOIN license_orders o ON o.id=x.order_id JOIN app_installations i '
                                 'ON i.id=o.installation_id WHERE x.order_id=? AND i.user_id=x.user_id', (order_id,)).fetchone())
 
-    def records(con, state: str = '', q: str = '', limit: int = 100) -> list[dict]:
+    def records(con, state: str = '', q: str = '', limit: int = 100, user_id: int | None = None) -> list[dict]:
         clauses, args = ['1=1'], []
-        if state:
+        if user_id is not None:
+            clauses.append('c.user_id=?')
+            args.append(user_id)
+        if state == 'under_review':  # everything waiting for the Owner
+            clauses.append(f"(c.state='under_review' OR {CASH_DUE})")
+            args.append(int(time.time()))
+        elif state:
             clauses.append('c.state=?')
             args.append(state)
         if q:
@@ -1120,13 +1345,16 @@ def install(app, store) -> None:
             'SELECT c.order_id,c.reference,u.name,u.email,p.name,c.amount_paise,c.state,c.submitted_at,c.decided_at,'
             'c.decided_by,c.reason,c.late,o.status,c.created,s.segment,'
             '(SELECT COALESCE(SUM(f.amount_paise),0) FROM pay_refunds f WHERE f.order_id=c.order_id),'
-            '(SELECT r.number FROM pay_receipts r WHERE r.order_id=c.order_id) '
+            '(SELECT r.number FROM pay_receipts r WHERE r.order_id=c.order_id),'
+            "CASE WHEN o.payment_method='cash' THEN 'cash' ELSE 'upi' END,p.term_days,c.user_id,o.plan_id,o.installation_id,CASE WHEN "
+            f'{CASH_DUE} THEN 1 ELSE 0 END '
             'FROM pay_checkouts c JOIN users u ON u.id=c.user_id JOIN license_orders o ON o.id=c.order_id '
             'JOIN plans p ON p.id=o.plan_id LEFT JOIN owner_account_segments s ON s.user_id=c.user_id '
-            f'WHERE {" AND ".join(clauses)} ORDER BY COALESCE(c.submitted_at,c.created) DESC LIMIT ?', (*args, limit)).fetchall()
+            f'WHERE {" AND ".join(clauses)} ORDER BY COALESCE(c.submitted_at,c.created) DESC LIMIT ?',
+            (int(time.time()), *args, limit)).fetchall()
         keys = ('order_id', 'reference', 'customer_name', 'customer_email', 'plan', 'amount_paise', 'state', 'submitted_at',
                 'decided_at', 'decided_by', 'reason', 'late', 'order_status', 'created', 'account_type', 'refunded_paise',
-                'receipt')
+                'receipt', 'method', 'term_days', 'user_id', 'plan_id', 'installation_id', 'cash_due')
         items = [dict(zip(keys, row)) for row in rows]
         for item in items:
             item['plan'] = store.licensing.plan_label(item['plan'])
@@ -1176,12 +1404,13 @@ def install(app, store) -> None:
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow(['reference', 'order', 'customer', 'email', 'plan', 'amount_inr', 'state', 'account_type',
-                         'submitted', 'decided', 'reviewer', 'refunded_inr', 'receipt'])
+                         'submitted', 'decided', 'reviewer', 'refunded_inr', 'receipt', 'method'])
         for i in items:
             writer.writerow([cell(v) for v in (
                 i['reference'], i['order_id'], i['customer_name'], i['customer_email'], i['plan'], i['amount_paise'] / 100,
                 i['state'], i['account_type'], when(i['submitted_at']) if i['submitted_at'] else '',
-                when(i['decided_at']) if i['decided_at'] else '', i['decided_by'], i['refunded_paise'] / 100, i['receipt'])])
+                when(i['decided_at']) if i['decided_at'] else '', i['decided_by'], i['refunded_paise'] / 100, i['receipt'],
+                i['method'])])
         return Response(out.getvalue(), media_type='text/csv', headers={
             'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="avara-pay.csv"'})
 
@@ -1206,6 +1435,34 @@ def install(app, store) -> None:
         if checkout['state'] != 'under_review':
             raise HTTPException(409, f"This payment is already {checkout['state'].replace('_', ' ')}.")
         return checkout
+
+    def book(con, checkout: dict, account, granted: dict, term_days: int, account_type: str, actor: str, now: int, method: str,
+             proof: str, evidence: dict, once: str, utr_last4: str | None = None) -> tuple[str, str]:
+        """The ledger entry and receipt of received money, in the caller's transaction. Returns (receipt number, account type)."""
+        order_id, user_id = checkout['order_id'], checkout['user_id']
+        known = con.execute('SELECT segment FROM owner_account_segments WHERE user_id=?', (user_id,)).fetchone()
+        segment = 'internal_founder' if account[1].lower() in store.OWNER_EMAILS else account_type
+        if segment == 'external' and known and str(known[0]).startswith('internal_'):
+            segment = known[0]  # an approval never turns a founder or test account into a customer
+        con.execute('INSERT INTO owner_account_segments(user_id,segment,reason,updated_at,updated_by) VALUES (?,?,?,?,?) '
+                    'ON CONFLICT(user_id) DO UPDATE SET segment=excluded.segment, reason=excluded.reason, '
+                    'updated_at=excluded.updated_at, updated_by=excluded.updated_by',
+                    (user_id, segment, 'Classified at payment approval', now, actor))
+        event_id = f'pay_{order_id}'
+        con.execute('INSERT INTO owner_payment_events(id,source_type,source_id,account_id,event_type,amount_paise,currency,'
+                    'occurred_at,verification_status,evidence_ciphertext,evidence_fingerprint,idempotency_key,reason,'
+                    "recorded_at,recorded_by,verified_at,verified_by) VALUES (?,'app_order',?,?,'receipt',?,'INR',?,'verified',"
+                    '?,?,?,?,?,?,?,?)',
+                    (event_id, str(order_id), user_id, checkout['amount_paise'], now, seal(json.dumps(evidence)), proof, once,
+                     'Cash received by the Owner' if method == 'cash' else 'UPI credit confirmed in the merchant account',
+                     now, actor, now, actor))
+        number = f"AVR-R-{datetime.fromtimestamp(now, IST):%Y%m%d}-{order_id}"
+        snapshot = {'customer': account[0], 'plan': granted['plan_name'], 'term_days': term_days, 'method': method,
+                    'amount_paise': checkout['amount_paise'], 'utr_last4': utr_last4, 'reference': checkout['reference'],
+                    'expires': granted['expires'], 'account_type': segment}
+        con.execute('INSERT INTO pay_receipts(number,order_id,payment_event_id,issued_at,snapshot) VALUES (?,?,?,?,?)',
+                    (number, order_id, event_id, now, json.dumps(snapshot)))
+        return number, segment
 
     @app.post('/api/owner/pay/orders/{order_id}/approve')
     def approve(order_id: int, data: Approval, request: Request, background_tasks: BackgroundTasks):
@@ -1245,28 +1502,8 @@ def install(app, store) -> None:
                 raise HTTPException(exc.status, f'{exc.message} If money was received, reject and refund it.') from None
             granted['plan_name'] = order[6]  # the sold name (Plus), as on the order
             account = con.execute('SELECT name,email FROM users WHERE id=?', (checkout['user_id'],)).fetchone()
-            known = con.execute('SELECT segment FROM owner_account_segments WHERE user_id=?', (checkout['user_id'],)).fetchone()
-            segment = 'internal_founder' if account[1].lower() in store.OWNER_EMAILS else data.account_type
-            if segment == 'external' and known and str(known[0]).startswith('internal_'):
-                segment = known[0]  # an approval never turns a founder or test account into a customer
-            con.execute('INSERT INTO owner_account_segments(user_id,segment,reason,updated_at,updated_by) VALUES (?,?,?,?,?) '
-                        'ON CONFLICT(user_id) DO UPDATE SET segment=excluded.segment, reason=excluded.reason, '
-                        'updated_at=excluded.updated_at, updated_by=excluded.updated_by',
-                        (checkout['user_id'], segment, 'Classified at payment approval', now, actor))
-            event_id = f'pay_{order_id}'
-            con.execute('INSERT INTO owner_payment_events(id,source_type,source_id,account_id,event_type,amount_paise,currency,'
-                        'occurred_at,verification_status,evidence_ciphertext,evidence_fingerprint,idempotency_key,reason,'
-                        "recorded_at,recorded_by,verified_at,verified_by) VALUES (?,'app_order',?,?,'receipt',?,'INR',?,'verified',"
-                        '?,?,?,?,?,?,?,?)',
-                        (event_id, str(order_id), checkout['user_id'], checkout['amount_paise'], now,
-                         seal(json.dumps({'utr': data.utr, 'evidence': proof[0]})), proof[1], f'pay:receipt:{order_id}',
-                         'UPI credit confirmed in the merchant account', now, actor, now, actor))
-            number = f"AVR-R-{datetime.fromtimestamp(now, IST):%Y%m%d}-{order_id}"
-            snapshot = {'customer': account[0], 'plan': granted['plan_name'], 'term_days': order[7],
-                        'amount_paise': checkout['amount_paise'], 'utr_last4': data.utr[-4:],
-                        'reference': checkout['reference'], 'expires': granted['expires']}
-            con.execute('INSERT INTO pay_receipts(number,order_id,payment_event_id,issued_at,snapshot) VALUES (?,?,?,?,?)',
-                        (number, order_id, event_id, now, json.dumps(snapshot)))
+            number, segment = book(con, checkout, account, granted, order[7], data.account_type, actor, now, 'upi', proof[1],
+                                   {'utr': data.utr, 'evidence': proof[0]}, f'pay:receipt:{order_id}', data.utr[-4:])
             con.execute("UPDATE pay_checkouts SET state='approved', reason=NULL, updated=?, decided_at=?, decided_by=? "
                         'WHERE order_id=?', (now, now, email, order_id))
             con.execute("UPDATE pay_evidence SET state='approved', resolved_at=?, delete_after=? WHERE id=?",
@@ -1279,7 +1516,91 @@ def install(app, store) -> None:
                   'AVARA unlocks by itself the next time it checks.'])
         background_tasks.add_task(send_outbox)
         return no_store({'message': f"Approved. {granted['plan_name']} active until {when(granted['expires'])}.",
-                         'receipt': number})
+                         'receipt': number, 'plan': granted['plan_name'], 'expires': granted['expires']})
+
+    @app.post('/api/owner/pay/cash')
+    def cash(data: Cash, request: Request, background_tasks: BackgroundTasks):
+        """Cash handed to the Owner: the order, plan, ledger entry and receipt are made together, or not at all."""
+        email = action_start(request, data, phone=True)
+        if not enabled():
+            raise HTTPException(503, 'Payments are switched off, so nothing was recorded.')
+        if not data.cash_received:
+            raise HTTPException(400, 'Confirm that you have received the cash.')
+        actor, ip, once = f'reviewer:{email}', store.client_ip(request), f'pay:cash:{data.request_id}'
+        with store.db() as con:
+            require_ready(con)
+            con.execute('BEGIN IMMEDIATE')
+            now = int(time.time())
+            done = con.execute('SELECT r.number FROM pay_receipts r JOIN owner_payment_events e ON e.id=r.payment_event_id '
+                               'WHERE e.idempotency_key=?', (once,)).fetchone()
+            if done:  # a second tap or a lost answer: same receipt, nothing changes
+                return no_store({'message': 'Already recorded.', 'receipt': done[0]})
+            account = con.execute('SELECT name,email FROM users WHERE id=?', (data.user_id,)).fetchone()
+            if not account or store.deleted_placeholder(account[1]):
+                raise HTTPException(404, 'Customer not found.')
+            plan = store.plan_row(con, data.plan_id)
+            if not plan or plan['price_inr'] <= 0:
+                raise HTTPException(400, 'Choose one of the paid plans.')
+            if data.amount_paise != plan['price_inr'] * 100:
+                raise HTTPException(409, f"{plan['name']} costs {rupees(plan['price_inr'] * 100)} now. Reload and try again.")
+            computers = customer_computers(con, data.user_id, now)
+            if not computers:
+                raise HTTPException(409, 'This customer has not signed in to AVARA on a computer yet, so there is nothing to activate. '
+                                         'Ask them to sign in to AVARA first.')
+            inst_id = data.installation_id or computers[0]['id']
+            if inst_id not in {c['id'] for c in computers}:
+                raise HTTPException(409, "That computer is not on this customer's account any more. Choose again.")
+            if con.execute('SELECT 1 FROM pay_checkouts x JOIN license_orders o ON o.id=x.order_id WHERE o.installation_id=? AND '
+                           f"x.state IN ({','.join('?' * len(LOCKED_STATES))})", (inst_id, *LOCKED_STATES)).fetchone():
+                raise HTTPException(409, 'A UPI payment for this computer is waiting. Approve or reject it first.')
+            before = con.execute('SELECT r.number,r.issued_at FROM pay_receipts r JOIN license_orders o ON o.id=r.order_id JOIN '
+                                 "pay_checkouts c ON c.order_id=r.order_id WHERE c.user_id=? AND o.plan_id=? AND o.payment_method='cash' "
+                                 'AND r.issued_at>? ORDER BY r.issued_at DESC LIMIT 1', (data.user_id, plan['id'], now - DAY)).fetchone()
+            if before and not data.again:
+                return no_store({'repeat': True, 'detail': f'Cash for {plan["name"]} was already recorded for this customer at '
+                                 f'{when(before[1])} ({before[0]}). Continue only if they paid a second time.'}, 409)
+            authorise(con, email)
+            # The customer may have chosen cash for exactly this: then their own order is the one that gets paid.
+            due = con.execute('SELECT c.order_id,c.reference FROM pay_checkouts c JOIN license_orders o ON o.id=c.order_id JOIN '
+                              f"activation_codes a ON a.code_hash=o.code_hash WHERE {CASH_DUE} AND a.status='pending' AND a.expires_at>? "
+                              'AND c.user_id=? AND o.installation_id=? AND o.plan_id=? AND c.amount_paise=? ORDER BY o.id DESC LIMIT 1',
+                              (now, now, data.user_id, inst_id, plan['id'], data.amount_paise)).fetchone()
+            if due:
+                order_id = due[0]
+            else:
+                # An order still waiting on that computer is replaced, exactly as when the customer picks another plan.
+                con.execute("UPDATE pay_checkouts SET state='cancelled', updated=? WHERE state='awaiting_upload' AND order_id IN "
+                            "(SELECT id FROM license_orders WHERE installation_id=? AND status='pending')", (now, inst_id))
+                con.execute("UPDATE activation_codes SET status='superseded' WHERE installation_id=? AND status='pending'", (inst_id,))
+                con.execute("UPDATE license_orders SET status='superseded', decided_at=? WHERE installation_id=? AND status='pending'",
+                            (now, inst_id))
+                digest = secrets.token_hex(32)  # no code is ever shown for cash; the row only keeps the approval path the same
+                con.execute('INSERT INTO activation_codes(code_hash,installation_id,nonce,hint,status,created,expires_at) '
+                            "VALUES (?,?,?,'Cash','pending',?,?)", (digest, inst_id, secrets.token_hex(16), now, now + DAY))
+                order_id = con.execute('INSERT INTO license_orders(installation_id,plan_id,price_inr,status,code_hash,created) '
+                                       "VALUES (?,?,?,'pending',?,?) RETURNING id",
+                                       (inst_id, plan['id'], plan['price_inr'], digest, now)).fetchone()[0]
+            try:
+                granted = store.grant_license_order(con, order_id, actor, 'cash', 'Cash', now)
+            except store.LicenseError as exc:
+                raise HTTPException(exc.status, exc.message) from None
+            granted['plan_name'] = plan['name']
+            checkout = {'order_id': order_id, 'user_id': data.user_id, 'reference': due[1] if due else new_reference(), 'amount_paise': data.amount_paise}
+            con.execute('INSERT INTO pay_checkouts(order_id,user_id,reference,amount_paise,state,created,updated,expires_at,submitted_at,'
+                        "decided_at,decided_by) VALUES (?,?,?,?,'approved',?,?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET "
+                        "state='approved',updated=excluded.updated,submitted_at=excluded.submitted_at,decided_at=excluded.decided_at,"
+                        'decided_by=excluded.decided_by',
+                        (order_id, data.user_id, checkout['reference'], data.amount_paise, now, now, now, now, now, email))
+            number, segment = book(con, checkout, account, granted, plan['term_days'], data.account_type, actor, now, 'cash',
+                                   fingerprint('cash', data.request_id), {'cash': True}, once)
+            store.audit(con, actor, 'pay_cash_recorded', f'license_order:{order_id}',
+                        {'amount_paise': data.amount_paise, 'receipt': number, 'account_type': segment}, ip)
+            tell(con, f'approved:{order_id}', data.user_id, 'pay_approved', f'Payment confirmed: {plan["name"]}',
+                 [f'We received {rupees(data.amount_paise)} in cash. {plan["name"]} is active until {when(granted["expires"])}.',
+                  f'Receipt {number} is on your AVARA Pay page.', 'AVARA unlocks by itself the next time it checks.'])
+        background_tasks.add_task(send_outbox)
+        return no_store({'message': f"Cash recorded. {plan['name']} active until {when(granted['expires'])}.", 'receipt': number,
+                         'plan': plan['name'], 'expires': granted['expires']})
 
     def decide(order_id: int, data: Decision, request: Request, state: str) -> str:
         email = action_start(request, data, phone=True)
@@ -1383,14 +1704,26 @@ def install(app, store) -> None:
                         f'license_order:{order_id}', {'reason': data.reason}, store.client_ip(request))
         return no_store({'message': f'{changed} screenshot(s) ' + ('held.' if disputed else 'released.')})
 
+    def qr_image(text: str) -> bytes:
+        try:
+            raw = base64.b64decode(text, validate=True)
+        except ValueError:
+            raise HTTPException(400, 'Choose the QR picture again.') from None
+        return clean_image(raw, keep_png=True)
+
+    @app.post('/api/owner/pay/settings/check')
+    def settings_check(data: QrPicture, request: Request):
+        """Who the chosen QR pays, before anything is saved."""
+        store.owner_session(request)
+        limited(f'qr-check:{store.client_ip(request)}', 30, 900)
+        return no_store(read_upi_qr(qr_image(data.qr_base64)))
+
     @app.post('/api/owner/pay/settings')
     def settings(data: Settings, request: Request, background_tasks: BackgroundTasks):
         email = action_start(request, data)
-        try:
-            raw = base64.b64decode(data.qr_base64, validate=True)
-        except ValueError:
-            raise HTTPException(400, 'Choose the QR picture again.') from None
-        image = clean_image(raw, keep_png=True)
+        image = qr_image(data.qr_base64)
+        if read_upi_qr(image)['vpa'].lower() != data.vpa.strip().lower():
+            raise HTTPException(409, 'This QR pays a different UPI ID. Choose the picture again and check the recipient.')
         digest = hashlib.sha256(image).hexdigest()
         if email is None:  # nothing is stored for somebody who has not confirmed
             raise ConfirmNeeded
@@ -1412,8 +1745,8 @@ def install(app, store) -> None:
             live = merchant(con)
         background_tasks.add_task(send_outbox)
         return no_store({'sha256': digest, 'live': bool(live),
-                         'message': 'Merchant QR is live.' if live else
-                         f'Saved but not live. Set AVARA_PAY_QR_SHA256={digest} in Render to activate it.'})
+                         'message': 'Saved. Customers now see this QR.' if live else
+                         f'Saved, but customers do not see it yet. To switch it on, set AVARA_PAY_QR_SHA256={digest} in Render.'})
 
     def _stored(path: str) -> bool:
         try:
