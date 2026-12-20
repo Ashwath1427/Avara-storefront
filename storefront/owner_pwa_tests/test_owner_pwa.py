@@ -345,6 +345,8 @@ def test_command_centre_is_private_and_legacy_operations_remain_available(client
     assert "if(r.ok){const d=await r.json();$('#checking').hidden=true;started(d)}" in command.text  # shown only after a yes
     legacy = client.get('/owner/admin')
     assert legacy.status_code == 200 and 'AVARA Owner' in legacy.text
+    tools = re.findall(r'data-tab="(\w+)"', legacy.text)
+    assert len(tools) == 11 and all(command.text.count(f"'#{tool}'") == 2 for tool in tools)  # every older tool is in the menu
 
 
 def test_mobile_archive_is_server_read_only_and_redacted(client):

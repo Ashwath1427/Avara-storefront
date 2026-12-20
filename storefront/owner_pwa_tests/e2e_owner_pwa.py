@@ -183,7 +183,7 @@ with sync_playwright() as p:
     look(m, 'android receipt')
     m.get_by_role('button', name='Close').click()
     m.get_by_role('button', name='Done').click()
-    m.get_by_text('Nothing is waiting').wait_for()
+    m.get_by_text('1 order from the AVARA app waiting for approval. Approve on a computer.').wait_for()
     check('test payment is not revenue', '₹150' in m.locator('.ap-stat').first.inner_text(), m.locator('.ap-stat').first.inner_text())
 
     # ---- phone: cash, while the customer is looking at their own page
@@ -418,6 +418,77 @@ with sync_playwright() as p:
     d.set_viewport_size({'width': 820, 'height': 1000})
     d.wait_for_selector('.ap-stats')
     look(d, 'desktop narrow')
+
+    # ---- an order made in the app, paid outside AVARA Pay
+    d.set_viewport_size({'width': 1280, 'height': 800})
+    nav('Home').click()
+    d.get_by_role('button', name='Open orders').click()
+    d.locator('#content select').first.select_option('pending')
+    d.get_by_role('button', name='Apply').click()
+    d.locator('tbody tr', has_text='customer23@').click()
+    approve = d.get_by_role('button', name='Approve and activate')
+    approve.click()
+    check('app order: the money box comes first', d.get_by_text('Tick the box only after you received the money.').is_visible())
+    d.get_by_label('I have really received this money').check()
+    d.evaluate("() => { const real = navigator.credentials.get; window.realGet = real; navigator.credentials.get = async () => { throw new DOMException('x', 'SecurityError'); }; }")
+    approve.click()
+    d.get_by_text('did not work in this browser (SecurityError). Nothing was changed.').wait_for()
+    check('app order: a broken passkey prompt is explained', approve.is_enabled())
+    d.evaluate('() => { navigator.credentials.get = window.realGet; }')
+    d.screenshot(path=str(out / 'shots' / 'desktop_app_order.png'))
+    approve.click()
+    d.locator('#notice', has_text='Approved').wait_for()
+    check('app order: approved with the passkey', 'Pro' in d.inner_text('#notice'), d.inner_text('#notice'))
+
+    # ---- every older tool opens from the menu, signed in, on its own tab
+    d.locator('#nav .nav-group', has_text='MORE TOOLS').click()
+    look(d, 'desktop more tools')
+    tools = d.locator('#nav a.nav-item').evaluate_all("links => links.map(a => a.hash.slice(1))")
+    for tool in tools:
+        if d.locator(f'#nav a[href$="#{tool}"]').is_hidden():
+            d.locator('#nav .nav-group', has_text='MORE TOOLS').click()
+        with d.expect_response(lambda r: '/api/' in r.url and '/session' not in r.url) as answer:
+            d.locator(f'#nav a[href$="#{tool}"]').click()
+        d.wait_for_load_state('networkidle')
+        said = d.inner_text('#notice')
+        check('older tool ' + tool, answer.value.ok and d.locator(f'[data-panel={tool}]').is_visible() and d.locator('[data-panel]:visible').count() == 1 and not said, (answer.value.status, said))
+        if tool == 'codes':
+            card = lambda: d.locator('#code-list .item', has_text='customer22@')
+            card().get_by_role('button', name='Put on hold').click()
+            d.fill('#decide-reason', 'a synthetic check')
+            d.click('#decide-send')
+            d.locator('#notice', has_text='is on hold').wait_for()
+            card().get_by_role('button', name='Cancel order').click()
+            d.click('#decide-send')
+            d.locator('#notice', has_text='cancelled').wait_for()
+            check('older tool: hold, then cancel an order', True)
+        d.get_by_role('link', name='Back to the dashboard').click()
+        d.wait_for_selector('.ap-stats')
+
+    # ---- payments switched off: the page says so before anybody presses anything
+    def switched_off(route):
+        answer = route.fetch()
+        route.fulfill(response=answer, json={**answer.json(), 'enabled': False})
+    d.route('**/api/owner/pay/home', switched_off)
+    nav('Home').click()
+    d.get_by_role('button', name='Record cash', exact=True).click()
+    off = d.get_by_role('button', name='Payments are switched off')
+    off.wait_for()
+    check('payments off: cash cannot be pressed', off.is_disabled() and d.get_by_text('cash cannot be recorded yet').is_visible())
+    d.unroute('**/api/owner/pay/home')
+
+    # ---- every device is lost: the Owner key removes them (only 3 setup codes per 15 minutes, so the new device is in test_pay.py)
+    d.set_viewport_size({'width': 1280, 'height': 800})
+    if not nav('Settings').is_visible():
+        d.locator('#nav .nav-group', has_text='ADVANCED').click()
+    nav('Settings').click()
+    d.locator('.ap-person').get_by_role('button', name='Remove access').first.click()
+    box = d.get_by_role('dialog', name='Remove access')
+    box.get_by_text('Lost every device?').click()
+    box.get_by_label('Owner key').fill(key('owner key'))
+    box.get_by_role('button', name='Remove with the Owner key').click()
+    d.get_by_text('Nobody yet.').wait_for()
+    check('recovery: every device is gone and the Owner stays signed in', d.is_visible('#app') and d.locator('.ap-person').count() == 0)
 
     check('no script errors', not errors, errors[:4])
     chrome.close()

@@ -564,6 +564,9 @@ def test_removing_all_access_needs_a_passkey_or_the_owner_key(shop):
     assert shop.add_passkey() and left() == 1
     assert len(shop.rows("SELECT 1 FROM pay_outbox WHERE subject='AVARA Pay: approval access was removed'")) == 4  # two people told, twice
     assert OWNER_KEY not in str(shop.rows("SELECT detail FROM audit_log"))
+    told = [m for m in shop.sent if m[1] == 'AVARA Pay: approval access was removed']       # sent at once, not only queued
+    assert sorted({m[0] for m in told}) == sorted([REVIEWER, SECOND]) and len(told) == 4
+    assert all(OWNER_KEY not in m[2] and 'change the Owner key now' in m[2] for m in told)
 
 
 def test_waiting_database_connections_are_clean_and_replaced_when_dead(shop):
@@ -757,6 +760,49 @@ def test_cash_orders_without_pay_still_use_the_old_button(shop):
     answer = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id})
     assert answer.status_code == 200, answer.text
     assert shop.rows('SELECT COUNT(*) FROM owner_payment_events')[0][0] == 0  # never counted as verified revenue
+
+
+def test_app_orders_are_approved_with_a_passkey_once_even_while_payments_are_off(shop):
+    shop.customer(1)
+    order_id, key = shop.order(), shop.add_passkey()
+    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '0')
+    url, body = f'/api/owner/pay/app-orders/{order_id}/approve', {'note': 'Synthetic', 'money_checked': True}
+    post = lambda extra={}, web=None, headers=None: (web or shop.owner).post(url, headers=headers or shop.owner_headers, json={**body, **extra})  # noqa: E731
+    sign = lambda asked: {'confirm': {'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'])}}  # noqa: E731
+    home = lambda: shop.owner.get('/api/owner/pay/home').json()  # noqa: E731
+    assert home()['app_orders'] == 1 and home()['enabled'] is False
+    assert post({'money_checked': False}).status_code == 400
+    assert post(web=shop.client(), headers={'X-CSRF-Token': 'x'}).status_code in (401, 403)
+    assert post(web=shop.phone(), headers={}).status_code in (401, 403)
+    asked = post()
+    assert asked.status_code == 428 and shop.plan() == []                      # nothing without the passkey
+    signed = sign(asked.json()['confirm'])
+    assert post({**signed, 'note': 'changed'}).status_code == 403              # signed for other values, and spent
+    assert shop.plan() == []
+    signed = [sign(post().json()['confirm']) for _ in range(4)]
+
+    def go(proof):
+        web = shop.client()
+        web.cookies.update(shop.owner.cookies)
+        return post(proof, web).status_code
+
+    with ThreadPoolExecutor(4) as pool:
+        codes = sorted(pool.map(go, signed))
+    assert codes[0] == 200 and set(codes[1:]) <= {403, 409}  # 403: a passkey counter that arrives out of order
+    (plan, _state, expires), = shop.plan()
+    assert abs(expires - time.time() - 30 * 86400) < 120, plan
+    assert shop.rows('SELECT status,decided_by,payment_method FROM license_orders') == [('approved', f'reviewer:{REVIEWER}', 'manual')]
+    assert shop.rows('SELECT COUNT(*) FROM owner_payment_events')[0][0] == shop.rows('SELECT COUNT(*) FROM pay_receipts')[0][0] == 0
+    assert home()['app_orders'] == 0 and home()['revenue_paise'] == 0
+    older = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id})
+    assert older.status_code == 409 and shop.plan()[0][2] == expires           # nor by the older page afterwards
+
+
+def test_a_waiting_upi_payment_is_never_approved_as_an_app_order(shop):
+    _web, order_id = shop.submitted()
+    answer = shop.owner.post(f'/api/owner/pay/app-orders/{order_id}/approve', headers=shop.owner_headers, json={'money_checked': True, 'confirm': SIGNED})
+    assert answer.status_code == 409 and 'Payments' in answer.json()['detail']
+    nothing_happened(shop, order_id)
 
 
 # ------------------------------------------------------------------ access to other people's orders

@@ -728,6 +728,11 @@ class Approval(Decision):
     bank_checked: bool
 
 
+class AppOrder(Signed):
+    note: str = Field(default='', max_length=120)
+    money_checked: bool
+
+
 class Cash(Signed):
     user_id: int = Field(gt=0)
     plan_id: str = Field(pattern=r'^[a-z_]{2,40}$')
@@ -1312,17 +1317,19 @@ def install(app, store) -> None:
         with store.db() as con:
             require_ready(con)
             active = "SELECT COUNT(*) FROM entitlements e JOIN plans p ON p.id=e.plan_id WHERE e.state='active' AND e.expires_at>? AND p.price_inr"
-            total, month, paying, paid, other, failed = store.single_values(con, (f'SELECT {net} {real}',),
+            total, month, paying, paid, other, failed, app_orders = store.single_values(con, (f'SELECT {net} {real}',),
                 (f'SELECT {net} {real} AND p.occurred_at>?', now - 30 * DAY),
                 (f'SELECT COUNT(*) FROM (SELECT p.account_id {real} GROUP BY p.account_id HAVING {net}>0) x',),
-                (active + '>0', now), (active + '<=0', now), ("SELECT COUNT(*) FROM pay_outbox WHERE status='failed'",))
+                (active + '>0', now), (active + '<=0', now), ("SELECT COUNT(*) FROM pay_outbox WHERE status='failed'",),
+                ("SELECT COUNT(*) FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash WHERE o.status='pending' "
+                 'AND c.expires_at>? AND NOT EXISTS (SELECT 1 FROM pay_checkouts x WHERE x.order_id=o.id)', now))
             items = records(con, 'under_review')
             people, waiting = approvers(con), waiting_count(con) if len(items) == 100 else len(items)  # the list stops at 100
             plans = [{k: p[k] for k in ('id', 'name', 'price_inr', 'term_days')} for p in store.plan_catalog(con) if p['price_inr'] > 0]
         site = passkey_site()
         return no_store({'revenue_paise': int(total), 'revenue_30d_paise': int(month), 'paying_customers': paying,
                          'active_paid': int(paid), 'active_other': int(other), 'waiting': waiting, 'items': items[:3],
-                         'failed_emails': failed, 'enabled': enabled(), 'plans': plans, 'server_time': now,
+                         'app_orders': app_orders, 'failed_emails': failed, 'enabled': enabled(), 'plans': plans, 'server_time': now,
                          'practice': _local_dir() is not None, 'approvers': len(people),
                          'passkey_origin': site[1] if site and any(p['passkeys'] for p in people) else None})
 
@@ -1591,6 +1598,21 @@ def install(app, store) -> None:
         background_tasks.add_task(send_outbox)
         return no_store({'message': f"Approved. {granted['plan_name']} active until {when(granted['expires'])}.",
                          'receipt': number, 'plan': granted['plan_name'], 'expires': granted['expires']})
+
+    @app.post('/api/owner/pay/app-orders/{order_id}/approve')
+    def approve_app_order(order_id: int, data: AppOrder, request: Request, background_tasks: BackgroundTasks):
+        """An order made in the app and paid outside AVARA Pay. It activates the plan; it makes no receipt and no revenue."""
+        email = action_start(request, data)
+        if not data.money_checked:
+            raise HTTPException(400, 'Check that you really received the money first.')
+
+        def allow(con, found: int) -> None:
+            if con.execute('SELECT 1 FROM pay_checkouts WHERE order_id=?', (found,)).fetchone():
+                raise HTTPException(409, 'This order is in AVARA Pay. Decide it under Payments.')
+            authorise(con, email)
+
+        return no_store(store.approve_app_order(store.CodeApprovalRequest(order_id=order_id, payment_reference=data.note),
+                                                f'reviewer:{email}', store.client_ip(request), background_tasks, allow))
 
     @app.post('/api/owner/pay/cash')
     def cash(data: Cash, request: Request, background_tasks: BackgroundTasks):

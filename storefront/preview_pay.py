@@ -115,6 +115,7 @@ check(web1.post(f'/api/pay/orders/{first}/start'))  # waiting to be paid: try th
 for n in range(11, 23):                             # spare unpaid orders for phone testing
     web, order = customer(n, f'Demo Phone Test {n}', 'pro')
     check(web.post(f'/api/pay/orders/{order}/start'))
+customer(23, 'Demo App Order', 'pro')             # ordered in the app, paid outside AVARA Pay
 web2, second = customer(2, 'Demo Customer B', 'six_month_basic')
 submit(web2, second, '222222222222')                # waiting for your review
 web3, third = customer(3, 'Demo Customer C', 'basic')

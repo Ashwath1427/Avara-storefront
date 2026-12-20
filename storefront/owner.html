@@ -144,7 +144,7 @@
   </section>
 
   <section id="dashboard" hidden>
-    <div class="row" style="justify-content:space-between;margin-top:12px"><span class="meta" id="who"></span><button class="btn secondary" id="logout" type="button">Sign out</button></div>
+    <div class="row" style="justify-content:space-between;margin-top:12px"><span class="meta" id="who"></span><a class="btn secondary" href="/owner">Back to the dashboard</a><button class="btn secondary" id="logout" type="button">Sign out</button></div>
     <nav class="tabs" role="tablist">
       <button role="tab" data-tab="codes" aria-selected="true">Codes &amp; orders</button>
       <button role="tab" data-tab="accounts" aria-selected="false">Accounts</button>
@@ -364,7 +364,7 @@
 <script src="/owner/plans.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let csrf = '', activeTab = 'codes', liveTimer = null, plans = [];
+let csrf = '', activeTab = document.querySelector(`[data-tab="${CSS.escape(location.hash.slice(1))}"]`)?.dataset.tab || 'codes', liveTimer = null, plans = [];
 const planNames = {basic: 'Plus', pro: 'Pro', six_month_basic: '6-Month Plus', six_month_pro: '6-Month Pro', owner: 'Owner'};
 const when = s => s ? new Date(s * 1000).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '—';
 const inr = v => '₹' + Number(v || 0).toLocaleString('en-IN');

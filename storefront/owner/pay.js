@@ -116,7 +116,7 @@
   const [machine, unlock] = [[/iPhone|iPod/.test(ua), 'iPhone', 'Face ID'], [/iPad/.test(ua) || /Macintosh/.test(ua) && touch, 'iPad', 'Touch ID or Face ID'], [/Macintosh/.test(ua), 'Mac', 'Touch ID'],
     [/Android/.test(ua), 'Android', 'fingerprint or face'], [/Windows/.test(ua), 'Windows PC', 'Windows Hello'], [true, 'Computer', 'a passkey']].find(x => x[0]).slice(1);
   const browser = [[/Edg/, 'Edge'], [/OPR/, 'Opera'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']].find(x => x[0].test(ua))?.[1], device = browser ? `${machine}, ${browser}` : machine;
-  const plainer = e => e.name === 'NotAllowedError' ? Object.assign(new Error('Nothing was confirmed. Try again.'), {cancelled: true}) : e;
+  const plainer = e => e.name === 'NotAllowedError' ? Object.assign(new Error('Nothing was confirmed. Try again.'), {cancelled: true}) : new Error(`${unlock} did not work in this browser (${e.name}). Nothing was changed. Reload the page and try again.`);
 
   const prompted = async asking => { confirming = true; try { return await asking; } finally { confirming = false; } };
   async function askPasskey(options) {
@@ -247,6 +247,7 @@
       const quick = (symbol, text, target) => { const b = el('button', 'ap-quick'); b.type = 'button'; b.append(icon(symbol), el('span', '', text)); b.onclick = () => go(target); return b; };
       const title = el('div', 'ap-title'); title.append(el('h3', '', 'Needs your attention')); if (d.waiting) title.append(chip(d.waiting + ' pending', 'wait'));
       const tasks = d.items.map(item => { const card = box('ap-card', box('ap-line', el('strong', '', item.plan + ' subscription'), el('strong', 'ap-amount', money(item.amount_paise))), el('p', 'ap-muted', `${item.customer_name} · ${item.cash_due ? 'Wants to pay in cash' : 'UPI · Awaiting verification'}`)); card.append(item.cash_due ? button('Record cash', 'primary', async () => go('cash', cashFor(item)), null, 'cash') : button('Review payment', 'primary', async () => go('review', item.reference))); return card; });
+      if (d.app_orders) tasks.push(box('ap-card', el('p', '', `${d.app_orders} order${d.app_orders > 1 ? 's' : ''} from the AVARA app waiting for approval.${phone ? ' Approve on a computer.' : ''}`), phone ? null : button('Open orders', 'primary', async () => go('orders'))));
       if (d.failed_emails) tasks.push(box('ap-card', el('p', '', `${d.failed_emails} customer email${d.failed_emails > 1 ? 's' : ''} could not be sent. Check the email service.`)));
       if (!d.approvers) tasks.unshift(box('ap-card', el('p', '', 'This device cannot approve payments yet.'), button('Set up this device', 'primary', async () => setupDevice(() => home(root, go)))));
       root.replaceChildren(...[practiceNote(), box('ap-stats',
@@ -344,6 +345,17 @@
     });
   }
 
+  /* An order made in the app and paid outside AVARA Pay. */
+  function approveOrder(order, done) {
+    const out = notice(), note = field('How was it paid? (optional note)', {maxlength: 120, autocomplete: 'off'}), checked = tick('I have really received this money.');
+    const what = `Approve order #${order.id}: ${order.plan_name} for ${order.customer_email || 'this computer'}.`;
+    const root = box('ap', el('p', 'ap-muted', 'This activates the plan. It makes no receipt and is not counted as revenue. To hold or cancel the order, open “Codes, hold and cancel” in the menu.'), note, checked, button('Approve and activate', 'primary', async () => {
+      if (!checked.input.checked) throw new Error('Tick the box only after you received the money.');
+      done((await decide(`/api/owner/pay/app-orders/${order.id}/approve`, {note: note.input.value.trim(), money_checked: true}, what)).message);
+    }, out), out);
+    return root;
+  }
+
   function testTick(known) {
     const fixed = String(known || '').startsWith('internal_'), t = tick(known === 'internal_founder' ? 'Founder account (not counted as revenue)' : 'This is a test account (not counted as revenue)');
     t.classList.add('small'); t.input.checked = fixed; t.input.disabled = fixed;
@@ -419,6 +431,7 @@
     const load = async () => { const d = await loadInfo(); return {plans: d.plans, enabled: d.enabled, customer: customerId ? await call('/api/owner/pay/customers/' + encodeURIComponent(customerId)) : null}; };
     return show(root, load, (d, alive) => {
       const out = notice(), who = el('div'), results = el('div', 'ap-list'), plans = el('fieldset', 'ap-plans'), got = tick('I have received the cash.'), testBox = el('div'), ready = info.passkey_origin && canPasskey(info.passkey_origin);
+      let save;
       const changed = () => { requestId = newId(); again = false; out.textContent = ''; got.input.checked = false; }; // another sale, so another record
       let test = testTick(null), computer = null;
       const pick = c => {
@@ -439,7 +452,7 @@
       d.plans.forEach(p => { const row = tick('', 'radio', 'ap-plan'); row.classList.add('ap-plan'); row.lastChild.replaceChildren(el('strong', '', p.name), el('strong', 'ap-amount', money(p.price_inr * 100))); row.input.onchange = () => { plan = p; changed(); }; if (p.id === asked.plan) { plan = p; row.input.checked = true; } plans.append(row); });
       if (d.customer) pick(d.customer); else ask();
       root.replaceChildren(...[heading('Record cash payment', back), practiceNote(), d.enabled ? null : el('p', 'ap-warning', 'Payments are switched off, so cash cannot be recorded yet.'), who, plans, got, testBox,
-        button(ready ? `Confirm with ${unlock} and activate` : 'Confirm and activate', 'primary', async () => {
+        save = button(!d.enabled ? 'Payments are switched off' : ready ? `Confirm with ${unlock} and activate` : 'Confirm and activate', 'primary', async () => {
           if (!chosen) throw new Error('Select the customer first.');
           if (!plan) throw new Error('Select the subscription they paid for.');
           if (!got.input.checked) throw new Error('Tick the box after you have received the cash.');
@@ -453,6 +466,7 @@
             second.append(button('They paid a second time', '', async () => { again = true; second.close(); out.textContent = 'Press Confirm once more to record the second payment.'; }), button('Do not record again', 'primary', async () => second.close()));
           }
         }, out, ready ? 'face' : null), out, el('p', 'ap-muted', 'No UPI reference or screenshot is needed for cash.')].filter(Boolean));
+      save.disabled = !d.enabled;
     });
   }
 
@@ -496,6 +510,7 @@
   }
 
   window.AvaraPay = {
+    approveOrder,
     connect(token, options = {}) { csrf = token; phone = Boolean(options.phone); onExpired = options.onExpired || null; info = null; },
     kit: {el, box, icon, button, chip, fact, empty, show, money, when, actionName},
     home, payments, review, customers, customer, cash, settings, setupDevice, signInButton, prefetch, leave, unlock,

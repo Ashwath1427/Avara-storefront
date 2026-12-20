@@ -5568,8 +5568,11 @@ def _owner_refusal(actor, action, target, error: LicenseError, ip):
 
 @app.post('/api/owner/license-orders/approve')
 def owner_approve_code(data: CodeApprovalRequest, request: Request, background_tasks: BackgroundTasks):
-    actor = owner_session(request)
-    ip = client_ip(request)
+    return approve_app_order(data, owner_session(request), client_ip(request), background_tasks)
+
+
+def approve_app_order(data: CodeApprovalRequest, actor: str, ip: str, background_tasks: BackgroundTasks, allow=None):
+    """`allow(con, order_id)` may refuse by raising, inside the transaction and before the first write."""
     with db() as con:
         require_licensing(con)
         con.execute('BEGIN IMMEDIATE')
@@ -5587,6 +5590,8 @@ def owner_approve_code(data: CodeApprovalRequest, request: Request, background_t
         if not row:
             error = LicenseError(404, 'No order uses this code. Check the code with the customer.', 'unknown_code')
         else:
+            if allow:
+                allow(con, row[0])
             try:
                 granted = grant_license_order(con, row[0], actor, 'manual', (data.payment_reference or '').strip() or None)
                 hint = con.execute('SELECT c.hint FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash '
