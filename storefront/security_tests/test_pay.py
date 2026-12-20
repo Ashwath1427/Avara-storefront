@@ -502,7 +502,8 @@ def test_owner_signs_in_with_a_passkey_and_nothing_else_passes(shop):
     shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', SECOND)                             # taken off the list in Render
     assert finish(late, asked, key.get(asked['publicKey'])).status_code == 403
     shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', REVIEWER)
-    assert shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers, json={'email': REVIEWER}).status_code == 200
+    assert shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers,
+                           json={'email': REVIEWER, 'owner_key': OWNER_KEY}).status_code == 200
     assert desktop.get('/api/owner/session').status_code == 401 and phone.get('/api/owner/mobile/session').status_code == 401  # lost phone
     assert shop.owner.get('/api/owner/session').status_code == 200
     assert start(shop.client()).status_code == 404
@@ -541,6 +542,28 @@ def test_one_device_can_be_removed_and_the_others_keep_working(shop):
         return web.post('/api/owner/passkey/finish', json={'role': 'full', 'challenge_id': asked['challenge_id'],
                                                            'credential': key.get(asked['publicKey'])}).status_code
     assert (enter(phone), enter(mac)) == (403, 200)
+
+
+def test_removing_all_access_needs_a_passkey_or_the_owner_key(shop):
+    shop.monkeypatch.setenv('AVARA_STORE_PUBLIC_URL', 'https://testserver')
+    key = shop.add_passkey()
+    left = lambda: shop.rows('SELECT COUNT(*) FROM pay_passkeys')[0][0]  # noqa: E731
+    def remove(who=None, **more):
+        return (who or shop.owner).post('/api/owner/pay/reviewers/revoke', json={'email': REVIEWER, **more}, headers=shop.owner_headers)
+    assert remove(shop.client(), owner_key=OWNER_KEY).status_code == 401               # the key alone, without being signed in
+    asked = remove()
+    assert asked.status_code == 428 and left() == 1                                    # an open browser alone changes nothing
+    assert remove(owner_key='wrong-key').status_code == 403 and remove(owner_key='\u00e9').status_code == 403 and left() == 1
+    asked = asked.json()['confirm']
+    proof = {'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'])}
+    assert remove(confirm=proof).status_code == 200 and left() == 0
+    assert remove(confirm=proof).status_code == 403                                    # one yes works once
+    again = shop.add_passkey()                                                         # every device lost: the key, then a new device
+    assert remove(owner_key=OWNER_KEY).status_code == 200 and left() == 0 and again
+    shop.run('DELETE FROM rate_limits')                                                # setup codes are limited per quarter of an hour
+    assert shop.add_passkey() and left() == 1
+    assert len(shop.rows("SELECT 1 FROM pay_outbox WHERE subject='AVARA Pay: approval access was removed'")) == 4  # two people told, twice
+    assert OWNER_KEY not in str(shop.rows("SELECT detail FROM audit_log"))
 
 
 def test_waiting_database_connections_are_clean_and_replaced_when_dead(shop):
@@ -629,7 +652,8 @@ def test_removed_people_cannot_decide_and_guessing_is_stopped(shop):
     shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', REVIEWER)
     key = shop.add_passkey()
     asked = shop.owner.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.owner_headers, json=APPROVAL).json()['confirm']
-    assert shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers, json={'email': REVIEWER}).status_code == 200
+    assert shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers,
+                           json={'email': REVIEWER, 'owner_key': OWNER_KEY}).status_code == 200
     late = shop.owner.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.owner_headers, json={
         **APPROVAL, 'confirm': {'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'])}})
     assert late.status_code == 403 and shop.approve(order_id).status_code == 403

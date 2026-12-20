@@ -713,6 +713,10 @@ class DeviceRemoval(Signed):
     device: str = Field(pattern=r'^[0-9a-f]{16}$')
 
 
+class AccessRemoval(ApproverEmail, Signed):
+    owner_key: str = Field(default='', max_length=200)  # the way out when every device is lost
+
+
 class Decision(Signed):
     reason: str = Field(default='', max_length=500)
 
@@ -1266,18 +1270,33 @@ def install(app, store) -> None:
         return no_store({'message': 'Device removed. Every other device was signed out.'})
 
     @app.post('/api/owner/pay/reviewers/revoke')
-    def revoke(data: ApproverEmail, request: Request):
-        """Taking access away only needs the owner session; giving it needs the Render allow list and the mailbox."""
-        actor = store.owner_session(request)
-        email = data.email.strip().lower()
+    def revoke(data: AccessRemoval, request: Request, background_tasks: BackgroundTasks):
+        """Confirmed with a passkey, or with the Owner key typed again: an open browser alone must not remove every device."""
+        email, ip, now = data.email.strip().lower(), store.client_ip(request), int(time.time())
+        if data.owner_key:
+            actor = _owner(request)
+            store.rate_limit(f'owner-login:{ip}', 10, 900)  # shared with the sign-in form
+            if not hmac.compare_digest(data.owner_key.strip().encode(), store.owner_key().encode()):
+                store.record(actor, 'owner_login_failed', f'reviewer:{email}', None, ip)
+                raise HTTPException(403, 'Owner key is incorrect.')
+        else:
+            confirmed_by = action_start(request, data)
+            actor = f'reviewer:{confirmed_by}'
         with store.db() as con:
             require_ready(con)
             con.execute('BEGIN IMMEDIATE')
+            if not data.owner_key:
+                authorise(con, confirmed_by)
             con.execute("UPDATE pay_reviewers SET state='revoked', code_hash=NULL, salt=NULL, password=NULL, updated=? "
-                        'WHERE email=?', (int(time.time()), email))
+                        'WHERE email=?', (now, email))
             con.execute('DELETE FROM pay_passkeys WHERE email=?', (email,))
             con.execute('DELETE FROM owner_sessions WHERE token_hash<>?', (_session_hash(request),))  # a lost phone may still be signed in
-            store.audit(con, actor, 'pay_reviewer_revoked', f'reviewer:{email}', None, store.client_ip(request))
+            how = 'the Owner key' if data.owner_key else 'a passkey or approval password'
+            store.audit(con, actor, 'pay_reviewer_revoked', f'reviewer:{email}', {'with': how}, ip)
+            tell_reviewers(con, f'revoked:{email}:{secrets.token_hex(8)}', 'AVARA Pay: approval access was removed',
+                           [f'{email} and all their devices were removed at {when(now)}, confirmed with {how}.',
+                            'If this was not you, change the Owner key now.'])
+        background_tasks.add_task(send_outbox)
         return no_store({'message': f'{email} can no longer sign in with a passkey or approve payments. Every other device was signed out.'})
 
     # ---- owner views

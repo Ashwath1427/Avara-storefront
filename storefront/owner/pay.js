@@ -183,6 +183,17 @@
     });
   }
 
+  /* A passkey confirms it. The Owner key is the way out when every device is lost. */
+  function removeAccess(email, done) {
+    const note = notice(), lost = el('details'), key = field('Owner key', {type: 'password', autocomplete: 'off'}), open = modal('Remove access', el('p', 'ap-muted', `${email} can no longer approve payments or sign in with a passkey. All their devices stop working at once.`));
+    const finish = async asking => { await asking; open.close(); done(); };
+    lost.append(el('summary', '', 'Lost every device?'), key, button('Remove with the Owner key', 'danger', async () => {
+      if (!key.input.value.trim()) throw new Error('Enter the Owner key.');
+      await finish(call('/api/owner/pay/reviewers/revoke', {email, owner_key: key.input.value}));
+    }, note));
+    open.append(button('Remove access', 'danger', () => finish(decide('/api/owner/pay/reviewers/revoke', {email}, `Remove every device of ${email}.`)), note), lost, note, button('Cancel', 'quiet', async () => open.close()));
+  }
+
   /* Also the way back in after losing a phone: the emailed code sets up the new one. */
   function setupDevice(done) {
     const note = notice(), good = el('p', 'ap-good'), steps = el('div'); good.setAttribute('role', 'status');
@@ -470,7 +481,7 @@
       const qr = s.merchant, live = box('', ...(qr ? [fact('Saved QR', `${qr.name} · ${qr.vpa}`), fact('Saved on', when(qr.created)), el('p', 'ap-muted', qr.live ? (s.enabled ? 'Customers see this QR.' : 'Ready. Customers see it when online payments are turned on.') : 'Your QR is saved. You do not need to upload it again. Customers cannot see it until it is also confirmed in Render.')] : [fact('Saved QR', 'No QR is set up')]));
       if (qr && !qr.live) { const pin = el('details'), code = el('code', '', qr.sha256); code.style.overflowWrap = 'anywhere'; pin.append(el('summary', '', 'Render value for AVARA_PAY_QR_SHA256'), code); live.append(pin); }
       const people = s.approvers.map(p => { const row = box('ap-line', box('', el('strong', '', p.email), el('span', 'ap-muted', p.passkeys ? `${p.passkeys} device${p.passkeys > 1 ? 's' : ''} can sign in and approve` : 'Uses an approval password'))), bad = notice();
-        row.append(button('Remove access', 'danger', async () => { if (confirm(`Remove payment approval from ${p.email}? All their devices stop working at once.`)) { await call('/api/owner/pay/reviewers/revoke', {email: p.email}); info = null; again(); } }, bad));
+        row.append(button('Remove access', 'danger', async () => removeAccess(p.email, () => { info = null; again(); }), bad));
         const list = p.devices.map(d => { const line = box('ap-line', box('', el('strong', '', d.name), el('span', 'ap-muted', `Added ${when(d.created)} · ${d.last_used ? 'last used ' + when(d.last_used) : 'not used yet'}`)));
           if (p.devices.length > 1) line.append(button('Remove', 'danger', async () => { await decide('/api/owner/pay/devices/revoke', {device: d.id}, `Remove ${d.name}. Every other device is signed out.`); info = null; again(); }, bad)); return line; });
         return box('ap-person', row, ...list, bad); });
@@ -480,7 +491,7 @@
         button('Count old screenshots', '', async () => { const d = await call('/api/owner/pay/cleanup?apply=false', {}); note.textContent = `${d.expired_screenshots} old screenshots and ${d.unfinished_uploads} unfinished uploads can be deleted.`; }, note),
         button('Delete old screenshots now', 'danger', async () => { const d = await decide('/api/owner/pay/cleanup?apply=true', {}, 'Permanently delete the screenshots that are past their date.'); note.textContent = `Deleted ${d.expired_screenshots} old screenshots and ${d.unfinished_uploads} unfinished uploads.`; }, note), note);
       root.replaceChildren(...[practiceNote(), card('Payment QR', fact('Online payments', s.enabled ? 'On' : 'Off'), live, file, preview, out, good),
-        card('Who can approve payments', ...(people.length ? people : [el('p', 'ap-muted', 'Nobody yet.')]), button('Set up this device', '', async () => setupDevice(again)), el('p', 'ap-muted', 'Set up each of your devices once: Windows PC, Mac, iPhone or Android. Lost your only device? Remove access, then set up the new one with an emailed code.')), advanced].filter(Boolean));
+        card('Who can approve payments', ...(people.length ? people : [el('p', 'ap-muted', 'Nobody yet.')]), button('Set up this device', '', async () => setupDevice(again)), el('p', 'ap-muted', 'Set up each of your devices once: Windows PC, Mac, iPhone or Android. Lost your only device? Choose Remove access, then “Lost every device?”, and set up the new one with an emailed code.')), advanced].filter(Boolean));
     });
   }
 
