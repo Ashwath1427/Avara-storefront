@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 try:  # Imported as storefront.server in tests, as server on Render.
-    from . import ai_chat, calls, licensing, remote, asp_security, csp, shared_free, retention
+    from . import ai_chat, calls, licensing, remote, asp_security, csp, shared_free, retention, pay
 except ImportError:
     import ai_chat
     import calls
@@ -44,6 +44,7 @@ except ImportError:
     import remote
     import asp_security
     import csp
+    import pay
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = os.environ.get('AVARA_STORE_DB', str(ROOT / 'store.db'))
@@ -119,6 +120,8 @@ async def lifespan(_app):
             ) from None
     if os.getenv('RENDER') == 'true' and os.getenv('AVARA_UPDATE_EMAILS', 'on').strip().lower() != 'off':
         threading.Thread(target=_update_email_loop, name='avara-update-emails', daemon=True).start()
+    if os.getenv('RENDER') == 'true':
+        threading.Thread(target=pay.outbox_loop, name='avara-pay-email', daemon=True).start()
     if os.getenv('RENDER') == 'true' and retention_mode() != 'off':  # the only retention schedule
         threading.Thread(target=_retention_loop, name='avara-retention', daemon=True).start()
     yield
@@ -147,6 +150,7 @@ def _signed_out(inst_id: str) -> bool:
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan,
               dependencies=[Depends(reject_signed_out)])
+pay.install(app, sys.modules[__name__])  # before the '/{page}' catch-all below
 
 # ------------------------------------------------------------------ memory watch
 # Render's free plan restarts the site above 512 MB (it happened once, 26 Nov 2026, cause unknown). If memory climbs
@@ -221,6 +225,8 @@ async def security_headers(request: Request, call_next):
     path = request.url.path
     if path.startswith(('/api/owner', '/api/admin')):  # private data must never be stored by a browser
         response.headers['Cache-Control'] = 'no-store'
+    if path.startswith('/owner/app'):  # check for a new version every time, or a phone keeps opening an old saved copy
+        response.headers['Cache-Control'] = 'no-cache'
     if path.startswith('/owner'):
         response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     if response.headers.get('content-type', '').startswith('text/html'):
@@ -360,6 +366,7 @@ def db():
         con.execute('ALTER TABLE orders ADD COLUMN deleted_at INTEGER')
     con.executescript(SQLITE_LICENSING_SCHEMA)
     con.executescript(ASP_SQLITE_SCHEMA)
+    con.executescript(pay.SQLITE_SCHEMA)
     asp_new = not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='asp_partners'").fetchone()
     con.executescript(ASP_ISOLATION_SQLITE_SCHEMA)
     if asp_new:
@@ -367,6 +374,8 @@ def db():
         con.execute("INSERT INTO asp_referral_owners SELECT id,'lavith' FROM asp_referrals")
         con.execute("INSERT INTO asp_partner_settings SELECT 'lavith',month,join_target,income_target_paise,"
                     "basic_commission_paise,pro_commission_paise,updated_at,updated_by FROM asp_month_settings")
+    if 'access_role' not in {row[1] for row in con.execute('PRAGMA table_info(owner_sessions)')}:
+        con.execute("ALTER TABLE owner_sessions ADD COLUMN access_role TEXT NOT NULL DEFAULT 'full'")
     entitlement_columns = {row[1] for row in con.execute('PRAGMA table_info(entitlements)')}
     if 'source_referral_reward_id' not in entitlement_columns:
         con.execute('ALTER TABLE entitlements ADD COLUMN source_referral_reward_id INTEGER')
@@ -469,7 +478,45 @@ CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
   target TEXT, detail TEXT, ip TEXT);
 CREATE TABLE IF NOT EXISTS owner_sessions (
-  token_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, ip TEXT);
+  token_hash TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, ip TEXT, access_role TEXT NOT NULL DEFAULT 'full');
+CREATE TABLE IF NOT EXISTS owner_archives (
+  id TEXT PRIMARY KEY, source_type TEXT NOT NULL, record_id TEXT NOT NULL, reason TEXT NOT NULL,
+  archived_at INTEGER NOT NULL, archived_by TEXT NOT NULL, restored_at INTEGER, restored_by TEXT);
+CREATE INDEX IF NOT EXISTS owner_archives_source_idx ON owner_archives(source_type,record_id,archived_at DESC);
+CREATE TABLE IF NOT EXISTS owner_account_segments (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id),
+  segment TEXT NOT NULL CHECK(segment IN ('external','internal_founder','internal_test','unknown')),
+  reason TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS owner_entitlement_origins (
+  entitlement_id INTEGER PRIMARY KEY REFERENCES entitlements(id),
+  origin TEXT NOT NULL CHECK(origin IN ('purchased','trial','free','complimentary','referral','migrated','unknown')),
+  reason TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS owner_payment_events (
+  id TEXT PRIMARY KEY,
+  source_type TEXT NOT NULL CHECK(source_type IN ('app_order','website_order','manual')),
+  source_id TEXT NOT NULL, account_id INTEGER REFERENCES users(id),
+  event_type TEXT NOT NULL CHECK(event_type IN ('receipt','refund')),
+  amount_paise INTEGER NOT NULL CHECK(amount_paise>0), currency TEXT NOT NULL DEFAULT 'INR' CHECK(currency='INR'),
+  occurred_at INTEGER NOT NULL, verification_status TEXT NOT NULL DEFAULT 'pending' CHECK(verification_status IN ('pending','verified','rejected')),
+  evidence_ciphertext TEXT NOT NULL, evidence_fingerprint TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE, reverses_event_id TEXT REFERENCES owner_payment_events(id),
+  reason TEXT NOT NULL, recorded_at INTEGER NOT NULL, recorded_by TEXT NOT NULL,
+  verified_at INTEGER, verified_by TEXT,
+  CHECK((event_type='receipt' AND reverses_event_id IS NULL) OR event_type='refund'));
+CREATE UNIQUE INDEX IF NOT EXISTS owner_payment_evidence_unique_idx ON owner_payment_events(evidence_fingerprint) WHERE verification_status IN ('pending','verified');
+CREATE INDEX IF NOT EXISTS owner_payment_account_idx ON owner_payment_events(account_id,occurred_at DESC);
+CREATE INDEX IF NOT EXISTS owner_payment_source_idx ON owner_payment_events(source_type,source_id,event_type,verification_status);
+CREATE TABLE IF NOT EXISTS owner_usage_events (
+  id TEXT PRIMARY KEY, user_id INTEGER REFERENCES users(id), installation_id TEXT REFERENCES app_installations(id),
+  feature TEXT NOT NULL CHECK(feature IN ('website','presentation','screen','ai','calls','remote_control','account')),
+  occurred_at INTEGER NOT NULL, source TEXT NOT NULL CHECK(source IN ('client_event','server_event')),
+  CHECK(user_id IS NOT NULL OR installation_id IS NOT NULL));
+CREATE INDEX IF NOT EXISTS owner_usage_feature_idx ON owner_usage_events(feature,occurred_at DESC);
+CREATE TABLE IF NOT EXISTS owner_recycle_entries (
+  id TEXT PRIMARY KEY, source_type TEXT NOT NULL CHECK(source_type IN ('review','early_access')),
+  record_id TEXT NOT NULL, reason TEXT NOT NULL, moved_at INTEGER NOT NULL, moved_by TEXT NOT NULL,
+  restored_at INTEGER, restored_by TEXT);
+CREATE INDEX IF NOT EXISTS owner_recycle_source_idx ON owner_recycle_entries(source_type,record_id,moved_at DESC);
 CREATE TABLE IF NOT EXISTS ai_turns (
   user_id INTEGER NOT NULL, week INTEGER NOT NULL, turn TEXT NOT NULL, part INTEGER NOT NULL DEFAULT 0,
   calls INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY(user_id, week, turn, part));
@@ -605,6 +652,19 @@ def owner_csrf(session_token: str) -> str:
     return hmac.new(session_token.encode(), b'avara-owner-csrf-v1', hashlib.sha256).hexdigest()
 
 
+def owner_extension_schema(con) -> tuple[bool, bool]:
+    """Feature-detect additive Owner migration prerequisites; never fail service startup."""
+    if isinstance(con, sqlite3.Connection):
+        columns = {row[1] for row in con.execute('PRAGMA table_info(owner_sessions)')}
+        archive = bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_archives'").fetchone())
+        return 'access_role' in columns, archive
+    row = con.execute(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='avara_store' AND table_name='owner_sessions' AND column_name='access_role'), "
+        "to_regclass('avara_store.owner_archives') IS NOT NULL"
+    ).fetchone()
+    return bool(row[0]), bool(row[1])
+
+
 def owner_session(request: Request):
     """Authorize an owner action and return the actor name for the audit log.
 
@@ -632,10 +692,14 @@ def owner_session(request: Request):
     with db() as con:
         if not licensing_ready(con):
             raise HTTPException(401, 'Owner sign-in required.')
-        row = con.execute('SELECT created FROM owner_sessions WHERE token_hash=? AND expires>?',
-                          (token_digest, int(time.time()))).fetchone()
+        role_ready, _archive_ready = owner_extension_schema(con)
+        query = 'SELECT created, access_role FROM owner_sessions WHERE token_hash=? AND expires>?' if role_ready else \
+                'SELECT created FROM owner_sessions WHERE token_hash=? AND expires>?'
+        row = con.execute(query, (token_digest, int(time.time()))).fetchone()
     if not row:
         raise HTTPException(401, 'Your owner session expired. Sign in again.')
+    if len(row) > 1 and row[1] == 'mobile':
+        raise HTTPException(403, 'This read-only mobile session cannot access Owner administration.')
     if str(getattr(request, 'method', 'GET')).upper() not in ('GET', 'HEAD', 'OPTIONS'):
         supplied = headers.get('x-csrf-token', '') or headers.get('X-CSRF-Token', '')
         if not supplied or not hmac.compare_digest(supplied, owner_csrf(token)):
@@ -1418,7 +1482,13 @@ def seo_robots():
 
 @app.get('/owner')
 def owner_page():
-    return FileResponse(ROOT / 'owner.html', headers={'Cache-Control': 'no-store'})
+    return FileResponse(ROOT / 'owner' / 'command.html', headers={'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive'})
+
+
+@app.get('/owner/admin')
+def owner_legacy_admin_page():
+    """Preserve the established Owner operations surface while the command centre rolls out."""
+    return FileResponse(ROOT / 'owner.html', headers={'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive'})
 
 
 @app.get('/ASP')
@@ -1447,6 +1517,16 @@ def study_quiz_setup_video():
 def study_quiz_setup_poster():
     return FileResponse(ROOT / 'media' / 'avara-study-quiz-setup-poster.jpg', media_type='image/jpeg',
                         headers={'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff'})
+
+@app.get('/plan-time.js')
+def plan_time_script():
+    return FileResponse(ROOT / 'plan-time.js', media_type='text/javascript', headers={'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'})
+
+
+@app.get('/owner/plans.js')
+def owner_plans_script():
+    return FileResponse(ROOT / 'owner' / 'plans.js', media_type='text/javascript', headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
 
 @app.get('/{page}.html')
 def page(page: str, request: Request):
@@ -1632,8 +1712,10 @@ def submit_review(data: ReviewSubmission, request: Request):
 
 
 @app.get('/api/admin/reviews')
-def admin_reviews(request: Request):
+def admin_reviews(request: Request, response: Response = None):
     owner_session(request)
+    if response is not None:
+        response.headers['Cache-Control'] = 'no-store'
     with db() as con:
         rows = con.execute("SELECT reviews.id,users.name,reviews.body,reviews.status FROM reviews JOIN users ON users.id=reviews.user_id ORDER BY reviews.id DESC LIMIT 200").fetchall()
     return {'reviews': [{'id': row[0], 'name': row[1], 'body': row[2], 'status': row[3]} for row in rows]}
@@ -2152,18 +2234,21 @@ def admin_orders(request: Request, include_deleted: bool = False):
     owner_session(request)
     with db() as con:
         activation_table(con)
+        _role_ready, archive_ready = owner_extension_schema(con)
+        archive_clause = " AND NOT EXISTS (SELECT 1 FROM owner_archives ar WHERE ar.source_type='website_order' AND ar.record_id=CAST(orders.id AS TEXT) AND ar.restored_at IS NULL)" if archive_ready else ''
         rows = con.execute(
             '''SELECT orders.id,users.name,users.email,orders.plan,orders.addon,orders.created,
                       orders.status,orders.approved_at,orders.delivery_email_status,installations.expires,
-                      installations.plan,installations.state,installations.paused_at,orders.platform,orders.deleted_at
+                      installations.plan,installations.state,installations.paused_at,orders.platform,orders.deleted_at,
+                      (SELECT ar.id FROM owner_archives ar WHERE ar.source_type='website_order' AND ar.record_id=CAST(orders.id AS TEXT) AND ar.restored_at IS NULL LIMIT 1)
                FROM orders JOIN users ON users.id=orders.user_id
                LEFT JOIN installations ON installations.order_id=orders.id
-               WHERE (? OR orders.deleted_at IS NULL) ORDER BY orders.id DESC''', (include_deleted,)
+               WHERE (? OR (orders.deleted_at IS NULL {archive_clause})) ORDER BY orders.id DESC'''.format(archive_clause=archive_clause), (include_deleted,)
         ).fetchall()
     return {'orders': [
         {'id': row[0], 'name': row[1], 'email': row[2], 'plan': licensing.plan_label(row[3]), 'addon': row[4],
          'created': row[5], 'status': row[6], 'approved_at': row[7], 'delivery_email_status': row[8],
-         'platform': row[13], 'deleted_at': row[14], 'bundle_ready': row[14] is None and plan_bundle_ready(row[3], row[13]), 'activation_expires': row[9],
+         'platform': row[13], 'deleted_at': row[14], 'owner_archive_id': row[15], 'bundle_ready': row[14] is None and plan_bundle_ready(row[3], row[13]), 'activation_expires': row[9],
          'activation_plan': row[10], 'activation_state': row[11], 'activation_paused_at': row[12]}
         for row in rows
     ]}
@@ -2171,6 +2256,7 @@ def admin_orders(request: Request, include_deleted: bool = False):
 
 @app.post('/api/admin/order/{order_id}/delete')
 def delete_order(order_id: int, request: Request):
+    """Cancel and hide an old website order. Nothing is removed: it sets deleted_at, and restore_order undoes it."""
     actor = owner_session(request)
     with db() as con:
         if not con.execute('SELECT 1 FROM orders WHERE id=?', (order_id,)).fetchone():
@@ -2179,7 +2265,7 @@ def delete_order(order_id: int, request: Request):
         _reverse_referral_for_legacy_order(con, order_id, int(time.time()))
         sync_legacy_order(con, order_id)
         audit(con, actor, 'legacy_order_deleted', f'order:{order_id}', None, client_ip(request))
-    return {'message': f'Order #{order_id} deleted. Downloads and activation are blocked. You can restore it from Show deleted orders.'}
+    return {'message': f'Order #{order_id} archived. Downloads and activation are blocked until you restore it.'}
 
 
 @app.post('/api/admin/order/{order_id}/restore')
@@ -2850,7 +2936,7 @@ def customer_contact(con, inst_id):
 
 
 def _date(seconds) -> str:
-    return time.strftime('%d %B %Y', time.gmtime(int(seconds)))
+    return time.strftime('%d %B %Y, %I:%M %p', time.gmtime(int(seconds) + 19800))
 
 
 # All owners (comma-separated on Render: AVARA_OWNER_EMAILS). No address is written here: this file is public.
@@ -2906,16 +2992,17 @@ def customer_email_body(kind: str, name: str, details: dict) -> str:
         'order_received': [f'Thank you for choosing AVARA {plan}' + (f' (₹{price:,})' if price else '') + '.',
                            f"Your one-time code is {details.get('code')}." if details.get('code') else '',
                            f'Email this code to the AVARA owner at {OWNER_CONTACT_EMAIL} together with your cash or UPI payment.',
-                           f"The code is valid until {_date(details['code_expires'])} (UTC)." if details.get('code_expires') else '',
+                           f"Or pay online by UPI: sign in at {details['pay_url']}" if details.get('pay_url') else '',
+                           f"The code is valid until {_date(details['code_expires'])} (India time)." if details.get('code_expires') else '',
                            'AVARA unlocks automatically as soon as the owner approves.'],
         'rejected': ['The AVARA owner did not approve your order.' + (f" Note: {details['reason']}" if details.get('reason') else ''),
                      'You can choose a plan again in AVARA to get a new code.'],
         'paused': ['Your AVARA plan was paused by the owner. AVARA is locked until it is resumed.',
                    'Reply to the owner if you have questions.'],
-        'resumed': [f'Your AVARA plan is active again until {_date(details.get('expires') or 0)} (UTC). The paused time was added back.'],
+        'resumed': [f'Your AVARA plan is active again until {_date(details.get('expires') or 0)} (India time). The paused time was added back.'],
         'cancelled': ['Your AVARA plan was cancelled. To use AVARA again, choose a plan in AVARA and send the owner the new code.'],
-        'plan_changed': [f'Your AVARA plan is now {plan}, active until {_date(details.get('expires') or 0)} (UTC).'],
-        'extended': [f'Your AVARA plan was extended. It is now active until {_date(details.get('expires') or 0)} (UTC).'],
+        'plan_changed': [f'Your AVARA plan is now {plan}, active until {_date(details.get('expires') or 0)} (India time).'],
+        'extended': [f'Your AVARA plan was extended. It is now active until {_date(details.get('expires') or 0)} (India time).'],
     }.get(kind, [details.get('message', '')])
     body = '\n\n'.join(line for line in lines if line)
     return f'Hello {name},\n\n{body}\n\nAVARA'
@@ -3087,6 +3174,8 @@ def grant_license_order(con, order_id: int, actor: str, method: str = 'manual', 
     if not row:
         raise LicenseError(404, 'Order not found.', 'unknown_order')
     order_status, inst_id, plan_id, digest, code_status, code_expires = row
+    if method != 'upi_qr' and pay.blocking_state(con, order_id):
+        raise LicenseError(409, 'This order has an AVARA Pay payment waiting. Decide it in AVARA Pay.', 'pay_review')
     if code_status != 'pending' or order_status != 'pending':
         used = 'approved' if 'approved' in (code_status, order_status) else code_status
         raise LicenseError(409, {
@@ -3574,6 +3663,9 @@ def installation_sign_in(mode: str, data: InstallationAccount, request: Request,
             current = con.execute('SELECT user_id FROM app_installations WHERE id=?', (inst_id,)).fetchone()[0]
             if current not in (None, row[0]) and con.execute('SELECT 1 FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone():
                 raise HTTPException(409, 'This computer already has a plan under another AVARA account. Sign in with that account.')
+            if current not in (None, row[0]) and pay.holds_computer(con, inst_id, row[0]):
+                raise HTTPException(409, 'A payment from another AVARA account is being checked for this computer. Sign in with '
+                                         'that account until it is answered.')
             con.execute('UPDATE app_installations SET user_id=? WHERE id=?', (row[0], inst_id))
             audit(con, f'user:{row[0]}', 'app_account_created' if created_name else 'app_signed_in', inst_id, None, ip)
             if created_name:
@@ -3643,6 +3735,9 @@ def register_installation(data: InstallationRegistration, request: Request, resp
         ).fetchone()
         if not (pending and pending[1] == plan['id'] and pending[2] > now):
             # Changing the plan (or an expired code) replaces the pending code.
+            if pending and pay.blocking_state(con, pending[0]):
+                raise HTTPException(409, 'A payment for this computer is being checked. Wait for the answer '
+                                         'on your AVARA Pay page before choosing another plan.')
             con.execute("UPDATE activation_codes SET status='superseded' WHERE installation_id=? AND status='pending'", (inst_id,))
             con.execute("UPDATE license_orders SET status='superseded', decided_at=? WHERE installation_id=? AND status='pending'",
                         (now, inst_id))
@@ -3689,7 +3784,9 @@ def register_installation(data: InstallationRegistration, request: Request, resp
                                  body=details, ref=f'license_order:{new_order}')
         queue_customer_email(background_tasks, contact, 'order_received',
                              {'plan': plan['name'], 'price_inr': plan['price_inr'], 'code': code_info and code_info.get('code'),
-                              'code_expires': code_info and code_info.get('expires_at')}, ref=f'license_order:{new_order}')
+                              'code_expires': code_info and code_info.get('expires_at'),
+                              'pay_url': (os.getenv('AVARA_STORE_PUBLIC_URL', '').strip().rstrip('/') or str(request.base_url).rstrip('/')) + '/pay'
+                                         if pay.enabled() and pay.pilot_allows(contact[2]) else None}, ref=f'license_order:{new_order}')
     return signed_status(payload, code_info, account)
 
 
@@ -4492,19 +4589,335 @@ def owner_login(data: OwnerLogin, request: Request):
     if not hmac.compare_digest(data.key.strip(), expected):
         record('anonymous', 'owner_login_failed', None, None, ip)
         raise HTTPException(401, 'Owner key is incorrect.')
-    token = secrets.token_urlsafe(32)
-    now = int(time.time())
+    return start_owner_session(request, 'full', 'owner_login')
+
+
+def start_owner_session(request: Request, role: str, action: str, target=None, check=None):
+    """Signs the Owner in. `check` runs in the same transaction and raises when this person may not."""
+    token, now, ip = secrets.token_urlsafe(32), int(time.time()), client_ip(request)
+    digest = hashlib.sha256(token.encode()).hexdigest()
     with db() as con:
         require_licensing(con)
+        role_ready, archive_ready = owner_extension_schema(con)
+        if role == 'mobile' and not (role_ready and archive_ready):
+            raise HTTPException(503, 'Owner mobile security schema is unavailable. Apply the reviewed Owner migration before enabling mobile access.')
+        if check:
+            con.execute('BEGIN IMMEDIATE')
+            check(con)
         con.execute('DELETE FROM owner_sessions WHERE expires<?', (now,))
-        con.execute('INSERT INTO owner_sessions(token_hash,created,expires,ip) VALUES (?,?,?,?)',
-                    (hashlib.sha256(token.encode()).hexdigest(), now, now + OWNER_SESSION_SECONDS, ip))
-        audit(con, 'owner:session:' + hashlib.sha256(token.encode()).hexdigest()[:8], 'owner_login', None, None, ip)
-    response = JSONResponse({'csrf': owner_csrf(token), 'expires': now + OWNER_SESSION_SECONDS})
+        if role_ready:
+            con.execute('INSERT INTO owner_sessions(token_hash,created,expires,ip,access_role) VALUES (?,?,?,?,?)',
+                        (digest, now, now + OWNER_SESSION_SECONDS, ip, role))
+        else:
+            con.execute('INSERT INTO owner_sessions(token_hash,created,expires,ip) VALUES (?,?,?,?)',
+                        (digest, now, now + OWNER_SESSION_SECONDS, ip))
+        audit(con, 'owner:mobile' if role == 'mobile' else 'owner:session:' + digest[:8], action, target, None, ip)
+    response = JSONResponse({'csrf': owner_csrf(token), 'expires': now + OWNER_SESSION_SECONDS,
+                             **({'access': 'read-only'} if role == 'mobile' else {})})
     response.set_cookie(OWNER_COOKIE, token, httponly=True, secure=cookie_secure(), samesite='strict',
                         max_age=OWNER_SESSION_SECONDS, path='/')
     response.headers['Cache-Control'] = 'no-store'
     return response
+
+
+@app.post('/api/owner/mobile/login')
+def owner_mobile_login(data: OwnerLogin, request: Request):
+    """Issue a distinct read-only session for the Owner PWA. Full Owner keys are never accepted here."""
+    expected = os.getenv('AVARA_OWNER_MOBILE_KEY', '').strip()
+    if len(expected) < 24:
+        raise HTTPException(503, 'Read-only mobile access is not configured.')
+    ip = client_ip(request)
+    rate_limit(f'owner-mobile-login:{ip}', 10, 900)
+    if not hmac.compare_digest(data.key.strip(), expected):
+        record('anonymous', 'owner_mobile_login_failed', None, None, ip)
+        raise HTTPException(401, 'Mobile access key is incorrect.')
+    return start_owner_session(request, 'mobile', 'owner_mobile_login')
+
+
+def owner_mobile_session(request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    token = (getattr(request, 'cookies', None) or {}).get(OWNER_COOKIE, '')
+    if not token or len(token) > 128:
+        raise HTTPException(401, 'Read-only mobile sign-in required.')
+    with db() as con:
+        role_ready, _archive_ready = owner_extension_schema(con)
+        if not role_ready:
+            raise HTTPException(503, 'Owner mobile security schema is unavailable. Apply the reviewed Owner migration before enabling mobile access.')
+        row = con.execute("SELECT 1 FROM owner_sessions WHERE token_hash=? AND expires>? AND access_role='mobile'",
+                          (hashlib.sha256(token.encode()).hexdigest(), int(time.time()))).fetchone()
+    if not row:
+        raise HTTPException(401, 'Your mobile session expired. Sign in again.')
+    return token
+
+
+@app.get('/api/owner/mobile/session')
+def owner_mobile_session_info(request: Request, response: Response):
+    token = owner_mobile_session(request, response)
+    return {'actor': 'owner:mobile', 'csrf': owner_csrf(token), 'access': 'read-only'}
+
+
+@app.post('/api/owner/mobile/logout')
+def owner_mobile_logout(request: Request):
+    token = owner_mobile_session(request, Response())
+    supplied = (getattr(request, 'headers', {}) or {}).get('x-csrf-token', '')
+    if not supplied or not hmac.compare_digest(supplied, owner_csrf(token)):
+        raise HTTPException(403, 'Security check failed. Reload the Owner app and try again.')
+    with db() as con:
+        con.execute("DELETE FROM owner_sessions WHERE token_hash=? AND access_role='mobile'",
+                    (hashlib.sha256(token.encode()).hexdigest(),))
+        audit(con, 'owner:mobile', 'owner_mobile_logout', None, None, client_ip(request))
+    response = JSONResponse({'message': 'Signed out.'})
+    response.delete_cookie(OWNER_COOKIE, path='/', secure=cookie_secure(), httponly=True, samesite='strict')
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.get('/api/owner/mobile/overview')
+def owner_mobile_overview(request: Request, response: Response, days: int = 30):
+    owner_mobile_session(request, response)
+    days = max(7, min(int(days), 365))
+    with db() as con:
+        require_licensing(con)
+        now = int(time.time())
+        since = now - days * 86400
+        counts = con.execute("SELECT COUNT(*), SUM(CASE WHEN state='active' AND expires_at>? THEN 1 ELSE 0 END), "
+                             "SUM(CASE WHEN plan_id='free' AND state='active' AND expires_at>? THEN 1 ELSE 0 END), "
+                             "SUM(CASE WHEN plan_id='pro_trial' AND state='active' AND expires_at>? THEN 1 ELSE 0 END) "
+                             "FROM entitlements", (now, now, now)).fetchone()
+        pending = con.execute("SELECT (SELECT COUNT(*) FROM license_orders WHERE status='pending') + (SELECT COUNT(*) FROM orders WHERE status='pending' AND deleted_at IS NULL)").fetchone()[0]
+        accounts = con.execute('SELECT COUNT(*) FROM users WHERE email NOT LIKE ?', ('%@' + DELETED_EMAIL_DOMAIN,)).fetchone()[0]
+        entries = con.execute('SELECT at, action FROM audit_log ORDER BY at DESC LIMIT 6').fetchall()
+        segment_ready = bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_account_segments'").fetchone()) if isinstance(con, sqlite3.Connection) else bool(con.execute("SELECT to_regclass(?)", ('avara_store.owner_account_segments',)).fetchone()[0])
+        receipt_metrics = {'verified_receipts': None, 'verified_refunds': None, 'paying_customers': None,
+                           'verified_receipt_paise': None, 'verified_refund_paise': None, 'net_verified_paise': None}
+        if segment_ready:
+            payment = con.execute("SELECT event_type,COUNT(*),SUM(amount_paise) FROM owner_payment_events p JOIN owner_account_segments s ON s.user_id=p.account_id WHERE p.verification_status='verified' AND s.segment='external' AND p.occurred_at>=? AND p.occurred_at<=? GROUP BY event_type", (since, now)).fetchall()
+            receipts = next((r for r in payment if r[0]=='receipt'), None)
+            refunds = next((r for r in payment if r[0]=='refund'), None)
+            paying = con.execute("SELECT COUNT(DISTINCT p.account_id) FROM owner_payment_events p JOIN owner_account_segments s ON s.user_id=p.account_id WHERE p.event_type='receipt' AND p.verification_status='verified' AND s.segment='external' AND p.occurred_at>=? AND p.occurred_at<=?", (since, now)).fetchone()[0]
+            receipt_metrics = {'verified_receipts': receipts[1] if receipts else 0, 'verified_refunds': refunds[1] if refunds else 0,
+                               'paying_customers': paying, 'verified_receipt_paise': receipts[2] or 0 if receipts else 0,
+                               'verified_refund_paise': refunds[2] or 0 if refunds else 0,
+                               'net_verified_paise': (receipts[2] or 0 if receipts else 0) - (refunds[2] or 0 if refunds else 0)}
+        usage = {'available': False, 'total': None}
+        if os.getenv('AVARA_OWNER_DATA_MODE') == 'synthetic' or os.getenv('AVARA_OWNER_USAGE_EVENTS_ENABLED') == '1':
+            rows = con.execute('SELECT feature,COUNT(*) FROM owner_usage_events WHERE occurred_at>=? AND occurred_at<=? GROUP BY feature ORDER BY COUNT(*) DESC', (since, now)).fetchall()
+            usage = {'available': True, 'total': sum(r[1] for r in rows), 'features': [{'feature': r[0], 'count': r[1]} for r in rows]}
+        growth_raw = con.execute("SELECT at FROM audit_log WHERE action IN ('account_created','app_account_created') AND at>=? AND at<=? ORDER BY at", (since, now)).fetchall()
+        growth = {}
+        for row in growth_raw:
+            key = time.strftime('%Y-%m-%d', time.gmtime(int(row[0]) + 19800))
+            growth[key] = growth.get(key, 0) + 1
+        growth = [{'date': time.strftime('%Y-%m-%d', time.gmtime(since + 19800 + offset*86400)),
+                   'count': growth.get(time.strftime('%Y-%m-%d', time.gmtime(since + 19800 + offset*86400)), 0)} for offset in range(days+1)]
+        active_installations = con.execute('SELECT COUNT(*) FROM app_installations WHERE last_seen>=?', (now-30*86400,)).fetchone()[0]
+        renewals = con.execute("SELECT COUNT(*) FROM entitlements WHERE state='active' AND expires_at>? AND expires_at<=?", (now, now+30*86400)).fetchone()[0]
+        pending_reviews = con.execute("SELECT COUNT(*) FROM reviews WHERE status='pending'").fetchone()[0]
+        pay_waiting = pay.waiting_count(con)
+    return {'environment': 'synthetic' if os.getenv('AVARA_OWNER_DATA_MODE') == 'synthetic' else 'live', 'days': days,
+            'payments': receipt_metrics, 'usage': usage, 'growth': growth,
+            'metrics': {'accounts': accounts, 'entitlements': counts[0] or 0, 'active': counts[1] or 0,
+                        'free': counts[2] or 0, 'trials': counts[3] or 0,
+                        'pending_orders': pending, 'pay_waiting': pay_waiting, 'verified_revenue_paise': receipt_metrics['net_verified_paise'],
+                        'installations': active_installations, 'renewals_30d': renewals, 'pending_reviews': pending_reviews,
+                        'payment_data': 'verified ledger' if segment_ready else 'unavailable', 'usage_events': usage['total']},
+            'activity': [{'at': r[0], 'action': r[1]} for r in entries], 'server_time': now}
+
+
+@app.get('/api/owner/mobile/payments')
+def owner_mobile_payments(request: Request, response: Response, event_type: str = '', page: int = 1, limit: int = 25):
+    """Read-only verified payment summaries for the mobile Owner role; no identity or evidence fields."""
+    owner_mobile_session(request, response)
+    response.headers['Cache-Control'] = 'no-store'
+    if event_type not in ('', 'receipt', 'refund'):
+        raise HTTPException(400, 'Unknown payment event filter.')
+    page, limit = max(1, min(int(page), 10000)), max(10, min(int(limit), 100))
+    with db() as con:
+        if isinstance(con, sqlite3.Connection):
+            ready = bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_payment_events'").fetchone()) and bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_account_segments'").fetchone())
+        else:
+            ready = bool(con.execute("SELECT to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL",
+                                     ('avara_store.owner_payment_events','avara_store.owner_account_segments')).fetchone()[0])
+        if not ready:
+            raise HTTPException(503, 'Verified payments are unavailable until the reviewed payment ledger is installed.')
+        where = "p.verification_status='verified' AND s.segment='external'" + (' AND p.event_type=?' if event_type else '')
+        args = (event_type,) if event_type else ()
+        total = con.execute('SELECT COUNT(*) FROM owner_payment_events p JOIN owner_account_segments s ON s.user_id=p.account_id WHERE '+where, args).fetchone()[0]
+        rows = con.execute('SELECT p.event_type,p.amount_paise,p.currency,p.occurred_at,p.source_type FROM owner_payment_events p JOIN owner_account_segments s ON s.user_id=p.account_id WHERE '+where+' ORDER BY p.occurred_at DESC,p.id DESC LIMIT ? OFFSET ?',
+                           tuple(args)+(limit,(page-1)*limit)).fetchall()
+    return {'events':[{'event_type':r[0],'amount_paise':r[1],'currency':r[2],'occurred_at':r[3],
+                       'source_type':r[4]} for r in rows], 'total':total,'page':page,'per_page':limit,
+            'read_only':True,'identity_returned':False,'evidence_returned':False}
+
+
+def _mask_owner_email(value: str) -> str:
+    local, sep, domain = (value or '').partition('@')
+    return (local[:1] + '•••@' + domain) if sep else 'Hidden'
+
+
+def _owner_mobile_customer_page(request: Request, response: Response, q: str, page: int):
+    owner_mobile_session(request, response)
+    page, limit = max(1, min(page, 10000)), 25
+    q = q.strip()[:120]
+    where, args = "email NOT LIKE ?", ['%@' + DELETED_EMAIL_DOMAIN]
+    if q:
+        where += " AND (lower(name) LIKE ? OR lower(email) LIKE ? OR CAST(id AS TEXT)=?)"
+        args += ['%' + q.lower() + '%', '%' + q.lower() + '%', q.lstrip('#')]
+    with db() as con:
+        total = con.execute(f'SELECT COUNT(*) FROM users WHERE {where}', tuple(args)).fetchone()[0]
+        rows = con.execute(f'SELECT id,name,email FROM users WHERE {where} ORDER BY id DESC LIMIT ? OFFSET ?',
+                           tuple(args + [limit, (page - 1) * limit])).fetchall()
+        ids = [r[0] for r in rows]
+        plans = {}
+        if ids and licensing_ready(con):
+            ph = ','.join('?' for _ in ids)
+            for r in con.execute(f"SELECT COALESCE(i.user_id,o.user_id), COUNT(*) FROM entitlements e "
+                                 f"LEFT JOIN app_installations i ON i.id=e.installation_id "
+                                 f"LEFT JOIN orders o ON o.id=e.legacy_order_id "
+                                 f"WHERE COALESCE(i.user_id,o.user_id) IN ({ph}) GROUP BY 1", tuple(ids)):
+                plans[r[0]] = r[1]
+    return {'customers': [{'name': r[1] or 'Customer', 'email': _mask_owner_email(r[2]),
+                           'entitlements': plans.get(r[0], 0)} for r in rows],
+            'page': page, 'per_page': limit, 'total': total, 'server_time': int(time.time())}
+
+
+@app.get('/api/owner/mobile/customers')
+def owner_mobile_customers(request: Request, response: Response, page: int = 1):
+    return _owner_mobile_customer_page(request, response, '', page)
+
+
+class OwnerMobileCustomerSearch(BaseModel):
+    q: str = Field(default='', max_length=120)
+    page: int = Field(default=1, ge=1, le=10000)
+
+
+@app.post('/api/owner/mobile/customers/search')
+def owner_mobile_customer_search(data: OwnerMobileCustomerSearch, request: Request, response: Response):
+    token = owner_mobile_session(request, response)
+    supplied = (getattr(request, 'headers', {}) or {}).get('x-csrf-token', '')
+    if not supplied or not hmac.compare_digest(supplied, owner_csrf(token)):
+        raise HTTPException(403, 'Security check failed. Reload the Owner app and try again.')
+    return _owner_mobile_customer_page(request, response, data.q, data.page)
+
+
+@app.get('/api/owner/mobile/orders')
+def owner_mobile_orders(request: Request, response: Response):
+    owner_mobile_session(request, response)
+    with db() as con:
+        require_licensing(con)
+        app_rows = con.execute("SELECT p.name,o.status,o.created FROM license_orders o JOIN plans p ON p.id=o.plan_id "
+                               "WHERE NOT EXISTS (SELECT 1 FROM owner_archives ar WHERE ar.source_type='app_order' AND ar.record_id=CAST(o.id AS TEXT) AND ar.restored_at IS NULL) "
+                               "ORDER BY o.created DESC LIMIT 100").fetchall()
+        web_rows = con.execute("SELECT o.plan,o.status,o.created FROM orders o WHERE o.deleted_at IS NULL "
+                               "AND NOT EXISTS (SELECT 1 FROM owner_archives ar WHERE ar.source_type='website_order' AND ar.record_id=CAST(o.id AS TEXT) AND ar.restored_at IS NULL) "
+                               "ORDER BY o.created DESC LIMIT 100").fetchall()
+    rows = sorted([*app_rows, *web_rows], key=lambda r: r[2] or 0, reverse=True)[:100]
+    return {'orders': [{'plan': licensing.plan_label(r[0]), 'status': r[1], 'created': r[2]} for r in rows], 'server_time': int(time.time())}
+
+
+@app.get('/api/owner/mobile/installations')
+def owner_mobile_installations(request: Request, response: Response):
+    owner_mobile_session(request, response)
+    with db() as con:
+        require_licensing(con)
+        now = int(time.time())
+        rows = con.execute("SELECT p.name,e.state,e.expires_at,i.platform,i.last_seen,e.plan_id,e.starts_at,e.paused_at,"
+                           "e.source_order_id,e.legacy_order_id,e.source_referral_reward_id FROM entitlements e "
+                           "JOIN plans p ON p.id=e.plan_id LEFT JOIN app_installations i ON i.id=e.installation_id "
+                           "WHERE NOT EXISTS (SELECT 1 FROM owner_archives ar WHERE ar.source_type='entitlement' AND ar.record_id=CAST(e.id AS TEXT) AND ar.restored_at IS NULL) "
+                           "ORDER BY e.updated_at DESC LIMIT 100").fetchall()
+        money = verified_money(con, [source for r in rows for source in (('app_order', r[8]), ('website_order', r[9]))])
+    return {'installations': [{'plan': licensing.plan_label(r[0]), 'status': 'expired' if r[1] == 'active' and r[2] <= now else r[1],
+                               'type_label': SUBSCRIPTION_TYPES[subscription_type(r[5], r[8], r[9], r[10], money)],
+                               'plan_id': r[5], 'starts_at': r[6], 'paused_at': r[7],
+                               'expires_at': r[2], 'platform': r[3], 'last_seen': r[4]} for r in rows], 'server_time': now}
+
+
+@app.get('/api/owner/mobile/activity')
+def owner_mobile_activity(request: Request, response: Response):
+    owner_mobile_session(request, response)
+    with db() as con:
+        rows = con.execute('SELECT at,action FROM audit_log ORDER BY at DESC LIMIT 100').fetchall()
+    return {'entries': [{'at': r[0], 'action': r[1]} for r in rows]}
+
+
+@app.get('/api/owner/mobile/feedback')
+def owner_mobile_feedback(request: Request, response: Response):
+    """What customers wrote, newest first. Publishing and answering stay on the desktop Owner page."""
+    owner_mobile_session(request, response)
+    with db() as con:
+        rows = con.execute('SELECT u.name,r.body,r.status FROM reviews r JOIN users u ON u.id=r.user_id ORDER BY r.id DESC LIMIT 50').fetchall()
+    return {'feedback': [{'name': r[0], 'body': r[1], 'status': r[2]} for r in rows], 'read_only': True}
+
+
+@app.get('/api/owner/mobile/archive')
+def owner_mobile_archive(request: Request, response: Response, limit: int = 50):
+    """Read-only archive summaries; omit record IDs, reasons, actors and financial evidence."""
+    owner_mobile_session(request, response)
+    with db() as con:
+        _role_ready, archive_ready = owner_extension_schema(con)
+        if not archive_ready:
+            raise HTTPException(503, 'Archive is unavailable until its schema is installed.')
+        rows = con.execute('SELECT source_type, archived_at FROM owner_archives WHERE restored_at IS NULL '
+                           'ORDER BY archived_at DESC LIMIT ?', (max(1, min(int(limit), 100)),)).fetchall()
+    return {'archives': [{'type': r[0], 'archived_at': r[1]} for r in rows], 'read_only': True}
+
+
+class OwnerEarlyAccessSearch(BaseModel):
+    q: str = Field(default='', max_length=120)
+    status: str = Field(default='', max_length=32)
+    page: int = Field(default=1, ge=1, le=10000)
+
+
+def _owner_early_access_rows(con, q: str, status: str, page: int, limit: int = 50):
+    where, args = [], []
+    q = q.strip()[:120]
+    status = status.strip()[:32]
+    if status:
+        where.append('status=?')
+        args.append(status)
+    if q:
+        where.append('(lower(name) LIKE ? OR lower(email) LIKE ? OR lower(preferred_plan) LIKE ? OR lower(program_version) LIKE ?)')
+        pattern = '%' + q.lower() + '%'
+        args.extend([pattern, pattern, pattern, pattern])
+    clause = ' WHERE ' + ' AND '.join(where) if where else ''
+    total = con.execute('SELECT COUNT(*) FROM early_access_registrations' + clause, tuple(args)).fetchone()[0]
+    columns = 'id,created_at,name,email,preferred_plan,operating_system,program_version,status,email_consent,feedback,sheets_status,owner_email_status,customer_email_status'
+    rows = con.execute(f'SELECT {columns} FROM early_access_registrations{clause} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?',
+                       tuple(args + [limit, (page - 1) * limit])).fetchall()
+    return total, rows
+
+
+@app.post('/api/owner/early-access/search')
+def owner_early_access_search(data: OwnerEarlyAccessSearch, request: Request, response: Response):
+    actor = owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    token = (getattr(request, 'cookies', None) or {}).get(OWNER_COOKIE, '')
+    if actor.startswith('owner:session:'):
+        supplied = (getattr(request, 'headers', {}) or {}).get('x-csrf-token', '')
+        if not supplied or not hmac.compare_digest(supplied, owner_csrf(token)):
+            raise HTTPException(403, 'Security check failed. Reload the Owner console and try again.')
+    with db() as con:
+        total, rows = _owner_early_access_rows(con, data.q, data.status, data.page)
+    return {'registrations': [{'id': r[0], 'created_at': r[1], 'name': r[2], 'email': r[3],
+                               'preferred_plan': r[4], 'operating_system': r[5], 'program_version': r[6],
+                               'status': r[7], 'email_consent': bool(r[8]), 'feedback': r[9],
+                               'sheet_delivery': r[10], 'owner_notice_delivery': r[11],
+                               'customer_notice_delivery': r[12]} for r in rows],
+            'total': total, 'page': data.page, 'per_page': 50, 'read_only': True,
+            'server_time': int(time.time())}
+
+
+@app.get('/api/owner/mobile/early-access')
+def owner_mobile_early_access(request: Request, response: Response, page: int = 1):
+    owner_mobile_session(request, response)
+    page, limit = max(1, min(page, 10000)), 25
+    with db() as con:
+        total, rows = _owner_early_access_rows(con, '', '', page, limit)
+    return {'registrations': [{'email': _mask_owner_email(r[3]), 'preferred_plan': r[4],
+                               'program_version': r[6], 'status': r[7], 'created_at': r[1]}
+                              for r in rows], 'total': total, 'page': page,
+            'per_page': limit, 'read_only': True, 'server_time': int(time.time())}
 
 
 @app.get('/api/owner/session')
@@ -4844,9 +5257,13 @@ class EntitlementChange(BaseModel):
     action: str = Field(pattern=r'^(pause|resume|cancel|change_plan|extend)$')
     plan_id: str | None = Field(default=None, pattern=r'^[a-z_]{2,40}$')
     days: int = Field(default=30, ge=1, le=400)
+    version: str | None = Field(default=None, pattern=r'^[0-9a-f]{20}$')  # what the owner saw; required to change a plan
+    reason: str = Field(default='', max_length=300)
 
 
 def _order_rows(con, where: str, params: tuple, limit=200):
+    _role_ready, archive_ready = owner_extension_schema(con)
+    archive_clause = " AND NOT EXISTS (SELECT 1 FROM owner_archives ar WHERE ar.source_type='app_order' AND ar.record_id=CAST(o.id AS TEXT) AND ar.restored_at IS NULL)" if archive_ready else ''
     rows = con.execute(
         f'''SELECT o.id, o.status, o.plan_id, p.name, o.price_inr, o.created, c.expires_at, c.status, c.hint,
                    o.installation_id, i.platform, i.app_version, i.last_seen, o.decided_at, o.decided_by,
@@ -4855,7 +5272,8 @@ def _order_rows(con, where: str, params: tuple, limit=200):
             JOIN plans p ON p.id=o.plan_id JOIN app_installations i ON i.id=o.installation_id
             LEFT JOIN entitlements e ON e.installation_id=o.installation_id
             LEFT JOIN users u ON u.id=i.user_id
-            WHERE {where} ORDER BY o.id DESC LIMIT {int(limit)}''', params,
+            WHERE ({where}) {archive_clause}
+            ORDER BY o.id DESC LIMIT {int(limit)}'''.format(where=where, archive_clause=archive_clause, limit=int(limit)), params,
     ).fetchall()
     now = int(time.time())
     return [{
@@ -4907,14 +5325,20 @@ def owner_license_orders(request: Request, response: Response, status: str = 'al
     with db() as con:
         require_licensing(con)
         orders = _order_rows(con, ' AND '.join(clauses), tuple(params))
+        _role_ready, archive_ready = owner_extension_schema(con)
+        archive_filter = " WHERE NOT EXISTS (SELECT 1 FROM owner_archives ar WHERE ar.source_type='app_order' AND ar.record_id=CAST(o.id AS TEXT) AND ar.restored_at IS NULL)" if archive_ready else ''
         counts = dict(con.execute(
             "SELECT CASE WHEN o.status='pending' AND c.expires_at<=? THEN 'expired' ELSE o.status END, COUNT(*) "
-            'FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash GROUP BY 1', (now,),
+            "FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash" + archive_filter + " GROUP BY 1", (now,),
         ).fetchall())
         # One list for everything: orders from the old website sit among the app orders, newest first.
         website = _website_order_rows(con, status, q, now)
-    for item in website:
-        counts[item['status']] = counts.get(item['status'], 0) + 1
+        website_archive = " AND NOT EXISTS (SELECT 1 FROM owner_archives ar WHERE ar.source_type='website_order' AND ar.record_id=CAST(o.id AS TEXT) AND ar.restored_at IS NULL)" if archive_ready else ''
+        website_counts = con.execute(
+            'SELECT status,COUNT(*) FROM orders o WHERE o.deleted_at IS NULL' + website_archive + ' GROUP BY status'
+        ).fetchall()
+    for order_status, count in website_counts:
+        counts[order_status] = counts.get(order_status, 0) + count
     orders = sorted(orders + website, key=lambda item: item['created'] or 0, reverse=True)
     for item in orders:
         item.setdefault('source', 'app')
@@ -4931,56 +5355,116 @@ def _deletable(item) -> bool:
 
 @app.post('/api/owner/orders/{source}/{order_id}/delete')
 def owner_delete_order(source: str, order_id: int, request: Request):
-    """Permanently remove a finished order (app or website). Orders behind a running plan cannot be deleted."""
-    actor = owner_session(request)
-    now = int(time.time())
+    """Permanently destructive order deletion is disabled; use the audited archive workflow."""
+    owner_session(request)
+    raise HTTPException(410, 'Permanent order deletion is disabled to preserve payment and entitlement history. Use Archive.')
+
+
+class OwnerArchiveRequest(BaseModel):
+    source_type: str = Field(pattern=r'^(app_order|website_order|entitlement)$')
+    record_id: str = Field(min_length=1, max_length=80)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@app.post('/api/owner/archives')
+def owner_archive_record(data: OwnerArchiveRequest, request: Request):
+    actor, now = owner_session(request), int(time.time())
+    reason = data.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(400, 'Give a reason with at least five non-space characters.')
+    source_id = data.record_id.strip()
+    if not source_id.isdigit():
+        raise HTTPException(400, 'Record ID must be numeric.')
+    record_id = int(source_id)
     with db() as con:
         require_licensing(con)
-        if source == 'app':
-            row = con.execute('SELECT o.status, o.code_hash, c.expires_at FROM license_orders o '
-                              'JOIN activation_codes c ON c.code_hash=o.code_hash WHERE o.id=?', (order_id,)).fetchone()
+        _role_ready, archive_ready = owner_extension_schema(con)
+        if not archive_ready:
+            raise HTTPException(503, 'Owner archival schema is unavailable. Apply the reviewed Owner migration before using Archive.')
+        con.execute('BEGIN IMMEDIATE')
+        if data.source_type == 'app_order':
+            row = con.execute("SELECT o.status,c.expires_at FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash WHERE o.id=?", (record_id,)).fetchone()
+            active = con.execute("SELECT 1 FROM entitlements WHERE source_order_id=? AND state IN ('active','paused') AND expires_at>?", (record_id, now)).fetchone()
             if not row:
                 raise HTTPException(404, 'Order not found.')
-            status = 'expired' if row[0] == 'pending' and row[2] <= now else row[0]
-            running = con.execute("SELECT 1 FROM entitlements WHERE source_order_id=? AND state IN ('active','paused')",
-                                  (order_id,)).fetchone()
-            if status == 'pending':
-                raise HTTPException(409, 'This order is still waiting. Approve it, or use Cancel order first.')
-            if running:
-                raise HTTPException(409, 'This order is behind a running plan. Cancel the plan under Installations first.')
-            con.execute('UPDATE entitlements SET source_order_id=NULL WHERE source_order_id=?', (order_id,))
-            con.execute('DELETE FROM license_orders WHERE id=?', (order_id,))
-            con.execute('DELETE FROM activation_codes WHERE code_hash=? AND NOT EXISTS '
-                        '(SELECT 1 FROM license_orders WHERE code_hash=?)', (row[1], row[1]))
-        elif source == 'website':
-            if not con.execute('SELECT 1 FROM orders WHERE id=?', (order_id,)).fetchone():
+            if row[0] == 'pending' and row[1] > now or active:
+                raise HTTPException(409, 'Waiting or currently active orders cannot be archived.')
+        elif data.source_type == 'website_order':
+            row = con.execute('SELECT status FROM orders WHERE id=?', (record_id,)).fetchone()
+            active = con.execute("SELECT 1 FROM entitlements WHERE legacy_order_id=? AND state IN ('active','paused') AND expires_at>?", (record_id, now)).fetchone()
+            if not row:
                 raise HTTPException(404, 'Order not found.')
-            if con.execute("SELECT 1 FROM entitlements WHERE legacy_order_id=? AND state IN ('active','paused')",
-                           (order_id,)).fetchone():
-                raise HTTPException(409, 'This order is behind a running plan. Cancel the plan under Installations first.')
-            con.execute('DELETE FROM entitlements WHERE legacy_order_id=? AND state NOT IN (?,?)', (order_id, 'active', 'paused'))
-            for table in ('installations', 'order_email', 'order_recoveries'):
-                try:
-                    con.execute(f'DELETE FROM {table} WHERE order_id=?', (order_id,))
-                except sqlite3.Error:
-                    pass
-            con.execute('DELETE FROM orders WHERE id=?', (order_id,))
+            if row[0] == 'pending' or active:
+                raise HTTPException(409, 'Waiting or currently active orders cannot be archived.')
         else:
-            raise HTTPException(404)
-        audit(con, actor, 'order_deleted', f'{source}_order:{order_id}', {}, client_ip(request))
-    return {'message': f'Order #{order_id} deleted.'}
+            row = con.execute('SELECT state,expires_at FROM entitlements WHERE id=?', (record_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, 'Entitlement not found.')
+            if row[0] in ('active','paused') and row[1] > now:
+                raise HTTPException(409, 'Currently active entitlements cannot be archived.')
+        existing = con.execute('SELECT id FROM owner_archives WHERE source_type=? AND record_id=? AND restored_at IS NULL',
+                               (data.source_type, str(record_id))).fetchone()
+        if existing:
+            raise HTTPException(409, 'This record is already archived.')
+        archive_id = uuid.uuid4().hex
+        con.execute('INSERT INTO owner_archives(id,source_type,record_id,reason,archived_at,archived_by) VALUES (?,?,?,?,?,?)',
+                    (archive_id, data.source_type, str(record_id), reason, now, actor))
+        audit(con, actor, 'owner_record_archived', f'{data.source_type}:{record_id}', {'archive_id': archive_id}, client_ip(request))
+    return {'id': archive_id, 'archived_at': now, 'message': 'Record archived. Source, payment and entitlement rows were retained.'}
+
+
+@app.get('/api/owner/archives')
+def owner_archives(request: Request, response: Response, q: str = '', limit: int = 100):
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    with db() as con:
+        _role_ready, archive_ready = owner_extension_schema(con)
+    if not archive_ready:
+        raise HTTPException(503, 'Owner archival schema is unavailable. Apply the reviewed Owner migration before using Archive.')
+    limit = max(1, min(limit, 200))
+    q = q.strip()[:100]
+    clause, args = ('restored_at IS NULL', [])
+    if q:
+        clause += ' AND (record_id=? OR lower(reason) LIKE ? OR lower(source_type) LIKE ?)'
+        args += [q.lstrip('#'), '%' + q.lower() + '%', '%' + q.lower() + '%']
+    with db() as con:
+        rows = con.execute(f'SELECT id,source_type,record_id,reason,archived_at,archived_by FROM owner_archives WHERE {clause} ORDER BY archived_at DESC LIMIT ?',
+                           tuple(args + [limit])).fetchall()
+    return {'archives': [{'id': r[0], 'source_type': r[1], 'record_id': r[2], 'reason': r[3],
+                          'archived_at': r[4], 'archived_by': r[5]} for r in rows]}
+
+
+@app.post('/api/owner/archives/{archive_id}/restore')
+def owner_restore_archive(archive_id: str, request: Request):
+    actor, now = owner_session(request), int(time.time())
+    with db() as con:
+        _role_ready, archive_ready = owner_extension_schema(con)
+        if not archive_ready:
+            raise HTTPException(503, 'Owner archival schema is unavailable. Apply the reviewed Owner migration before using Archive.')
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('SELECT source_type,record_id FROM owner_archives WHERE id=? AND restored_at IS NULL',
+                          (archive_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Active archive entry not found.')
+        con.execute('UPDATE owner_archives SET restored_at=?,restored_by=? WHERE id=? AND restored_at IS NULL',
+                    (now, actor, archive_id))
+        audit(con, actor, 'owner_record_restored', f'{row[0]}:{row[1]}', {'archive_id': archive_id}, client_ip(request))
+    return {'message': 'Archive entry restored to the active record lists. Source data was not modified.'}
 
 
 def _website_order_rows(con, status: str, q: str, now: int):
     """Old website orders (not deleted) shaped like app orders, for the combined owner list."""
     if status in ('expired', 'superseded') or (q and licensing.normalize_code(q)) or re.fullmatch(r'ins_[0-9a-f]{24}', q or ''):
         return []
+    _role_ready, archive_ready = owner_extension_schema(con)
+    archive_clause = " AND NOT EXISTS (SELECT 1 FROM owner_archives ar WHERE ar.source_type='website_order' AND ar.record_id=CAST(o.id AS TEXT) AND ar.restored_at IS NULL)" if archive_ready else ''
     try:
         rows = con.execute(
             '''SELECT o.id, o.plan, o.status, o.created, o.approved_at, o.platform, u.name, u.email,
                       e.state, e.expires_at, e.plan_id, e.installation_id
                FROM orders o JOIN users u ON u.id=o.user_id LEFT JOIN entitlements e ON e.legacy_order_id=o.id
-               WHERE o.deleted_at IS NULL ORDER BY o.id DESC LIMIT 200''').fetchall()
+               WHERE o.deleted_at IS NULL {archive_clause}
+               ORDER BY o.id DESC LIMIT 200'''.format(archive_clause=archive_clause)).fetchall()
     except sqlite3.Error:
         return []
     items = []
@@ -5052,7 +5536,7 @@ def owner_approve_code(data: CodeApprovalRequest, request: Request, background_t
     emailed = queue_customer_email(background_tasks, contact, 'approved',
                                    {'plan': granted['plan_name'], 'expires': granted['expires'], 'code': order_code},
                                    ref=f"license_order:{granted['order_id']}")
-    return {'emailed': emailed, 'message': f"Approved {granted['plan_name']} until {time.strftime('%d %b %Y', time.gmtime(granted['expires']))} (UTC). "
+    return {'emailed': emailed, 'message': f"Approved {granted['plan_name']} until {_date(granted['expires'])} (India time). "
                        'The customer\'s AVARA unlocks within a few seconds.', **granted}
 
 
@@ -5067,6 +5551,8 @@ def owner_reject_order(order_id: int, data: OrderRejection, request: Request, ba
                           'WHERE o.id=? AND o.status=?', (order_id, 'pending')).fetchone()
         if not row:
             raise HTTPException(409, 'Only a pending order can be cancelled.')
+        if pay.blocking_state(con, order_id):
+            raise HTTPException(409, 'This order has an AVARA Pay payment waiting. Decide it in AVARA Pay.')
         contact = customer_contact(con, row[1])
         con.execute("UPDATE license_orders SET status='rejected', decided_at=?, decided_by=?, note=? WHERE id=? AND status='pending'",
                     (now, actor, (data.reason or '').strip() or None, order_id))
@@ -5117,6 +5603,103 @@ def entitlement_origin(plan_id, legacy_order_id, source_order_id, order_plan, or
             'free': 'AVARA Free, started by the customer'}.get(plan_id, 'Set by you, no order linked')
 
 
+SUBSCRIPTION_TYPES = {'free': 'Free', 'trial': 'Trial', 'paid': 'Paid', 'refunded': 'Refunded', 'referral': 'Referral reward',
+                      'unverified': 'Approved order, payment not verified', 'granted': 'Granted by you'}
+
+
+def verified_money(con, sources) -> dict:
+    """Net verified paise per (source_type, source_id). Only the payment ledger counts: an approval or a price never does."""
+    wanted = sorted({(kind, str(key)) for kind, key in sources if key})
+    if not wanted or not feature_tables_ready(con, ('owner_payment_events',)):
+        return {}
+    marks = ','.join('?' for _ in wanted)
+    rows = con.execute("SELECT source_type,source_id,SUM(CASE WHEN event_type='receipt' THEN amount_paise ELSE -amount_paise END) "
+                       f"FROM owner_payment_events WHERE verification_status='verified' AND source_id IN ({marks}) "
+                       'GROUP BY source_type,source_id', tuple(key for _kind, key in wanted)).fetchall()
+    return {(r[0], r[1]): int(r[2] or 0) for r in rows}
+
+
+def subscription_type(plan_id, source_order_id, legacy_order_id, reward_id, money: dict) -> str:
+    """A key of SUBSCRIPTION_TYPES. 'paid' needs a verified receipt that was not fully refunded."""
+    if plan_id == 'free':
+        return 'free'
+    if plan_id in ('pro_trial', 'free_week'):
+        return 'trial'
+    if source_order_id or legacy_order_id:
+        net = money.get(('app_order', str(source_order_id)) if source_order_id else ('website_order', str(legacy_order_id)))
+        return 'unverified' if net is None else 'paid' if net > 0 else 'refunded'
+    return 'referral' if reward_id else 'granted'
+
+
+def entitlement_version(entitlement_id, plan_id, state, expires_at, paused_at, updated_at) -> str:
+    """Changes whenever the subscription does, so an action from an old screen or a second click is refused."""
+    return hashlib.sha256(json.dumps([entitlement_id, plan_id, state, expires_at, paused_at, updated_at]).encode()).hexdigest()[:20]
+
+
+def plan_allowances(plan_id: str, tier: str, six_month) -> dict[str, str]:
+    free = plan_id == FREE_PLAN['id']
+    limits, windows = (FREE_FEATURE_LIMITS, FREE_WINDOWS) if free else (paid_limits(tier, six_month), USAGE_WINDOWS)
+    shown = {USAGE_LABELS[key]: f'{limits[key]} a {windows[key]}' for key in USAGE_LABELS if key in limits}
+    ai = ai_chat.WEEKLY.get(plan_id if plan_id in ai_chat.WEEKLY else tier)
+    return {**shown, **({'AVARA AI messages': f'{ai} a week'} if ai else {})}
+
+
+def changed_expiry(plan: dict, expires: int, now: int) -> int:
+    """A plan change keeps the expiry; a six-month plan runs at least its full term from today."""
+    return max(expires, now + plan['term_days'] * 86400) if plan['six_month'] else expires
+
+
+def plan_change(con, entitlement_id: int, plan_id: str, now: int) -> dict:
+    """What changing this subscription's plan would do, or an HTTPException saying why it can't. Changes nothing."""
+    row = con.execute('SELECT e.plan_id,p.name,e.tier,e.six_month,e.state,e.starts_at,e.expires_at,e.paused_at,e.updated_at,'
+                      'e.source_order_id,e.legacy_order_id,e.source_referral_reward_id,e.installation_id FROM entitlements e '
+                      'JOIN plans p ON p.id=e.plan_id WHERE e.id=?', (entitlement_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Installation plan not found.')
+    (current, name, tier, six_month, state, _starts, expires, paused_at, updated_at, order_id, legacy_id, reward_id, inst_id) = row
+    if state == 'cancelled':
+        raise HTTPException(409, 'This plan is cancelled, which is final. The customer can choose a plan in AVARA to get a new code.')
+    if state == 'active' and expires <= now:
+        raise HTTPException(409, 'This plan has expired. The customer can choose a plan in AVARA; approve that order to start a new term.')
+    plan = plan_row(con, plan_id or '')  # on sale only: never Free or a trial, so a used trial can't be handed out again
+    if not plan:
+        raise HTTPException(400, 'Choose one of the plans on sale. AVARA Free and trials are started by the customer, not here.')
+    if plan['id'] == current:
+        raise HTTPException(409, f"This subscription is already on {plan['name']}.")
+    waiting = con.execute("SELECT o.id FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash WHERE "
+                          "o.installation_id=? AND o.status='pending' AND c.status='pending' ORDER BY o.id DESC LIMIT 1",
+                          (inst_id,)).fetchone() if inst_id else None
+    if waiting and pay.blocking_state(con, waiting[0]):
+        raise HTTPException(409, 'This customer has an AVARA Pay payment waiting. Decide it in AVARA Pay first.')
+    new_expiry = changed_expiry(plan, expires, now)
+    before, after = plan_allowances(current, tier, six_month), plan_allowances(plan['id'], plan['tier'], plan['six_month'])
+    money = verified_money(con, [('app_order', order_id), ('website_order', legacy_id)])
+    notes = ['No payment is recorded and nothing is added to revenue.']
+    if new_expiry == expires:
+        notes.append('The expiry date does not change. Use Extend if this customer should get more time.')
+    if state == 'paused':
+        notes.append('The plan stays paused.')
+    if waiting:
+        notes.append(f'Order #{waiting[0]} is still waiting. Approving it later adds another term.')
+    kind = subscription_type(current, order_id, legacy_id, reward_id, money)
+    return {'entitlement_id': entitlement_id, 'version': entitlement_version(entitlement_id, current, state, expires, paused_at, updated_at),
+            'state': state, 'type': kind, 'type_label': SUBSCRIPTION_TYPES[kind],
+            'current': {'id': current, 'name': licensing.plan_label(name), 'expires_at': expires},
+            'proposed': {**plan, 'expires_at': new_expiry},
+            'allowances': [{'label': label, 'before': before.get(label, 'Not included'), 'after': after.get(label, 'Not included')}
+                           for label in dict.fromkeys([*before, *after])],
+            'notes': notes, 'server_time': now}
+
+
+@app.get('/api/owner/entitlements/{entitlement_id}/plan-change')
+def owner_preview_plan_change(entitlement_id: int, request: Request, response: Response, plan_id: str = ''):
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    with db() as con:
+        require_licensing(con)
+        return plan_change(con, entitlement_id, plan_id[:40], int(time.time()))
+
+
 @app.get('/api/owner/entitlements')
 def owner_entitlements(request: Request, response: Response, q: str = ''):
     owner_session(request)
@@ -5139,24 +5722,37 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
     with db() as con:
         require_licensing(con)
         usage_cols = 'i.usage_json, i.usage_at' if usage_columns_ready(con) else 'NULL, NULL'
+        _role_ready, archive_ready = owner_extension_schema(con)
+        origins_ready = bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_entitlement_origins'").fetchone()) if isinstance(con, sqlite3.Connection) else bool(con.execute("SELECT to_regclass(?)", ('avara_store.owner_entitlement_origins',)).fetchone()[0])
+        origin_col = 'eo.origin' if origins_ready else "'unknown'"
+        origin_join = ' LEFT JOIN owner_entitlement_origins eo ON eo.entitlement_id=e.id' if origins_ready else ''
+        archive_clause = " AND NOT EXISTS (SELECT 1 FROM owner_archives ar WHERE ar.source_type='entitlement' AND ar.record_id=CAST(e.id AS TEXT) AND ar.restored_at IS NULL)" if archive_ready else ''
         rows = con.execute(
             f'''SELECT e.id, e.installation_id, e.legacy_code IS NOT NULL, e.plan_id, p.name, e.tier, e.six_month, e.state,
                        e.starts_at, e.expires_at, e.paused_at, e.source_order_id, e.legacy_order_id, e.updated_at,
                        i.platform, i.last_seen, u.name, u.email, {usage_cols}, i.created, o.plan_id, o.price_inr,
-                       e.source_referral_reward_id
+                       e.source_referral_reward_id, {origin_col}, i.app_version
                 FROM entitlements e JOIN plans p ON p.id=e.plan_id
                 LEFT JOIN license_orders o ON o.id=e.source_order_id
                 LEFT JOIN app_installations i ON i.id=e.installation_id
                 LEFT JOIN orders lo ON lo.id=e.legacy_order_id
                 LEFT JOIN users u ON u.id=COALESCE(i.user_id, lo.user_id)
-                WHERE {clause} ORDER BY e.updated_at DESC LIMIT 300''', params,
+                {origin_join}
+                WHERE ({clause}) {archive_clause}
+                ORDER BY e.updated_at DESC LIMIT 300'''.format(clause=clause, archive_clause=archive_clause), params,
         ).fetchall()
+        totals = con.execute(
+            "SELECT COUNT(*), SUM(CASE WHEN e.state='active' AND e.expires_at>? THEN 1 ELSE 0 END), "
+            "SUM(CASE WHEN e.plan_id='free' AND e.state='active' AND e.expires_at>? THEN 1 ELSE 0 END) "
+            "FROM entitlements e WHERE 1=1" + archive_clause, (int(time.time()), int(time.time())),
+        ).fetchone()
         plans = plan_catalog(con)
         modern = {r[1] for r in rows if r[1] and app_134(con, r[1])}
         now = int(time.time())
         grandfathered = {r[0] for r in rows if grandfathered_until(con, r[3], r[7], r[8], r[9], r[11], r[12], now)}
         shared = _shared_free_usage(con, now)
-    now = int(time.time())
+        money = verified_money(con, [source for r in rows for source in (('app_order', r[11]), ('website_order', r[12]))])
+        kinds = {r[0]: subscription_type(r[3], r[11], r[12], r[23], money) for r in rows}
     return {'entitlements': [{
         'id': r[0], 'installation_id': r[1], 'legacy': bool(r[2]), 'plan_id': r[3], 'plan_name': licensing.plan_label(r[4]), 'tier': r[5],
         'six_month': bool(r[6]), 'state': 'expired' if r[7] == 'active' and r[9] <= now else r[7],
@@ -5164,8 +5760,12 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
         'legacy_order_id': r[12], 'updated_at': r[13], 'platform': r[14], 'last_seen': r[15],
         'customer_name': r[16], 'customer_email': r[17],
         'usage': (r[3] == 'free' and shared.get(r[1])) or plan_usage(r[5], r[6], r[18], r[19], r[3], r[1] in modern, r[0] in grandfathered),
-        'first_seen': r[20], 'origin': entitlement_origin(r[3], r[12], r[11], r[21], r[22], r[23]),
-    } for r in rows], 'plans': plans, 'server_time': now}
+        'first_seen': r[20], 'origin': entitlement_origin(r[3], r[12], r[11], r[21], r[22], r[23]), 'origin_class': r[24],
+        'type': kinds[r[0]], 'type_label': SUBSCRIPTION_TYPES[kinds[r[0]]], 'app_version': r[25],
+        'version': entitlement_version(r[0], r[3], r[7], r[9], r[10], r[13]),
+    } for r in rows], 'plans': plans,
+            'summary': {'total': totals[0] or 0, 'active': totals[1] or 0, 'free': totals[2] or 0,
+                        'scope': 'global_unarchived'}, 'server_time': now}
 
 
 class LinkPlanPayload(BaseModel):
@@ -5201,23 +5801,8 @@ def owner_delete_entitlement(entitlement_id: int, request: Request):
     """Remove a cancelled plan from the list for good. Only cancelled ones: a running or paused plan must be cancelled
     first. The PC keeps its link to the account and its free-week record (kept in the audit log), so deleting never
     gives a PC another free week."""
-    actor = owner_session(request)
-    with db() as con:
-        require_licensing(con)
-        con.execute('BEGIN IMMEDIATE')
-        row = con.execute('SELECT e.state, e.installation_id, p.name, e.expires_at FROM entitlements e '
-                          'JOIN plans p ON p.id=e.plan_id WHERE e.id=?', (entitlement_id,)).fetchone()
-        if not row:
-            raise HTTPException(404, 'Installation plan not found.')
-        if row[0] != 'cancelled':
-            raise HTTPException(409, 'Only a cancelled plan can be deleted. Cancel it first.')
-        if feature_tables_ready(con, ('referral_credit_grants',)) and con.execute(
-                'SELECT 1 FROM referral_credit_grants WHERE entitlement_id=?', (entitlement_id,)).fetchone():
-            raise HTTPException(409, 'This plan has referral accounting history and must be retained for reconciliation.')
-        con.execute('DELETE FROM entitlements WHERE id=?', (entitlement_id,))
-        audit(con, actor, 'entitlement_deleted', f'entitlement:{entitlement_id}',
-              {'installation_id': row[1], 'plan_name': row[2], 'expires_at': row[3]}, client_ip(request))
-    return {'ok': True, 'message': f'Plan #{entitlement_id} deleted.'}
+    owner_session(request)
+    raise HTTPException(410, 'Entitlement deletion is disabled to preserve account and payment history. Use Archive.')
 
 
 ACTIVE_DAYS = 7  # "active": used AVARA or signed in on the website within this many days
@@ -5263,12 +5848,11 @@ def owner_accounts(request: Request, response: Response):
     owner_session(request)
     response.headers['Cache-Control'] = 'no-store'
     now = int(time.time())
-    with db() as con:  # first link any PC whose plan was bought by an account but isn't linked to it yet
-        if licensing_ready(con):
-            auto_link_installations(con, None, client_ip(request))
     with db() as con:
         users = con.execute('SELECT id, name, email FROM users WHERE email NOT LIKE ? ORDER BY id DESC LIMIT 1000',
                             ('%@' + DELETED_EMAIL_DOMAIN,)).fetchall()
+        account_total = con.execute('SELECT COUNT(*) FROM users WHERE email NOT LIKE ?',
+                                    ('%@' + DELETED_EMAIL_DOMAIN,)).fetchone()[0]
         # a session lasts SESSION_SECONDS from sign-in, so the latest expiry tells the last website sign-in
         signins = dict(con.execute('SELECT user_id, MAX(expires) FROM sessions GROUP BY user_id').fetchall())
         pcs = con.execute('SELECT user_id, platform, app_version, created, last_seen, id FROM app_installations '
@@ -5328,7 +5912,8 @@ def owner_accounts(request: Request, response: Response):
         google_pcs = con.execute("SELECT COUNT(DISTINCT user_id) FROM app_installations WHERE usage_json LIKE ?",
                                  ('%"google":1%',)).fetchone()[0] if licensing_ready(con) and usage_columns_ready(con) else 0
     summary = {'google_connected': int(google_pcs or 0), 'google_limit': GOOGLE_UNVERIFIED_LIMIT,
-               'accounts': len(accounts), 'active': sum(a['active'] for a in accounts),
+               'accounts': account_total, 'accounts_returned': len(accounts), 'accounts_truncated': account_total > len(accounts),
+               'active': sum(a['active'] for a in accounts),
                'with_active_plan': sum(bool(a['plan'] and a['plan']['state'] == 'active') for a in accounts),
                'no_pc_linked': sum(not a['pcs'] for a in accounts), 'active_days': ACTIVE_DAYS,
                'signup_dates': signups is not None}
@@ -5373,16 +5958,17 @@ def account_footprint(con, user_id: int, now: int) -> dict | None:
                            "AND e.state='active' AND e.expires_at>? AND p.price_inr>0", (pc['id'], now)).fetchone()
         if plan and (not paid_plan or plan[1] > paid_plan['expires_at']):
             paid_plan = {'name': licensing.plan_label(plan[0]), 'expires_at': plan[1]}
-    return {'id': user[0], 'name': user[1], 'email': user[2],
+    payments, money_waiting = pay.account_records(con, user_id)
+    return {'id': user[0], 'name': user[1], 'email': user[2], 'payments': payments, 'money_waiting': money_waiting,
             'sessions': count('SELECT COUNT(*) FROM sessions WHERE user_id=?'),
             'emails': con.execute('SELECT COUNT(*) FROM email_log WHERE user_id=? OR lower(to_email)=?',
                                   (user_id, str(user[2]).lower())).fetchone()[0],
             'reviews': count('SELECT COUNT(*) FROM reviews WHERE user_id=?'),
             'rewards': count('SELECT COUNT(*) FROM reward_claims WHERE user_id=?') + count('SELECT COUNT(*) FROM reward_attempts WHERE user_id=?'),
             'pcs': pcs, 'web_orders': web_orders, 'app_orders': app_orders, 'paid_plan': paid_plan,
-            'has_money': bool(web_orders or app_orders or paid_plan),
+            'has_money': bool(web_orders or app_orders or paid_plan or payments),
             # Free and trial records stay, so deleting and registering again resets nothing.
-            'outcome': 'anonymized' if web_orders or (feature_tables_ready(con, ('free_plan_claims', 'pro_trial_claims'))
+            'outcome': 'anonymized' if web_orders or payments or (feature_tables_ready(con, ('free_plan_claims', 'pro_trial_claims'))
                 and (count('SELECT COUNT(*) FROM free_plan_claims WHERE user_id=?')
                      or count('SELECT COUNT(*) FROM pro_trial_claims WHERE user_id=?'))) else 'deleted'}
 
@@ -5452,6 +6038,9 @@ def owner_account_delete(data: AccountDeletion, request: Request):
                 continue
             if found['has_money'] and not data.paid_confirmed:
                 raise HTTPException(409, f"{found['email']} has a paid plan or orders. Tick the second confirmation to delete it.")
+            if found['money_waiting']:
+                raise HTTPException(409, f"{found['email']} has a payment waiting in AVARA Pay. Decide it first.")
+            pay.forget_account(con, user_id, now)
             for sql in ('DELETE FROM sessions WHERE user_id=?', 'DELETE FROM reviews WHERE user_id=?',
                         'DELETE FROM reward_claims WHERE user_id=?', 'DELETE FROM reward_attempts WHERE user_id=?',
                         'UPDATE app_installations SET user_id=NULL WHERE user_id=?'):
@@ -5494,16 +6083,19 @@ def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, reque
     with db() as con:
         require_licensing(con)
         con.execute('BEGIN IMMEDIATE')
-        row = con.execute('SELECT plan_id, state, expires_at, paused_at, installation_id, source_order_id, legacy_order_id FROM entitlements WHERE id=?', (entitlement_id,)).fetchone()
+        row = con.execute('SELECT plan_id, state, expires_at, paused_at, installation_id, source_order_id, legacy_order_id, updated_at FROM entitlements WHERE id=?', (entitlement_id,)).fetchone()
         if not row:
             raise HTTPException(404, 'Installation plan not found.')
-        plan_id, state, expires, paused_at, inst_id, source_order_id, legacy_order_id = row
+        plan_id, state, expires, paused_at, inst_id, source_order_id, legacy_order_id, updated_at = row
+        was_expires, reason = expires, data.reason.strip()
         contact = customer_contact(con, inst_id)
         plan_name = (plan_row(con, plan_id, active_only=False) or {}).get('name', 'AVARA')
         if state == 'cancelled':
             # Cancellation is final. The customer starts again by choosing a plan in
             # AVARA (new code), which grant_license_order turns into a fresh term.
             raise HTTPException(409, 'This plan is cancelled, which is final. The customer can choose a plan in AVARA to get a new code.')
+        if data.version and data.version != entitlement_version(entitlement_id, plan_id, state, expires, paused_at, updated_at):
+            raise HTTPException(409, 'This subscription changed since your screen loaded. Nothing was done; refresh and check it again.')
         if data.action == 'pause':
             if state != 'active':
                 raise HTTPException(409, 'Only an active plan can be paused.')
@@ -5526,11 +6118,12 @@ def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, reque
                 _reverse_referral_for_legacy_order(con, legacy_order_id, now)
             message = 'Cancelled for good. AVARA locks within about 30 seconds. To use AVARA again the customer must choose a plan and send a new code.'
         elif data.action == 'change_plan':
-            plan = plan_row(con, data.plan_id or '', active_only=False)
-            if not plan:
-                raise HTTPException(400, 'Choose a valid plan.')
-            if plan['six_month']:
-                expires = max(expires, now + plan['term_days'] * 86400)
+            if not data.version:
+                raise HTTPException(400, 'Open the plan-change summary and confirm it first.')
+            if len(reason) < 3:
+                raise HTTPException(400, 'Write a short reason. It is kept in the audit log.')
+            plan = plan_change(con, entitlement_id, data.plan_id, now)['proposed']
+            expires = plan['expires_at']
             con.execute('UPDATE entitlements SET plan_id=?, tier=?, six_month=?, expires_at=?, updated_at=? WHERE id=?',
                         (plan['id'], plan['tier'], int(plan['six_month']), expires, now, entitlement_id))
             message = f"Changed to {plan['name']}."
@@ -5540,7 +6133,8 @@ def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, reque
             con.execute('UPDATE entitlements SET expires_at=?, updated_at=? WHERE id=?', (expires, now, entitlement_id))
             message = f'Extended by {data.days} days.'
         audit(con, actor, 'entitlement_' + data.action, f'entitlement:{entitlement_id}',
-              {'from_plan': plan_id, 'plan_id': data.plan_id, 'days': data.days if data.action == 'extend' else None},
+              {'from_plan': plan_id, 'plan_id': data.plan_id, 'days': data.days if data.action == 'extend' else None,
+               'from_expires': was_expires, 'expires': expires, 'from_state': state, 'reason': reason or None},
               client_ip(request))
     kind = {'pause': 'paused', 'resume': 'resumed', 'cancel': 'cancelled', 'change_plan': 'plan_changed', 'extend': 'extended'}[data.action]
     emailed = queue_customer_email(background_tasks, contact, kind, {'plan': plan_name, 'expires': expires},
@@ -5684,6 +6278,162 @@ def owner_audit(request: Request, response: Response, limit: int = 200):
                          'detail': json.loads(r[5]) if r[5] else None, 'ip': r[6]} for r in rows]}
 
 
+@app.get('/api/owner/command-centre')
+def owner_command_centre(request: Request, response: Response, days: int = 30):
+    """Read-only, source-backed dashboard aggregates. Missing contracts stay unavailable."""
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    days = max(7, min(int(days), 365))
+    now, since = int(time.time()), int(time.time()) - days * 86400
+    with db() as con:
+        require_licensing(con)
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()} if isinstance(con, sqlite3.Connection) else None
+        def has_table(name):
+            if tables is not None:
+                return name in tables
+            return bool(con.execute("SELECT to_regclass(?)", ('avara_store.' + name,)).fetchone()[0])
+        count_accounts = con.execute('SELECT COUNT(*) FROM users WHERE email NOT LIKE ?', ('%@' + DELETED_EMAIL_DOMAIN,)).fetchone()[0]
+        active = con.execute("SELECT COUNT(*) FROM entitlements WHERE state='active' AND expires_at>?", (now,)).fetchone()[0]
+        installs = con.execute('SELECT COUNT(*) FROM app_installations').fetchone()[0]
+        active_installs = con.execute('SELECT COUNT(*) FROM app_installations WHERE last_seen>=?', (now - 30 * 86400,)).fetchone()[0]
+        pending_orders = con.execute("SELECT (SELECT COUNT(*) FROM license_orders WHERE status='pending') + (SELECT COUNT(*) FROM orders WHERE status='pending' AND deleted_at IS NULL)").fetchone()[0]
+        renewals = con.execute("SELECT COUNT(*) FROM entitlements WHERE state='active' AND expires_at>? AND expires_at<=?", (now, now + 30 * 86400)).fetchone()[0]
+        pending_reviews = con.execute("SELECT COUNT(*) FROM reviews WHERE status='pending'").fetchone()[0] if has_table('reviews') else None
+        internal = external = None
+        if has_table('owner_account_segments'):
+            internal = con.execute("SELECT COUNT(*) FROM owner_account_segments WHERE segment IN ('internal_founder','internal_test')").fetchone()[0]
+            external = con.execute("SELECT COUNT(*) FROM owner_account_segments WHERE segment='external'").fetchone()[0]
+        pay_waiting = pay.waiting_count(con)
+        trials = con.execute("SELECT COUNT(*) FROM entitlements WHERE plan_id='pro_trial' AND state='active' AND expires_at>?", (now,)).fetchone()[0]
+        growth_rows = con.execute("SELECT at FROM audit_log WHERE action IN ('account_created','app_account_created') AND at>=? AND at<=? ORDER BY at", (since, now)).fetchall()
+        payment_available = has_table('owner_payment_events') and has_table('owner_account_segments')
+        payments = {'available': False, 'verified_receipts': None, 'verified_refunds': None, 'paying_customers': None,
+                    'receipt_paise': None, 'refund_paise': None, 'net_paise': None,
+                    'scope': 'Unavailable: verified payment evidence is not configured.'}
+        if payment_available:
+            rows = con.execute("SELECT p.event_type,p.amount_paise FROM owner_payment_events p JOIN owner_account_segments s ON s.user_id=p.account_id WHERE p.verification_status='verified' AND s.segment='external' AND p.occurred_at>=? AND p.occurred_at<=?", (since, now)).fetchall()
+            receipts = sum(r[1] for r in rows if r[0] == 'receipt')
+            refunds = sum(r[1] for r in rows if r[0] == 'refund')
+            paying = con.execute("SELECT COUNT(DISTINCT p.account_id) FROM owner_payment_events p JOIN owner_account_segments s ON s.user_id=p.account_id WHERE p.event_type='receipt' AND p.verification_status='verified' AND s.segment='external' AND p.occurred_at>=? AND p.occurred_at<=?", (since, now)).fetchone()[0]
+            payments = {'available': True, 'verified_receipts': sum(1 for r in rows if r[0] == 'receipt'),
+                        'verified_refunds': sum(1 for r in rows if r[0] == 'refund'), 'paying_customers': paying,
+                        'receipt_paise': receipts, 'refund_paise': refunds, 'net_paise': receipts - refunds,
+                        'scope': 'Verified events for explicitly classified external accounts.'}
+        usage = {'available': False, 'total': None, 'features': [], 'scope': 'Unavailable: no approved feature usage event stream is configured.'}
+        if has_table('owner_usage_events') and (os.getenv('AVARA_OWNER_DATA_MODE') == 'synthetic' or os.getenv('AVARA_OWNER_USAGE_EVENTS_ENABLED') == '1'):
+            usage_rows = con.execute('SELECT feature,COUNT(*) FROM owner_usage_events WHERE occurred_at>=? AND occurred_at<=? GROUP BY feature ORDER BY COUNT(*) DESC', (since, now)).fetchall()
+            usage = {'available': True, 'total': sum(r[1] for r in usage_rows), 'features': [{'feature': r[0], 'count': r[1]} for r in usage_rows], 'scope': 'Recorded feature events only; no prompt or content data.'}
+        growth = {}
+        for row in growth_rows:
+            key = time.strftime('%Y-%m-%d', time.gmtime(int(row[0]) + 19800))
+            growth[key] = growth.get(key, 0) + 1
+        growth = {time.strftime('%Y-%m-%d', time.gmtime(since + 19800 + offset * 86400)): growth.get(time.strftime('%Y-%m-%d', time.gmtime(since + 19800 + offset * 86400)), 0) for offset in range(days + 1)}
+        payment_rows = []
+        if payment_available:
+            payment_rows = con.execute("SELECT p.id,p.event_type,p.amount_paise,p.occurred_at,p.source_type,p.verification_status,u.name FROM owner_payment_events p LEFT JOIN owner_account_segments s ON s.user_id=p.account_id LEFT JOIN users u ON u.id=p.account_id WHERE (s.segment='external' OR p.verification_status!='verified') AND p.occurred_at>=? AND p.occurred_at<=? ORDER BY p.occurred_at DESC LIMIT 100", (since, now)).fetchall()
+        activity = con.execute('SELECT at,actor,action,target FROM audit_log ORDER BY id DESC LIMIT 8').fetchall()
+        recent_growth = [{'date': k, 'count': v} for k, v in sorted(growth.items())]
+    return {'environment': 'synthetic' if os.getenv('AVARA_OWNER_DATA_MODE') == 'synthetic' else 'live', 'server_time': now, 'days': days,
+            'metrics': {'accounts': count_accounts, 'external_accounts': external, 'internal_accounts': internal, 'active_entitlements': active,
+                        'trials': trials, 'installations': installs, 'active_installations_30d': active_installs,
+                        'pending_orders': pending_orders, 'pay_waiting': pay_waiting, 'renewals_30d': renewals, 'pending_reviews': pending_reviews},
+            'payments': payments, 'usage': usage, 'growth': recent_growth,
+            'payment_rows': [{'id': r[0], 'type': r[1], 'amount_paise': r[2], 'occurred_at': r[3], 'source': r[4], 'status': r[5], 'account': r[6] or 'Account unavailable'} for r in payment_rows],
+            'activity': [{'at': r[0], 'actor': r[1], 'action': r[2], 'target': r[3]} for r in activity]}
+
+
+class OwnerPaymentSearch(BaseModel):
+    q: str = Field(default='', max_length=120)
+    status: str = Field(default='', pattern=r'^(|verified|pending|rejected)$')
+    event_type: str = Field(default='', pattern=r'^(|receipt|refund)$')
+    page: int = Field(default=1, ge=1, le=10000)
+    per_page: int = Field(default=25, ge=10, le=100)
+    sort: str = Field(default='newest', pattern=r'^(newest|oldest|highest|lowest)$')
+
+
+@app.post('/api/owner/payments/search')
+def owner_payment_search(data: OwnerPaymentSearch, request: Request, response: Response):
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    q = data.q.strip()[:120].lower()
+    with db() as con:
+        if isinstance(con, sqlite3.Connection):
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            ready = {'owner_payment_events','owner_account_segments'} <= tables
+        else:
+            ready = bool(con.execute("SELECT to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL",
+                                     ('avara_store.owner_payment_events','avara_store.owner_account_segments')).fetchone()[0])
+        if not ready:
+            raise HTTPException(503, 'Verified payment ledger is unavailable until its reviewed schema is installed.')
+        clauses = ["((p.verification_status='verified' AND s.segment='external') OR p.verification_status!='verified')"]
+        args: list = []
+        if data.status:
+            clauses.append('p.verification_status=?'); args.append(data.status)
+        if data.event_type:
+            clauses.append('p.event_type=?'); args.append(data.event_type)
+        if q:
+            clauses.append("(lower(p.id) LIKE ? OR lower(p.source_id) LIKE ? OR lower(COALESCE(u.name,'')) LIKE ? OR lower(COALESCE(u.email,'')) LIKE ?)")
+            args.extend(['%'+q+'%'] * 4)
+        where = ' AND '.join(clauses)
+        total = con.execute(f'SELECT COUNT(*) FROM owner_payment_events p LEFT JOIN owner_account_segments s ON s.user_id=p.account_id LEFT JOIN users u ON u.id=p.account_id WHERE {where}', tuple(args)).fetchone()[0]
+        order_by = {'newest':'p.occurred_at DESC,p.id DESC','oldest':'p.occurred_at ASC,p.id ASC',
+                    'highest':'p.amount_paise DESC,p.occurred_at DESC','lowest':'p.amount_paise ASC,p.occurred_at DESC'}[data.sort]
+        rows = con.execute(f"SELECT p.id,p.event_type,p.amount_paise,p.currency,p.occurred_at,p.source_type,p.source_id,p.verification_status,COALESCE(u.name,'Account unavailable'),COALESCE(u.email,'') FROM owner_payment_events p LEFT JOIN owner_account_segments s ON s.user_id=p.account_id LEFT JOIN users u ON u.id=p.account_id WHERE {where} ORDER BY {order_by} LIMIT ? OFFSET ?",
+                           tuple(args + [data.per_page,(data.page-1)*data.per_page])).fetchall()
+    return {'events':[{'id':r[0],'event_type':r[1],'amount_paise':r[2],'currency':r[3],'occurred_at':r[4],
+                       'source_type':r[5],'source_id':r[6],'verification_status':r[7],'account_name':r[8],
+                       'account_email':r[9]} for r in rows], 'total':total,'page':data.page,'per_page':data.per_page,
+            'read_only':True,'evidence_returned':False}
+
+
+class OwnerDirectorySearch(BaseModel):
+    q: str = Field(default='', max_length=120)
+    page: int = Field(default=1, ge=1, le=10000)
+    per_page: int = Field(default=25, ge=10, le=100)
+    segment: str = Field(default='', pattern=r'^(|external|internal_founder|internal_test|unknown)$')
+    sort: str = Field(default='newest', pattern=r'^(newest|oldest|name|email)$')
+
+
+@app.post('/api/owner/customers/search')
+def owner_customer_search(data: OwnerDirectorySearch, request: Request, response: Response):
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    q = data.q.strip().lower()
+    clauses, args = ["u.email NOT LIKE ?"], ['%@' + DELETED_EMAIL_DOMAIN]
+    if q:
+        clauses.append("(lower(u.name) LIKE ? OR lower(u.email) LIKE ? OR CAST(u.id AS TEXT)=?)")
+        args.extend(['%' + q + '%', '%' + q + '%', q.lstrip('#')])
+    with db() as con:
+        has_segments = (bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_account_segments'").fetchone()) if isinstance(con, sqlite3.Connection) else bool(con.execute("SELECT to_regclass(?)", ('avara_store.owner_account_segments',)).fetchone()[0]))
+        segment_join = ' LEFT JOIN owner_account_segments s ON s.user_id=u.id' if has_segments else ''
+        if data.segment:
+            if not has_segments:
+                return {'customers': [], 'page': data.page, 'per_page': data.per_page, 'total': 0, 'classification_available': False, 'server_time': int(time.time())}
+            clauses.append('COALESCE(s.segment,\'unknown\')=?'); args.append(data.segment)
+        where = ' AND '.join(clauses)
+        total = con.execute(f'SELECT COUNT(*) FROM users u{segment_join} WHERE {where}', tuple(args)).fetchone()[0]
+        order_by = {'newest':'u.id DESC','oldest':'u.id ASC','name':'lower(u.name),u.id DESC','email':'lower(u.email),u.id DESC'}[data.sort]
+        rows = con.execute(f"SELECT u.id,u.name,u.email,COALESCE(s.segment,'unknown') FROM users u{segment_join} WHERE {where} ORDER BY {order_by} LIMIT ? OFFSET ?", tuple(args + [data.per_page, (data.page-1)*data.per_page])).fetchall()
+    return {'customers': [{'id': r[0], 'name': r[1], 'email': r[2], 'segment': r[3]} for r in rows], 'page': data.page, 'per_page': data.per_page, 'total': total,
+            'classification_available': has_segments, 'server_time': int(time.time())}
+
+
+@app.get('/api/owner/recycle')
+def owner_recycle(request: Request, response: Response, q: str = '', page: int = 1, limit: int = 50):
+    owner_session(request)
+    response.headers['Cache-Control'] = 'no-store'
+    page, limit, q = max(1, min(page, 10000)), max(10, min(limit, 100)), q.strip()[:100]
+    with db() as con:
+        ready = (bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_recycle_entries'").fetchone()) if isinstance(con, sqlite3.Connection) else bool(con.execute("SELECT to_regclass(?)", ('avara_store.owner_recycle_entries',)).fetchone()[0]))
+        if not ready:
+            raise HTTPException(503, 'Recycle bin is unavailable until its schema is installed.')
+        where = " WHERE restored_at IS NULL AND (lower(source_type) LIKE ? OR lower(reason) LIKE ? OR record_id LIKE ?)" if q else ' WHERE restored_at IS NULL'
+        args = (['%'+q.lower()+'%','%'+q.lower()+'%',q+'%'] if q else [])
+        total = con.execute('SELECT COUNT(*) FROM owner_recycle_entries'+where, tuple(args)).fetchone()[0]
+        rows = con.execute('SELECT id,source_type,record_id,reason,moved_at,moved_by FROM owner_recycle_entries'+where+' ORDER BY moved_at DESC LIMIT ? OFFSET ?', tuple(args+[limit,(page-1)*limit])).fetchall()
+    return {'entries':[{'id':r[0],'source_type':r[1],'record_id':r[2],'reason':r[3],'moved_at':r[4],'moved_by':r[5]} for r in rows], 'total':total,'page':page,'per_page':limit,'read_only':True}
+
+
 # ------------------------------------------------------------- customer account
 
 class InstallationLink(BaseModel):
@@ -5788,13 +6538,14 @@ def owner_free_computer_release(data: FreePlaceRelease, request: Request):
 
 @app.get('/api/account/installations')
 def account_installations(request: Request):
-    user_id, _, _ = session(request)
+    user_id, _, email = session(request)
     now = int(time.time())
     with db() as con:
         if not licensing_ready(con):
             return {'installations': []}
         rows = con.execute(
-            '''SELECT e.id, p.name, e.tier, e.state, e.expires_at, COALESCE(i.platform, lo.platform), e.installation_id, e.legacy_order_id
+            '''SELECT e.id, p.name, e.tier, e.state, e.expires_at, COALESCE(i.platform, lo.platform), e.installation_id, e.legacy_order_id,
+                      e.plan_id, e.starts_at, e.paused_at
                FROM entitlements e JOIN plans p ON p.id=e.plan_id
                LEFT JOIN app_installations i ON i.id=e.installation_id
                LEFT JOIN orders lo ON lo.id=e.legacy_order_id
@@ -5807,12 +6558,15 @@ def account_installations(request: Request):
                JOIN app_installations i ON i.id=o.installation_id
                WHERE i.user_id=? AND o.status='pending' AND c.expires_at>? ORDER BY o.id DESC''', (user_id, now),
         ).fetchall()
-    return {'installations': [{
+        # With payments off there is nothing to do on /pay, unless a payment is already being checked.
+        pay_link = bool(pending) and (pay.enabled() and pay.pilot_allows(email) or any(pay.blocking_state(con, r[0]) for r in pending))
+    return {'pay_link': pay_link, 'installations': [{
         'id': r[0], 'plan_name': licensing.plan_label(r[1]), 'tier': r[2], 'state': 'expired' if r[3] == 'active' and r[4] <= now else r[3],
         'expires_at': r[4], 'platform': r[5] or 'unknown', 'legacy_order_id': r[7],
+        'plan_id': r[8], 'starts_at': r[9], 'paused_at': r[10],
         'needs_new_app': r[6] is None} for r in rows],
         'pending': [{'order_id': r[0], 'plan_name': licensing.plan_label(r[1]), 'price_inr': r[2], 'code_expires': r[3], 'platform': r[4]}
-                    for r in pending]}
+                    for r in pending], 'server_time': now}
 
 
 # ------------------------------------------------------------- public universal downloads
