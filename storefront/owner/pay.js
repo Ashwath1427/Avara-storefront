@@ -96,11 +96,13 @@
     try { await refresh(); again(); }
     catch (e) { if (alive()) { const card = box('ap-card', el('p', '', e.message)); card.append(button('Try again', '', () => show(root, load, paint, live))); root.replaceChildren(card); } }
   }
-  const loadInfo = async () => { info = await call('/api/owner/pay/home'); dispatchEvent(new CustomEvent('avara-waiting', {detail: info.waiting})); return info; };
+  let early = null; // Home asked for while the session is still being checked; shown only after the sign-in is known to be valid
+  const prefetch = () => { early = {at: Date.now(), answer: call('/api/owner/pay/home').catch(() => null)}; };
+  const loadInfo = async () => { const asked = early && Date.now() - early.at < 15000 ? early.answer : null; early = null; info = await asked || await call('/api/owner/pay/home'); dispatchEvent(new CustomEvent('avara-waiting', {detail: info.waiting})); return info; };
 
   const ACTIONS = {account_created: 'Customer account created', app_account_created: 'Customer account created', app_signed_out: 'Customer signed out', owner_login: 'Owner signed in on a computer', owner_logout: 'Owner signed out', owner_mobile_login: 'Owner signed in on a phone', owner_passkey_login: 'Owner signed in with a passkey', owner_passkey_login_failed: 'A passkey sign-in was refused', owner_mobile_logout: 'Owner signed out on a phone',
     pay_approved: 'Payment approved', pay_rejected: 'Payment rejected', pay_cash_recorded: 'Cash payment recorded', pay_cash_chosen: 'Customer chose to pay in cash', pay_upi_chosen: 'Customer chose to pay by UPI', pay_checkout_created: 'Customer started a payment', pay_checkout_cancelled: 'Customer cancelled a payment', pay_evidence_submitted: 'Customer sent a payment for review', pay_evidence_viewed: 'Payment screenshot opened', pay_correction_requested: 'Correction requested from customer',
-    pay_refund_recorded: 'Refund recorded', pay_merchant_qr_changed: 'Payment QR changed', pay_reviewer_code_sent: 'Device setup code sent', pay_reviewer_enrolled: 'Device set up for approvals', pay_reviewer_revoked: 'Approval access removed', pay_export: 'Payments downloaded', license_order_approved: 'Order approved', license_order_rejected: 'Order rejected',
+    pay_refund_recorded: 'Refund recorded', pay_merchant_qr_changed: 'Payment QR changed', pay_reviewer_code_sent: 'Device setup code sent', pay_reviewer_enrolled: 'Device set up for approvals', pay_reviewer_revoked: 'Approval access removed', pay_device_removed: 'Device removed', pay_export: 'Payments downloaded', license_order_approved: 'Order approved', license_order_rejected: 'Order rejected',
     free_week_started: 'AVARA Free started', pro_trial_started: 'Pro trial started', installation_linked: 'Computer linked to a customer', installation_auto_linked: 'Computer linked to a customer', owner_record_archived: 'Record archived', owner_record_restored: 'Record restored', retention_cleanup: 'Old screenshots deleted'};
   const actionName = a => Object.hasOwn(ACTIONS, a) ? ACTIONS[a] : String(a || 'Activity').replaceAll('_', ' ').replace(/^./, x => x.toUpperCase());
 
@@ -110,7 +112,10 @@
   const text64 = buffer => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const keys = list => (list || []).map(k => ({...k, id: bytes(k.id)}));
   const canPasskey = origin => Boolean(window.PublicKeyCredential && navigator.credentials && origin === location.origin);
-  const unlock = /iPhone|iPod/.test(navigator.userAgent) ? 'Face ID' : /iPad|Macintosh/.test(navigator.userAgent) ? 'Touch ID or Face ID' : /Android/.test(navigator.userAgent) ? 'fingerprint or face' : /Windows/.test(navigator.userAgent) ? 'Windows Hello' : 'your passkey';
+  const ua = navigator.userAgent, touch = navigator.maxTouchPoints > 1; // an iPad calls itself a Mac, but a Mac has no touch screen
+  const [machine, unlock] = [[/iPhone|iPod/.test(ua), 'iPhone', 'Face ID'], [/iPad/.test(ua) || /Macintosh/.test(ua) && touch, 'iPad', 'Touch ID or Face ID'], [/Macintosh/.test(ua), 'Mac', 'Touch ID'],
+    [/Android/.test(ua), 'Android', 'fingerprint or face'], [/Windows/.test(ua), 'Windows PC', 'Windows Hello'], [true, 'Computer', 'a passkey']].find(x => x[0]).slice(1);
+  const browser = [[/Edg/, 'Edge'], [/OPR/, 'Opera'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']].find(x => x[0].test(ua))?.[1], device = browser ? `${machine}, ${browser}` : machine;
   const plainer = e => e.name === 'NotAllowedError' ? Object.assign(new Error('Nothing was confirmed. Try again.'), {cancelled: true}) : e;
 
   const prompted = async asking => { confirming = true; try { return await asking; } finally { confirming = false; } };
@@ -129,7 +134,8 @@
   async function signIn(role) {
     const need = await call('/api/owner/passkey/start', {role});
     if (!canPasskey(need.origin)) throw new Error(`Open ${need.origin} to sign in with ${unlock}.`);
-    return call('/api/owner/passkey/finish', {role, challenge_id: need.challenge_id, credential: await askPasskey(need.publicKey)});
+    const credential = await askPasskey(need.publicKey).catch(e => { throw e.cancelled ? new Error('Nothing was confirmed. First time on this device? Sign in with the key, then choose “Set up this device”.') : e; });
+    return call('/api/owner/passkey/finish', {role, challenge_id: need.challenge_id, credential});
   }
   const signInButton = (role, entered, out) => window.isSecureContext && window.PublicKeyCredential ?
     button('Sign in with ' + unlock, 'primary', async () => entered(await signIn(role)), out, 'face') : '';
@@ -181,7 +187,7 @@
   function setupDevice(done) {
     const note = notice(), good = el('p', 'ap-good'), steps = el('div'); good.setAttribute('role', 'status');
     const mail = field('Your authorised email', {type: 'email', autocomplete: 'email', inputmode: 'email'});
-    const open = modal('Set up this device', el('p', 'ap-muted', 'Once per device. We email a code to the authorised address, then this device can approve payments.'), mail, steps, good, note);
+    const open = modal('Set up this device', el('p', 'ap-muted', 'Once per device. We email a code to the authorised address, then this device can sign in and approve payments.'), mail, steps, good, note);
     const finish = async (proof, extra) => {
       good.textContent = (await call('/api/owner/pay/setup/finish', {...proof, ...extra})).message; steps.replaceChildren(); mail.hidden = true; info = null; if (done) done();
     };
@@ -193,7 +199,7 @@
         if (d.publicKey && canPasskey(d.origin)) {
           steps.replaceChildren(el('p', '', `From now on, payments on this device are confirmed with ${unlock}.`), button('Turn on ' + unlock, 'primary', async () => {
             d = d || await call('/api/owner/pay/setup/start', proof); const start = d; d = null;
-            await finish(proof, {challenge_id: start.challenge_id, credential: await makePasskey(start.publicKey)});
+            await finish(proof, {challenge_id: start.challenge_id, credential: await makePasskey(start.publicKey), device});
           }, note, 'face'));
         } else if (d.has_passkey) throw new Error(d.origin ? `You already use a passkey. Open ${d.origin} on this device to add it.` : 'You already use a passkey.');
         else {
@@ -442,7 +448,7 @@
   // ---------------------------------------------------------------- payment settings (desktop only)
 
   function settings(root) {
-    return show(root, async () => { const d = await loadInfo(), s = await call('/api/owner/pay/summary'); return {...s, practice: d.practice}; }, s => {
+    return show(root, async () => { const [d, s] = await Promise.all([loadInfo(), call('/api/owner/pay/summary')]); return {...s, practice: d.practice}; }, s => {
       const card = (title, ...children) => box('ap-card', el('h3', '', title), ...children), again = () => settings(root);
       const out = notice(), good = el('p', 'ap-good'), preview = el('div'); good.setAttribute('role', 'status');
       const file = field('Choose the QR picture from your bank or UPI app', {type: 'file', accept: 'image/png,image/jpeg,image/webp'});
@@ -457,27 +463,31 @@
           preview.append(img, box('ap-facts', fact('Money goes to', found.vpa)), name, sure, button('Save QR', 'primary', async () => {
             if (name.input.value.trim().length < 2) throw new Error('Enter the name customers should see.');
             if (!sure.input.checked) throw new Error('Check the UPI ID, then tick the box.');
-            good.textContent = (await decide('/api/owner/pay/settings', {payee_name: name.input.value.trim(), vpa: found.vpa, qr_base64}, `Send customer payments to ${found.vpa}.`)).message; preview.replaceChildren(); file.input.value = ''; live.lastChild.textContent = found.vpa;
+            good.textContent = (await decide('/api/owner/pay/settings', {payee_name: name.input.value.trim(), vpa: found.vpa, qr_base64}, `Send customer payments to ${found.vpa}.`)).message; setTimeout(again, 2500);
           }, out));
         } catch (e) { out.textContent = e.message; }
       };
-      const live = fact('Payments go to now', s.merchant ? `${s.merchant.name} · ${s.merchant.vpa}` : 'No QR is set up');
-      const people = s.approvers.map(p => { const row = box('ap-line', box('', el('strong', '', p.email), el('span', 'ap-muted', p.passkeys ? `${p.passkeys} device${p.passkeys > 1 ? 's' : ''} with Face ID, fingerprint or Windows Hello` : 'Uses an approval password'))), bad = notice();
-        row.append(button('Remove access', 'danger', async () => { if (confirm(`Remove payment approval from ${p.email}? All their devices stop working at once.`)) { await call('/api/owner/pay/reviewers/revoke', {email: p.email}); info = null; again(); } }, bad)); return box('', row, bad); });
+      const qr = s.merchant, live = box('', ...(qr ? [fact('Saved QR', `${qr.name} · ${qr.vpa}`), fact('Saved on', when(qr.created)), el('p', 'ap-muted', qr.live ? (s.enabled ? 'Customers see this QR.' : 'Ready. Customers see it when online payments are turned on.') : 'Your QR is saved. You do not need to upload it again. Customers cannot see it until it is also confirmed in Render.')] : [fact('Saved QR', 'No QR is set up')]));
+      if (qr && !qr.live) { const pin = el('details'), code = el('code', '', qr.sha256); code.style.overflowWrap = 'anywhere'; pin.append(el('summary', '', 'Render value for AVARA_PAY_QR_SHA256'), code); live.append(pin); }
+      const people = s.approvers.map(p => { const row = box('ap-line', box('', el('strong', '', p.email), el('span', 'ap-muted', p.passkeys ? `${p.passkeys} device${p.passkeys > 1 ? 's' : ''} can sign in and approve` : 'Uses an approval password'))), bad = notice();
+        row.append(button('Remove access', 'danger', async () => { if (confirm(`Remove payment approval from ${p.email}? All their devices stop working at once.`)) { await call('/api/owner/pay/reviewers/revoke', {email: p.email}); info = null; again(); } }, bad));
+        const list = p.devices.map(d => { const line = box('ap-line', box('', el('strong', '', d.name), el('span', 'ap-muted', `Added ${when(d.created)} · ${d.last_used ? 'last used ' + when(d.last_used) : 'not used yet'}`)));
+          if (p.devices.length > 1) line.append(button('Remove', 'danger', async () => { await decide('/api/owner/pay/devices/revoke', {device: d.id}, `Remove ${d.name}. Every other device is signed out.`); info = null; again(); }, bad)); return line; });
+        return box('ap-person', row, ...list, bad); });
       const advanced = el('details', 'ap-card'), note = el('p', 'ap-muted'); note.setAttribute('role', 'status');
       const download = el('a', 'ap-btn', 'Download payments (CSV)'); download.href = '/api/owner/pay/export.csv';
       advanced.append(el('summary', '', 'Advanced'), el('p', 'ap-muted', `Approved ${s.approved} · rejected ${s.rejected} · emails not sent ${s.failed_emails} · screenshot uploads ${s.uploads ? 'on' : 'off'}`), download,
         button('Count old screenshots', '', async () => { const d = await call('/api/owner/pay/cleanup?apply=false', {}); note.textContent = `${d.expired_screenshots} old screenshots and ${d.unfinished_uploads} unfinished uploads can be deleted.`; }, note),
         button('Delete old screenshots now', 'danger', async () => { const d = await decide('/api/owner/pay/cleanup?apply=true', {}, 'Permanently delete the screenshots that are past their date.'); note.textContent = `Deleted ${d.expired_screenshots} old screenshots and ${d.unfinished_uploads} unfinished uploads.`; }, note), note);
       root.replaceChildren(...[practiceNote(), card('Payment QR', fact('Online payments', s.enabled ? 'On' : 'Off'), live, file, preview, out, good),
-        card('Who can approve payments', ...(people.length ? people : [el('p', 'ap-muted', 'Nobody yet.')]), button('Set up this device', '', async () => setupDevice(again)), el('p', 'ap-muted', 'Lost a device? Remove access here: every other device is signed out at once. Then set up the new one with an emailed code.')), advanced].filter(Boolean));
+        card('Who can approve payments', ...(people.length ? people : [el('p', 'ap-muted', 'Nobody yet.')]), button('Set up this device', '', async () => setupDevice(again)), el('p', 'ap-muted', 'Set up each of your devices once: Windows PC, Mac, iPhone or Android. Lost your only device? Remove access, then set up the new one with an emailed code.')), advanced].filter(Boolean));
     });
   }
 
   window.AvaraPay = {
     connect(token, options = {}) { csrf = token; phone = Boolean(options.phone); onExpired = options.onExpired || null; info = null; },
     kit: {el, box, icon, button, chip, fact, empty, show, money, when, actionName},
-    home, payments, review, customers, customer, cash, settings, setupDevice, signInButton, leave, unlock,
+    home, payments, review, customers, customer, cash, settings, setupDevice, signInButton, prefetch, leave, unlock,
     busy: () => confirming, // Face ID may cover the page for a moment; that is not leaving the app
     clear() { leave(); info = null; document.querySelectorAll('dialog.ap-dialog').forEach(d => d.close()); }
   };

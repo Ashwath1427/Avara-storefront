@@ -295,10 +295,55 @@ class StoreConnection(sqlite3.Connection):
             self.close()
 
 
+# Opening a connection costs about 0.8 s (Render in Singapore, database in Tokyo, encryption, password), so a few finished
+# ones wait here for the next request. Each holds no open transaction. shortcut: 4 kept, raise when many Owners work at once.
+_idle_connections: list[tuple] = []
+IDLE_CONNECTIONS, IDLE_SECONDS = 4, 900
+
+
+def _begin(con):
+    """Starts the transaction in one round trip. On a waiting connection this is also the test that it still works."""
+    try:
+        con.execute('BEGIN; SET LOCAL search_path TO avara_store, pg_catalog')
+    except BaseException:
+        con.close()
+        raise
+    return con
+
+
 def postgres_connection():
     import psycopg
 
+    while _idle_connections:
+        try:
+            con, since, url = _idle_connections.pop()
+        except IndexError:  # another request took the last one
+            break
+        if url != DATABASE_URL or time.monotonic() - since > IDLE_SECONDS:
+            con.close()
+            continue
+        try:
+            return _begin(con)
+        except psycopg.Error:  # the database closed it meanwhile; nothing had been sent yet
+            continue
+
     class StorePostgresConnection(psycopg.Connection):
+        def __exit__(self, exc_type, exc_value, traceback):
+            """Commit or roll back as always, then keep the connection for the next request when it is clean."""
+            if self.closed:
+                return
+            try:
+                self.rollback() if exc_type else self.commit()
+            except BaseException:
+                self.close()
+                if exc_type is None:
+                    raise
+                return  # the first error is the one to report
+            if self.info.transaction_status == psycopg.pq.TransactionStatus.IDLE and len(_idle_connections) < IDLE_CONNECTIONS:
+                _idle_connections.append((self, time.monotonic(), self.opened_with))
+            else:
+                self.close()
+
         def execute(self, query, params=None, **kwargs):
             if query == 'BEGIN IMMEDIATE':
                 # Serialize the existing read-then-write reward workflow across workers.
@@ -308,18 +353,15 @@ def postgres_connection():
     con = StorePostgresConnection.connect(
         DATABASE_URL,
         connect_timeout=8,
-        # Short-lived connections; server-side prepared statements break behind
-        # Supabase's transaction pooler and gain nothing here.
+        autocommit=True,  # _begin starts each transaction itself, together with the search path
+        # Server-side prepared statements break behind Supabase's transaction pooler.
         prepare_threshold=None,
         sslmode='verify-full',
         sslrootcert=str(SUPABASE_CA_PATH),
+        keepalives_idle=30, keepalives_interval=10, keepalives_count=3, tcp_user_timeout=10_000,
     )
-    try:
-        con.execute('SET LOCAL search_path TO avara_store, pg_catalog')
-    except BaseException:
-        con.close()
-        raise
-    return con
+    con.opened_with = DATABASE_URL
+    return _begin(con)
 
 
 def db():
@@ -658,11 +700,30 @@ def owner_extension_schema(con) -> tuple[bool, bool]:
         columns = {row[1] for row in con.execute('PRAGMA table_info(owner_sessions)')}
         archive = bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_archives'").fetchone())
         return 'access_role' in columns, archive
+    if _licensing_state.get('owner_extension'):
+        return True, True
     row = con.execute(
         "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='avara_store' AND table_name='owner_sessions' AND column_name='access_role'), "
         "to_regclass('avara_store.owner_archives') IS NOT NULL"
     ).fetchone()
+    _licensing_state['owner_extension'] = bool(row[0] and row[1])
     return bool(row[0]), bool(row[1])
+
+
+def owner_role(request, token: str) -> str | None:
+    """'full' or 'mobile' for a session that still counts, else None. One request asks the database once."""
+    digest, state = hashlib.sha256(token.encode()).hexdigest(), getattr(request, 'state', None)
+    known = getattr(state, 'owner_role', None)
+    if known and known[0] == digest:
+        return known[1]
+    with db() as con:
+        if not licensing_ready(con):
+            return None
+        role = 'access_role' if owner_extension_schema(con)[0] else "'full'"
+        row = con.execute(f'SELECT {role} FROM owner_sessions WHERE token_hash=? AND expires>?', (digest, int(time.time()))).fetchone()
+    if state is not None:
+        state.owner_role = (digest, row and row[0])
+    return row and row[0]
 
 
 def owner_session(request: Request):
@@ -688,23 +749,16 @@ def owner_session(request: Request):
     token = (getattr(request, 'cookies', None) or {}).get(OWNER_COOKIE, '')
     if not token or len(token) > 128:
         raise HTTPException(401, 'Owner sign-in required.')
-    token_digest = hashlib.sha256(token.encode()).hexdigest()
-    with db() as con:
-        if not licensing_ready(con):
-            raise HTTPException(401, 'Owner sign-in required.')
-        role_ready, _archive_ready = owner_extension_schema(con)
-        query = 'SELECT created, access_role FROM owner_sessions WHERE token_hash=? AND expires>?' if role_ready else \
-                'SELECT created FROM owner_sessions WHERE token_hash=? AND expires>?'
-        row = con.execute(query, (token_digest, int(time.time()))).fetchone()
-    if not row:
+    role = owner_role(request, token)
+    if not role:
         raise HTTPException(401, 'Your owner session expired. Sign in again.')
-    if len(row) > 1 and row[1] == 'mobile':
+    if role == 'mobile':
         raise HTTPException(403, 'This read-only mobile session cannot access Owner administration.')
     if str(getattr(request, 'method', 'GET')).upper() not in ('GET', 'HEAD', 'OPTIONS'):
         supplied = headers.get('x-csrf-token', '') or headers.get('X-CSRF-Token', '')
         if not supplied or not hmac.compare_digest(supplied, owner_csrf(token)):
             raise HTTPException(403, 'Security check failed. Reload the owner page and try again.')
-    return 'owner:session:' + token_digest[:8]
+    return 'owner:session:' + hashlib.sha256(token.encode()).hexdigest()[:8]
 
 
 def plan_slug(plan: str):
@@ -2573,8 +2627,18 @@ def feature_tables_ready(con, names=('free_usage','free_plan_claims','pro_trial_
         marks = ','.join('?' for _ in names)
         found = {row[0] for row in con.execute(f"SELECT name FROM sqlite_master WHERE type='table' AND name IN ({marks})", tuple(names))}
         return found.issuperset(names)
-    rows = con.execute('SELECT ' + ','.join("to_regclass('avara_store." + name + "') IS NOT NULL" for name in names)).fetchone()
-    return bool(rows and all(rows))
+    present = _licensing_state.setdefault('tables', set())  # a table that exists stays; a missing one is asked for again
+    missing = [name for name in names if name not in present]
+    if missing:
+        rows = con.execute('SELECT ' + ','.join("to_regclass('avara_store." + name + "') IS NOT NULL" for name in missing)).fetchone()
+        present.update(name for name, found in zip(missing, rows) if found)
+    return present.issuperset(names)
+
+
+def single_values(con, *questions):
+    """Several one-value questions (sql, values...) in one round trip to the database."""
+    return con.execute('SELECT ' + ','.join(f'({sql})' for sql, *_values in questions),
+                       tuple(value for _sql, *values in questions for value in values)).fetchone()
 
 
 def legacy_installations_ready(con) -> bool:
@@ -3265,16 +3329,15 @@ def legacy_cutoff_passed() -> bool:
         return False
 
 
-def app_134(con, inst_id: str | None = None, user_id: int | None = None) -> bool:
-    """True when this computer (or any computer of this account) has reported AVARA 1.3.4 or newer."""
+def app_134(con, inst_id: str | None = None, user_id: int | None = None, version: str | None = None) -> bool:
+    """True when this computer (or any computer of this account) has reported AVARA 1.3.4 or newer. A version the caller
+    has already read saves the question to the database."""
     if legacy_cutoff_passed():
         return True
     column, value = ('user_id', user_id) if user_id is not None else ('id', inst_id)
-    for (version,) in con.execute(f'SELECT app_version FROM app_installations WHERE {column}=?', (value,)).fetchall():
-        parts = re.findall(r'\d+', str(version or ''))[:3]
-        if tuple(int(p) for p in parts) >= (1, 3, 4):
-            return True
-    return False
+    rows = [(version,)] if version is not None else con.execute(
+        f'SELECT app_version FROM app_installations WHERE {column}=?', (value,)).fetchall()
+    return any(tuple(int(p) for p in re.findall(r'\d+', str(found or ''))[:3]) >= (1, 3, 4) for (found,) in rows)
 
 
 # Goodwill for customers who paid for "no usage cap" before 1.3.4: the 6-Month Pro plan was sold with it. It lasts until the end of
@@ -4016,16 +4079,26 @@ def _shared_free_usage(con, now: int) -> dict:
     """installation id -> its computer's shared Free totals, for installations whose account holds a place."""
     if not shared_free.enabled(con):
         return {}
-    rows = con.execute('SELECT i.id,a.device_key FROM app_installations i JOIN free_device_accounts a '
-                       'ON a.user_id=i.user_id WHERE a.released IS NULL').fetchall()
-    totals = {device: _shared_free_summary(con, device, now) for device in {row[1] for row in rows}}
+    rows = con.execute('SELECT i.id,a.device_key,d.started FROM app_installations i JOIN free_device_accounts a '
+                       'ON a.user_id=i.user_id JOIN free_devices d ON d.device_key=a.device_key WHERE a.released IS NULL').fetchall()
+    # the same counting as _shared_free_summary, for every computer at once
+    places = dict(con.execute('SELECT device_key,COUNT(*) FROM free_device_accounts WHERE (released IS NULL AND last_used>?) OR released>? '
+                              'GROUP BY device_key', (now - shared_free.IDLE_SECONDS, now - shared_free.HOLD_SECONDS)).fetchall())
+    counted = {row[:3]: int(row[3]) for row in con.execute(
+        'SELECT device_key,feature,period_start,count FROM free_device_usage WHERE period_start>?',
+        (now - shared_free.MONTH_SECONDS,)).fetchall()}
     windows = {'website': 'month', 'presentation': 'month', 'screen': 'week'}
-    return {inst: {'shared_computer': device[:10], 'accounts': totals[device]['accounts'],
-                   'max_accounts': totals[device]['max_accounts'], 'reported_at': None,
+
+    def used(device, started, key):
+        month = started + max(0, (now - started) // shared_free.MONTH_SECONDS) * shared_free.MONTH_SECONDS
+        bucket = ('screen_week', ai_chat.week_start(now)) if key == 'screen' else (key, month)
+        return min(counted.get((device, *bucket), 0), FREE_FEATURE_LIMITS[key])
+    return {inst: {'shared_computer': device[:10], 'accounts': places.get(device, 0),
+                   'max_accounts': shared_free.MAX_ACCOUNTS, 'reported_at': None,
                    'items': [{'feature': key, 'label': USAGE_LABELS[key], 'window': window,
-                              'used': totals[device]['features'][key]['used'], 'limit': totals[device]['features'][key]['limit'],
-                              'left': totals[device]['features'][key]['remaining']} for key, window in windows.items()]}
-            for inst, device in rows}
+                              'used': used(device, started, key), 'limit': FREE_FEATURE_LIMITS[key],
+                              'left': FREE_FEATURE_LIMITS[key] - used(device, started, key)} for key, window in windows.items()]}
+            for inst, device, started in rows}
 
 
 def _release_free_place(con, user_id: int, now: int, *, hold: bool) -> bool:
@@ -4687,7 +4760,7 @@ def owner_mobile_overview(request: Request, response: Response, days: int = 30):
         pending = con.execute("SELECT (SELECT COUNT(*) FROM license_orders WHERE status='pending') + (SELECT COUNT(*) FROM orders WHERE status='pending' AND deleted_at IS NULL)").fetchone()[0]
         accounts = con.execute('SELECT COUNT(*) FROM users WHERE email NOT LIKE ?', ('%@' + DELETED_EMAIL_DOMAIN,)).fetchone()[0]
         entries = con.execute('SELECT at, action FROM audit_log ORDER BY at DESC LIMIT 6').fetchall()
-        segment_ready = bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_account_segments'").fetchone()) if isinstance(con, sqlite3.Connection) else bool(con.execute("SELECT to_regclass(?)", ('avara_store.owner_account_segments',)).fetchone()[0])
+        segment_ready = feature_tables_ready(con, ('owner_account_segments',))
         receipt_metrics = {'verified_receipts': None, 'verified_refunds': None, 'paying_customers': None,
                            'verified_receipt_paise': None, 'verified_refund_paise': None, 'net_verified_paise': None}
         if segment_ready:
@@ -4733,12 +4806,7 @@ def owner_mobile_payments(request: Request, response: Response, event_type: str 
         raise HTTPException(400, 'Unknown payment event filter.')
     page, limit = max(1, min(int(page), 10000)), max(10, min(int(limit), 100))
     with db() as con:
-        if isinstance(con, sqlite3.Connection):
-            ready = bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_payment_events'").fetchone()) and bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_account_segments'").fetchone())
-        else:
-            ready = bool(con.execute("SELECT to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL",
-                                     ('avara_store.owner_payment_events','avara_store.owner_account_segments')).fetchone()[0])
-        if not ready:
+        if not feature_tables_ready(con, ('owner_payment_events', 'owner_account_segments')):
             raise HTTPException(503, 'Verified payments are unavailable until the reviewed payment ledger is installed.')
         where = "p.verification_status='verified' AND s.segment='external'" + (' AND p.event_type=?' if event_type else '')
         args = (event_type,) if event_type else ()
@@ -5723,7 +5791,7 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
         require_licensing(con)
         usage_cols = 'i.usage_json, i.usage_at' if usage_columns_ready(con) else 'NULL, NULL'
         _role_ready, archive_ready = owner_extension_schema(con)
-        origins_ready = bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_entitlement_origins'").fetchone()) if isinstance(con, sqlite3.Connection) else bool(con.execute("SELECT to_regclass(?)", ('avara_store.owner_entitlement_origins',)).fetchone()[0])
+        origins_ready = feature_tables_ready(con, ('owner_entitlement_origins',))
         origin_col = 'eo.origin' if origins_ready else "'unknown'"
         origin_join = ' LEFT JOIN owner_entitlement_origins eo ON eo.entitlement_id=e.id' if origins_ready else ''
         archive_clause = " AND NOT EXISTS (SELECT 1 FROM owner_archives ar WHERE ar.source_type='entitlement' AND ar.record_id=CAST(e.id AS TEXT) AND ar.restored_at IS NULL)" if archive_ready else ''
@@ -5747,7 +5815,7 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
             "FROM entitlements e WHERE 1=1" + archive_clause, (int(time.time()), int(time.time())),
         ).fetchone()
         plans = plan_catalog(con)
-        modern = {r[1] for r in rows if r[1] and app_134(con, r[1])}
+        modern = {r[1] for r in rows if r[1] and app_134(con, r[1], version=r[25] or '')}
         now = int(time.time())
         grandfathered = {r[0] for r in rows if grandfathered_until(con, r[3], r[7], r[8], r[9], r[11], r[12], now)}
         shared = _shared_free_usage(con, now)
@@ -6287,24 +6355,26 @@ def owner_command_centre(request: Request, response: Response, days: int = 30):
     now, since = int(time.time()), int(time.time()) - days * 86400
     with db() as con:
         require_licensing(con)
-        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()} if isinstance(con, sqlite3.Connection) else None
         def has_table(name):
-            if tables is not None:
-                return name in tables
-            return bool(con.execute("SELECT to_regclass(?)", ('avara_store.' + name,)).fetchone()[0])
-        count_accounts = con.execute('SELECT COUNT(*) FROM users WHERE email NOT LIKE ?', ('%@' + DELETED_EMAIL_DOMAIN,)).fetchone()[0]
-        active = con.execute("SELECT COUNT(*) FROM entitlements WHERE state='active' AND expires_at>?", (now,)).fetchone()[0]
-        installs = con.execute('SELECT COUNT(*) FROM app_installations').fetchone()[0]
-        active_installs = con.execute('SELECT COUNT(*) FROM app_installations WHERE last_seen>=?', (now - 30 * 86400,)).fetchone()[0]
-        pending_orders = con.execute("SELECT (SELECT COUNT(*) FROM license_orders WHERE status='pending') + (SELECT COUNT(*) FROM orders WHERE status='pending' AND deleted_at IS NULL)").fetchone()[0]
-        renewals = con.execute("SELECT COUNT(*) FROM entitlements WHERE state='active' AND expires_at>? AND expires_at<=?", (now, now + 30 * 86400)).fetchone()[0]
+            return feature_tables_ready(con, (name,))
+        soon = now + 30 * 86400
+        count_accounts, active, installs, active_installs, app_orders, web_orders, renewals, trials = single_values(con,
+            ('SELECT COUNT(*) FROM users WHERE email NOT LIKE ?', '%@' + DELETED_EMAIL_DOMAIN),
+            ("SELECT COUNT(*) FROM entitlements WHERE state='active' AND expires_at>?", now),
+            ('SELECT COUNT(*) FROM app_installations',),
+            ('SELECT COUNT(*) FROM app_installations WHERE last_seen>=?', now - 30 * 86400),
+            ("SELECT COUNT(*) FROM license_orders WHERE status='pending'",),
+            ("SELECT COUNT(*) FROM orders WHERE status='pending' AND deleted_at IS NULL",),
+            ("SELECT COUNT(*) FROM entitlements WHERE state='active' AND expires_at>? AND expires_at<=?", now, soon),
+            ("SELECT COUNT(*) FROM entitlements WHERE plan_id='pro_trial' AND state='active' AND expires_at>?", now))
+        pending_orders = app_orders + web_orders
         pending_reviews = con.execute("SELECT COUNT(*) FROM reviews WHERE status='pending'").fetchone()[0] if has_table('reviews') else None
         internal = external = None
         if has_table('owner_account_segments'):
-            internal = con.execute("SELECT COUNT(*) FROM owner_account_segments WHERE segment IN ('internal_founder','internal_test')").fetchone()[0]
-            external = con.execute("SELECT COUNT(*) FROM owner_account_segments WHERE segment='external'").fetchone()[0]
+            internal, external = single_values(con,
+                ("SELECT COUNT(*) FROM owner_account_segments WHERE segment IN ('internal_founder','internal_test')",),
+                ("SELECT COUNT(*) FROM owner_account_segments WHERE segment='external'",))
         pay_waiting = pay.waiting_count(con)
-        trials = con.execute("SELECT COUNT(*) FROM entitlements WHERE plan_id='pro_trial' AND state='active' AND expires_at>?", (now,)).fetchone()[0]
         growth_rows = con.execute("SELECT at FROM audit_log WHERE action IN ('account_created','app_account_created') AND at>=? AND at<=? ORDER BY at", (since, now)).fetchall()
         payment_available = has_table('owner_payment_events') and has_table('owner_account_segments')
         payments = {'available': False, 'verified_receipts': None, 'verified_refunds': None, 'paying_customers': None,
@@ -6357,13 +6427,7 @@ def owner_payment_search(data: OwnerPaymentSearch, request: Request, response: R
     response.headers['Cache-Control'] = 'no-store'
     q = data.q.strip()[:120].lower()
     with db() as con:
-        if isinstance(con, sqlite3.Connection):
-            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-            ready = {'owner_payment_events','owner_account_segments'} <= tables
-        else:
-            ready = bool(con.execute("SELECT to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL",
-                                     ('avara_store.owner_payment_events','avara_store.owner_account_segments')).fetchone()[0])
-        if not ready:
+        if not feature_tables_ready(con, ('owner_payment_events', 'owner_account_segments')):
             raise HTTPException(503, 'Verified payment ledger is unavailable until its reviewed schema is installed.')
         clauses = ["((p.verification_status='verified' AND s.segment='external') OR p.verification_status!='verified')"]
         args: list = []
@@ -6404,7 +6468,7 @@ def owner_customer_search(data: OwnerDirectorySearch, request: Request, response
         clauses.append("(lower(u.name) LIKE ? OR lower(u.email) LIKE ? OR CAST(u.id AS TEXT)=?)")
         args.extend(['%' + q + '%', '%' + q + '%', q.lstrip('#')])
     with db() as con:
-        has_segments = (bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_account_segments'").fetchone()) if isinstance(con, sqlite3.Connection) else bool(con.execute("SELECT to_regclass(?)", ('avara_store.owner_account_segments',)).fetchone()[0]))
+        has_segments = feature_tables_ready(con, ('owner_account_segments',))
         segment_join = ' LEFT JOIN owner_account_segments s ON s.user_id=u.id' if has_segments else ''
         if data.segment:
             if not has_segments:
@@ -6424,7 +6488,7 @@ def owner_recycle(request: Request, response: Response, q: str = '', page: int =
     response.headers['Cache-Control'] = 'no-store'
     page, limit, q = max(1, min(page, 10000)), max(10, min(limit, 100)), q.strip()[:100]
     with db() as con:
-        ready = (bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_recycle_entries'").fetchone()) if isinstance(con, sqlite3.Connection) else bool(con.execute("SELECT to_regclass(?)", ('avara_store.owner_recycle_entries',)).fetchone()[0]))
+        ready = feature_tables_ready(con, ('owner_recycle_entries',))
         if not ready:
             raise HTTPException(503, 'Recycle bin is unavailable until its schema is installed.')
         where = " WHERE restored_at IS NULL AND (lower(source_type) LIKE ? OR lower(reason) LIKE ? OR record_id LIKE ?)" if q else ' WHERE restored_at IS NULL'

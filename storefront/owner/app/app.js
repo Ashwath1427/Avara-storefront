@@ -11,12 +11,12 @@
   function leave() { pay?.clear(); $('#view').replaceChildren(); }
   function showLogin(message = '') {
     leave(); csrf = ''; here = ['home']; trail = []; signedIn = false;
-    $('#app').hidden = $('#tabs').hidden = $('#top-actions').hidden = $('#privacy-cover').hidden = true; $('#login').hidden = false; $('#login-message').textContent = message;
+    $('#app').hidden = $('#tabs').hidden = $('#top-actions').hidden = $('#privacy-cover').hidden = $('#checking').hidden = true; $('#login').hidden = false; $('#login-message').textContent = message;
   }
   const expired = () => showLogin('You were signed out. Sign in again.');
   function enter(session) {
     csrf = session.csrf; signedIn = true; pay.connect(csrf, {phone: true, onExpired: expired});
-    $('#login').hidden = true; $('#login-message').textContent = ''; $('#app').hidden = $('#tabs').hidden = $('#top-actions').hidden = false; open();
+    $('#login').hidden = $('#checking').hidden = true; $('#login-message').textContent = ''; $('#app').hidden = $('#tabs').hidden = $('#top-actions').hidden = false; open();
   }
   async function api(path, method = 'GET') {
     let r;
@@ -100,7 +100,11 @@
     } catch (err) { $('#login-message').textContent = err instanceof TypeError || err.name === 'TimeoutError' ? 'No connection. Check your internet and try again.' : err.message; } finally { send.disabled = false; }
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden && signedIn && !pay.busy()) { leave(); $('#app').hidden = $('#tabs').hidden = $('#top-actions').hidden = true; $('#privacy-cover').hidden = false; $('#resume-message').textContent = ''; } });
-  $('#resume').addEventListener('click', async () => { try { const session = await api('/api/owner/mobile/session'); $('#privacy-cover').hidden = true; enter(session); } catch (e) { $('#resume-message').textContent = e.message; } });
+  $('#resume').addEventListener('click', async () => { pay.prefetch(); try { const session = await api('/api/owner/mobile/session'); $('#privacy-cover').hidden = true; enter(session); } catch (e) { $('#resume-message').textContent = e.message; } });
   if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/owner/app/sw.js', {scope: '/owner/app/'}).catch(() => {}), {once: true});
-  if (pay) api('/api/owner/mobile/session').then(enter).catch(e => showLogin(e.message)); else showLogin('No connection. Open the app again when you are online.');
+  function check() { // api() shows the sign-in form when nobody is signed in; no answer is not a sign-out
+    const slow = setTimeout(() => { $('#checking-message').textContent = 'The server is waking up. This can take up to a minute.'; }, 4000); pay.prefetch();
+    api('/api/owner/mobile/session').then(enter).catch(e => { if (e.message) { $('#checking-message').textContent = e.message; setTimeout(check, 4000); } }).finally(() => clearTimeout(slow));
+  }
+  if (pay) check(); else showLogin('No connection. Open the app again when you are online.');
 })();

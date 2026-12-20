@@ -281,8 +281,112 @@ with sync_playwright() as p:
     d.get_by_label('Choose the QR picture').set_input_files({'name': 'qr.png', 'mimeType': 'image/png', 'buffer': f.getvalue()})
     d.get_by_label('This is my UPI ID').check()
     d.get_by_role('button', name='Save QR').click()
-    d.get_by_text('Saved').wait_for()
-    check('desktop: QR saved with the passkey', 'avara.test@examplebank' in d.inner_text('#content'))
+    d.locator('.ap-good', has_text='Saved').wait_for()
+    d.locator('.ap-fact', has_text='Saved QR').filter(has_text='avara.test@examplebank').wait_for()
+    check('desktop: QR saved with the passkey', True)
+
+    # ---- a refresh, a slow or failing server and a closed browser are not a sign-out
+    asked = []
+    d.on('request', lambda r: asked.append(r.url) if '/passkey/' in r.url else None)
+    seen = "()=>['#checking','#login','#app'].filter(s=>document.querySelector(s).offsetParent!==null||getComputedStyle(document.querySelector(s)).position==='fixed'&&!document.querySelector(s).hidden)"
+    answers = iter(['slow', 'broken', 'ok', 'ok', 'ok'])
+
+    def session(route):
+        how = next(answers)
+        if how == 'broken':
+            route.fulfill(status=503, body='')
+        else:
+            d.wait_for_timeout(700 if how == 'slow' else 0)
+            route.continue_()
+    d.route('**/api/owner/session', session)
+    d.reload(wait_until='commit')
+    d.wait_for_selector('#checking:not([hidden])')
+    d.wait_for_timeout(300)
+    check('refresh: neither sign-in form nor data while checking', d.evaluate(seen) == ['#checking'] and d.locator('#content *').count() == 0, d.evaluate(seen))
+    d.wait_for_selector('.ap-stats')
+    check('refresh: still signed in', d.evaluate(seen) == ['#app'], d.evaluate(seen))
+    d.reload()
+    d.get_by_text('The server did not answer. Trying again').wait_for()
+    check('server trouble does not show the sign-in form', d.evaluate(seen) == ['#checking'], d.evaluate(seen))
+    d.wait_for_selector('.ap-stats')
+    check('signed in again by itself after server trouble', True)
+    check('no passkey question without pressing anything', asked == [], asked)
+    d.unroute('**/api/owner/session')
+    folder = str(out / 'closed-browser')
+    for opening in ('first', 'after closing the browser'):
+        kept = p.chromium.launch_persistent_context(folder)
+        again = kept.pages[0]
+        again.goto(base + '/owner')
+        if opening == 'first':
+            again.fill('#key', key('owner key'))
+            again.keyboard.press('Enter')
+        again.wait_for_selector('.ap-stats')
+        check('signed in ' + opening, not again.is_visible('#login'))
+        kept.close()
+
+    # ---- a QR that is saved but not confirmed in hosting yet is shown as saved
+    def unconfirmed(route):
+        answer = route.fetch()
+        body = answer.json()
+        body['merchant']['live'] = False
+        route.fulfill(response=answer, json=body)
+    d.route('**/api/owner/pay/summary', unconfirmed)
+    d.locator('#nav .nav-group', has_text='ADVANCED').click()
+    nav('Settings').click()
+    d.get_by_text('You do not need to upload it again').wait_for()
+    check('saved QR is not called missing', 'No QR is set up' not in d.inner_text('#content'))
+    d.unroute('**/api/owner/pay/summary')
+
+    # ---- names on each kind of device (pretended here; real ones are checked by hand)
+    agents = {'Touch ID': ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Safari/605.1.15', 0),
+              'Touch ID or Face ID': ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Safari/605.1.15', 5),
+              'Face ID': (iphone_ua, 5), 'fingerprint or face': (p.devices['Pixel 7']['user_agent'], 5),
+              'Windows Hello': ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', 10)}
+    for label, (agent, fingers) in agents.items():
+        for path in ('/owner', '/owner/app/'):
+            page = chrome.new_context(user_agent=agent).new_page()
+            page.add_init_script(f"Object.defineProperty(Navigator.prototype,'maxTouchPoints',{{get:()=>{fingers}}})")
+            page.goto(base + path)
+            page.wait_for_selector('#login:not([hidden])')
+            check(f'{path} offers {label}', page.inner_text('#face-login').strip() == 'Sign in with ' + label, page.inner_text('#face-login'))
+            page.context.close()
+
+    # ---- a second computer (a pretended Mac), then one device is removed
+    mac = chrome.new_context(user_agent=agents['Touch ID'][0], viewport={'width': 1280, 'height': 800}).new_page()
+    watch(mac, errors)
+    passkey(mac)
+    mac.goto(base + '/owner')
+    mac.fill('#key', key('owner key'))
+    mac.keyboard.press('Enter')
+    mac.wait_for_selector('.ap-stats')
+    mac.locator('#nav .nav-group', has_text='ADVANCED').click()
+    mac.locator('#nav').get_by_role('button', name='Settings', exact=True).click()
+    mac.get_by_role('button', name='Set up this device').wait_for()
+    set_up(mac, mac.get_by_role('button', name='Set up this device'))
+    mac.locator('.ap-person', has_text='Mac, Safari').wait_for()
+    names = mac.locator('.ap-person .ap-line strong').all_inner_texts()[1:]
+    check('device list', names == ['Android, Chrome', 'Windows PC, Chrome', 'Mac, Safari'], names)
+    check('device list says when', mac.locator('.ap-person .ap-line', has_text='Android, Chrome').inner_text().count('last used') == 1 and 'not used yet' in mac.locator('.ap-person .ap-line', has_text='Mac, Safari').inner_text())
+    look(mac, 'mac settings')
+    mac.locator('.ap-person .ap-line', has_text='Android, Chrome').get_by_role('button', name='Remove', exact=True).click()
+    mac.locator('.ap-person', has_text='Windows PC, Chrome').and_(mac.locator('.ap-person:not(:has-text("Android, Chrome"))')).wait_for()
+    tab(m, 'customers')
+    m.wait_for_selector('#login:not([hidden])')
+    check('removed phone: signed out, nothing left on screen', m.locator('#view *').count() == 0 and not m.is_visible('#tabs'))
+    quick.click()
+    m.get_by_text('not accepted').wait_for()
+    check('removed phone: its passkey is refused', m.is_visible('#login'))
+    mac.locator('#logout').click()
+    mac.get_by_role('button', name='Sign in with Touch ID').click()
+    mac.wait_for_selector('.ap-stats')
+    check('mac signs in with its own passkey', True)
+    mac.context.close()
+    d.reload()
+    d.wait_for_selector('#login:not([hidden])')
+    check('every other device was signed out', not d.is_visible('#app'))
+    d.fill('#key', key('owner key'))
+    d.keyboard.press('Enter')
+    d.wait_for_selector('.ap-stats')
     d.locator('#logout').click()
     d.get_by_role('button', name=re.compile('^Sign in with (?!the key)')).wait_for()
     look(d, 'desktop sign-in') if d.locator('main:visible').count() else d.screenshot(path=str(out / 'shots' / 'desktop_sign-in.png'))
@@ -304,11 +408,6 @@ with sync_playwright() as p:
     d.wait_for_selector('.ap-stats')
     look(d, 'desktop narrow')
 
-    # ---- an ended session leaves nothing on screen
-    ctx.clear_cookies()
-    tab(m, 'customers')
-    m.wait_for_selector('#login:not([hidden])')
-    check('ended session goes back to sign-in', m.locator('#view *').count() == 0 and not m.is_visible('#tabs'))
     check('no script errors', not errors, errors[:4])
     chrome.close()
 print(len(bad), 'failures', bad)

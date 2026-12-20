@@ -480,27 +480,35 @@ def new_reference() -> str:
     return 'AVP-' + ''.join(secrets.choice('23456789ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(8))
 
 
-def customer_computers(con, user_id: int, now: int) -> list[dict]:
-    """The customer's computers: the one with a working paid plan first, then the most recently used."""
-    rows = con.execute('SELECT i.id,i.platform,i.last_seen,p.name,p.price_inr,e.state,e.expires_at,e.plan_id,e.starts_at,e.paused_at '
-                       'FROM app_installations i LEFT JOIN entitlements e ON e.installation_id=i.id LEFT JOIN plans p ON p.id=e.plan_id '
-                       'WHERE i.user_id=? ORDER BY i.last_seen DESC', (user_id,)).fetchall()
-    found = [{'id': r[0], 'platform': r[1], 'last_seen': r[2], 'plan': None if not r[3] else {
-        'name': _store.licensing.plan_label(r[3]), 'paid': r[4] > 0, 'state': 'expired' if r[5] == 'active' and r[6] <= now else r[5],
-        'expires_at': r[6], 'plan_id': r[7], 'starts_at': r[8], 'paused_at': r[9]}} for r in rows]
-    return sorted(found, key=lambda c: not (c['plan'] and c['plan']['paid'] and c['plan']['state'] in ('active', 'paused')))
+def customer_computers(con, user_ids: list[int], now: int) -> dict[int, list[dict]]:
+    """Each customer's computers: the one with a working paid plan first, then the most recently used."""
+    found = {user_id: [] for user_id in user_ids}
+    for r in con.execute('SELECT i.id,i.platform,i.last_seen,p.name,p.price_inr,e.state,e.expires_at,e.plan_id,e.starts_at,e.paused_at,i.user_id '
+                         'FROM app_installations i LEFT JOIN entitlements e ON e.installation_id=i.id LEFT JOIN plans p ON p.id=e.plan_id '
+                         f"WHERE i.user_id IN ({','.join('?' * len(user_ids)) or 'NULL'}) ORDER BY i.last_seen DESC", tuple(user_ids)).fetchall():
+        found[r[10]].append({'id': r[0], 'platform': r[1], 'last_seen': r[2], 'plan': None if not r[3] else {
+            'name': _store.licensing.plan_label(r[3]), 'paid': r[4] > 0, 'state': 'expired' if r[5] == 'active' and r[6] <= now else r[5],
+            'expires_at': r[6], 'plan_id': r[7], 'starts_at': r[8], 'paused_at': r[9]}})
+    for computers in found.values():
+        computers.sort(key=lambda c: not (c['plan'] and c['plan']['paid'] and c['plan']['state'] in ('active', 'paused')))
+    return found
 
 
-def merchant(con) -> dict | None:
-    """The live merchant QR. On Render its hash must also be pinned in the environment, so nobody can swap it from
-    the website alone."""
-    row = con.execute('SELECT version,payee_name,vpa,qr_object,qr_sha256 FROM pay_settings ORDER BY version DESC LIMIT 1').fetchone()
+def saved_merchant(con) -> dict | None:
+    """The newest saved merchant QR. `live`: customers may see it. On Render its hash must also be pinned in the
+    environment for that, so nobody can swap the QR from the website alone."""
+    row = con.execute('SELECT version,payee_name,vpa,qr_object,qr_sha256,created FROM pay_settings ORDER BY version DESC LIMIT 1').fetchone()
     if not row:
         return None
     pin = os.getenv('AVARA_PAY_QR_SHA256', '').strip().lower()
-    if (pin or os.getenv('RENDER') == 'true') and pin != row[4]:
-        return None
-    return {'version': row[0], 'payee_name': row[1], 'vpa': row[2], 'object': row[3], 'sha256': row[4]}
+    return {'version': row[0], 'payee_name': row[1], 'vpa': row[2], 'object': row[3], 'sha256': row[4], 'created': row[5],
+            'live': pin == row[4] or not pin and os.getenv('RENDER') != 'true'}
+
+
+def merchant(con) -> dict | None:
+    """The QR customers pay to: nothing until it is live."""
+    shop = saved_merchant(con)
+    return shop if shop and shop['live'] else None
 
 
 # ------------------------------------------------------------------ who may see and decide
@@ -508,11 +516,8 @@ def merchant(con) -> dict | None:
 def _owner(request: Request, phone: bool = False) -> str:
     """The signed-in Owner. The phone app's own session is accepted only on the routes that say so."""
     if phone:
-        try:
-            token = _store.owner_mobile_session(request, Response())
-        except HTTPException:
-            token = ''
-        if token:
+        token = request.cookies.get(_store.OWNER_COOKIE, '')
+        if token and len(token) <= 128 and _store.owner_role(request, token) == 'mobile':
             if request.method not in ('GET', 'HEAD') and not hmac.compare_digest(
                     request.headers.get('x-csrf-token', ''), _store.owner_csrf(token)):
                 raise HTTPException(403, 'Security check failed. Reload the Owner app and try again.')
@@ -582,6 +587,24 @@ def approvers(con) -> list[dict]:
     return [{'email': r[0], 'passkeys': r[1]} for r in con.execute(
         "SELECT r.email,(SELECT COUNT(*) FROM pay_passkeys k WHERE k.email=r.email) FROM pay_reviewers r WHERE r.state='active' "
         'ORDER BY r.email').fetchall() if r[0] in reviewer_emails()]
+
+
+def device_id(credential_id: str) -> str:
+    return hashlib.sha256(credential_id.encode()).hexdigest()[:16]
+
+
+def devices(con) -> dict[str, list[dict]]:
+    """Each person's passkeys. The device's name is in the permanent audit entry written when it was set up."""
+    names = {}
+    for (detail,) in con.execute("SELECT detail FROM audit_log WHERE action='pay_reviewer_enrolled' AND detail IS NOT NULL").fetchall():
+        detail = json.loads(detail)
+        names[detail.get('id')] = detail.get('device')
+    found = {}
+    for credential_id, email, created, last_used in con.execute(
+            'SELECT credential_id,email,created,last_used FROM pay_passkeys ORDER BY created').fetchall():
+        key = device_id(credential_id)
+        found.setdefault(email, []).append({'id': key, 'name': names.get(key) or 'Device', 'created': created, 'last_used': last_used})
+    return found
 
 
 def confirm_options(request: Request, action_hash: str) -> dict:
@@ -680,9 +703,14 @@ class SetupCode(ApproverEmail):
 
 
 class SetupFinish(SetupCode):
+    device: str = Field(default='', pattern=r'^[A-Za-z0-9 ,]{0,40}$')  # "Mac, Safari": only a label for the device list
     password: str = Field(default='', max_length=200)
     challenge_id: str = Field(default='', max_length=64)
     credential: dict | None = None
+
+
+class DeviceRemoval(Signed):
+    device: str = Field(pattern=r'^[0-9a-f]{16}$')
 
 
 class Decision(Signed):
@@ -1209,11 +1237,33 @@ def install(app, store) -> None:
             con.execute("UPDATE pay_reviewers SET state='active', salt=?, password=?, code_hash=NULL, code_expires=0, updated=? "
                         'WHERE email=?', (salt, password, now, email))
             how = 'a passkey' if checked else 'an approval password'
-            store.audit(con, actor, 'pay_reviewer_enrolled', f'reviewer:{email}', {'with': how}, store.client_ip(request))
+            store.audit(con, actor, 'pay_reviewer_enrolled', f'reviewer:{email}',
+                        {'with': how, **({'id': device_id(credential_id), 'device': data.device} if checked else {})}, store.client_ip(request))
             tell_reviewers(con, f'enrolled:{email}:{secrets.token_hex(8)}', 'AVARA Pay: somebody can now approve payments',
                            [f'{email} saved {how} at {when(now)}.', 'If this was not you, change the Owner key and remove their access now.'])
         background_tasks.add_task(send_outbox)
         return no_store({'message': f'Done. {email} can now approve payments with {how}.'})
+
+    @app.post('/api/owner/pay/devices/revoke')
+    def remove_device(data: DeviceRemoval, request: Request, background_tasks: BackgroundTasks):
+        """One lost or sold device. Confirmed with a passkey, because it signs out every other device."""
+        confirmed_by = action_start(request, data)
+        with store.db() as con:
+            con.execute('BEGIN IMMEDIATE')
+            rows = con.execute('SELECT credential_id,email FROM pay_passkeys').fetchall()
+            found = next((r for r in rows if device_id(r[0]) == data.device), None)
+            if not found:
+                raise HTTPException(404, 'This device was already removed.')
+            if sum(r[1] == found[1] for r in rows) == 1:
+                raise HTTPException(409, 'This is the last device. Set up another one first, or use Remove access.')
+            authorise(con, confirmed_by)
+            con.execute('DELETE FROM pay_passkeys WHERE credential_id=?', (found[0],))
+            con.execute('DELETE FROM owner_sessions WHERE token_hash<>?', (_session_hash(request),))  # it may still be signed in
+            store.audit(con, f'reviewer:{confirmed_by}', 'pay_device_removed', f'reviewer:{found[1]}', {'id': data.device}, store.client_ip(request))
+            tell_reviewers(con, f'device-removed:{data.device}', 'AVARA Pay: a device was removed',
+                           [f'By {confirmed_by} at {when(int(time.time()))}.', 'If this was not you, change the Owner key now.'])
+        background_tasks.add_task(send_outbox)
+        return no_store({'message': 'Device removed. Every other device was signed out.'})
 
     @app.post('/api/owner/pay/reviewers/revoke')
     def revoke(data: ApproverEmail, request: Request):
@@ -1242,15 +1292,13 @@ def install(app, store) -> None:
         net = "COALESCE(SUM(CASE WHEN p.event_type='receipt' THEN p.amount_paise ELSE -p.amount_paise END),0)"
         with store.db() as con:
             require_ready(con)
-            total = con.execute(f'SELECT {net} {real}').fetchone()[0]
-            month = con.execute(f'SELECT {net} {real} AND p.occurred_at>?', (now - 30 * DAY,)).fetchone()[0]
-            paying = con.execute(f'SELECT COUNT(*) FROM (SELECT p.account_id {real} GROUP BY p.account_id HAVING {net}>0) x').fetchone()[0]
-            paid, other = con.execute('SELECT COALESCE(SUM(CASE WHEN p.price_inr>0 THEN 1 ELSE 0 END),0),'
-                                      'COALESCE(SUM(CASE WHEN p.price_inr>0 THEN 0 ELSE 1 END),0) FROM entitlements e JOIN plans p ON '
-                                      "p.id=e.plan_id WHERE e.state='active' AND e.expires_at>?", (now,)).fetchone()
+            active = "SELECT COUNT(*) FROM entitlements e JOIN plans p ON p.id=e.plan_id WHERE e.state='active' AND e.expires_at>? AND p.price_inr"
+            total, month, paying, paid, other, failed = store.single_values(con, (f'SELECT {net} {real}',),
+                (f'SELECT {net} {real} AND p.occurred_at>?', now - 30 * DAY),
+                (f'SELECT COUNT(*) FROM (SELECT p.account_id {real} GROUP BY p.account_id HAVING {net}>0) x',),
+                (active + '>0', now), (active + '<=0', now), ("SELECT COUNT(*) FROM pay_outbox WHERE status='failed'",))
             items = records(con, 'under_review')
-            failed = con.execute("SELECT COUNT(*) FROM pay_outbox WHERE status='failed'").fetchone()[0]
-            people, waiting = approvers(con), waiting_count(con)
+            people, waiting = approvers(con), waiting_count(con) if len(items) == 100 else len(items)  # the list stops at 100
             plans = [{k: p[k] for k in ('id', 'name', 'price_inr', 'term_days')} for p in store.plan_catalog(con) if p['price_inr'] > 0]
         site = passkey_site()
         return no_store({'revenue_paise': int(total), 'revenue_30d_paise': int(month), 'paying_customers': paying,
@@ -1259,11 +1307,11 @@ def install(app, store) -> None:
                          'practice': _local_dir() is not None, 'approvers': len(people),
                          'passkey_origin': site[1] if site and any(p['passkeys'] for p in people) else None})
 
-    def customer_view(con, row, now: int) -> dict:
-        computers = customer_computers(con, row[0], now)
-        segment = con.execute('SELECT segment FROM owner_account_segments WHERE user_id=?', (row[0],)).fetchone()
-        return {'id': row[0], 'name': row[1], 'email': row[2], 'computers': computers, 'account_type': segment[0] if segment else None,
-                'plan': next((c['plan'] for c in computers if c['plan']), None)}
+    def customer_views(con, rows, now: int) -> list[dict]:
+        """rows: id, name, email, account type."""
+        computers = customer_computers(con, [r[0] for r in rows], now)
+        return [{'id': r[0], 'name': r[1], 'email': r[2], 'computers': computers[r[0]], 'account_type': r[3],
+                 'plan': next((c['plan'] for c in computers[r[0]] if c['plan']), None)} for r in rows]
 
     @app.post('/api/owner/pay/customers')
     def customers(data: CustomerSearch, request: Request):
@@ -1277,9 +1325,9 @@ def install(app, store) -> None:
         with store.db() as con:
             require_ready(con)
             total = con.execute(f'SELECT COUNT(*) FROM users u WHERE {where}', tuple(args)).fetchone()[0]
-            rows = con.execute(f'SELECT u.id,u.name,u.email FROM users u WHERE {where} ORDER BY u.id DESC LIMIT ? OFFSET ?',
-                               (*args, size, (data.page - 1) * size)).fetchall()
-            found = [customer_view(con, r, now) for r in rows]
+            rows = con.execute('SELECT u.id,u.name,u.email,s.segment FROM users u LEFT JOIN owner_account_segments s ON s.user_id=u.id '
+                               f'WHERE {where} ORDER BY u.id DESC LIMIT ? OFFSET ?', (*args, size, (data.page - 1) * size)).fetchall()
+            found = customer_views(con, rows, now)
         return no_store({'customers': found, 'total': total, 'page': data.page, 'per_page': size, 'server_time': now})
 
     @app.get('/api/owner/pay/customers/{user_id}')
@@ -1288,10 +1336,11 @@ def install(app, store) -> None:
         now = int(time.time())
         with store.db() as con:
             require_ready(con)
-            row = con.execute('SELECT id,name,email FROM users WHERE id=?', (user_id,)).fetchone()
+            row = con.execute('SELECT u.id,u.name,u.email,s.segment FROM users u LEFT JOIN owner_account_segments s ON s.user_id=u.id '
+                              'WHERE u.id=?', (user_id,)).fetchone()
             if not row or store.deleted_placeholder(row[2]):
                 raise HTTPException(404, 'Customer not found.')
-            found = {**customer_view(con, row, now), 'payments': records(con, user_id=user_id), 'server_time': now}
+            found = {**customer_views(con, [row], now)[0], 'payments': records(con, user_id=user_id), 'server_time': now}
         return no_store(found)
 
     @app.get('/api/owner/pay/summary')
@@ -1313,19 +1362,22 @@ def install(app, store) -> None:
             states = {r[0]: (r[1], r[2]) for r in con.execute(
                 'SELECT state,COUNT(*),SUM(amount_paise) FROM pay_checkouts GROUP BY state').fetchall()}
             stuck = con.execute("SELECT COUNT(*) FROM pay_outbox WHERE status='failed'").fetchone()[0]
-            shop, people = merchant(con), approvers(con)
+            shop, owned = saved_merchant(con), devices(con)
+            people = [{**p, 'devices': owned.get(p['email'], [])} for p in approvers(con)]
         gross, refunds = int(money.get('receipt') or 0), int(money.get('refund') or 0)
         return no_store({'gross_paise': gross, 'refund_paise': refunds, 'net_paise': gross - refunds,
                          'paying_customers': paying, 'active_paid': active,
                          'pending': states.get('under_review', (0, 0))[0], 'pending_paise': int(states.get('under_review', (0, 0))[1] or 0),
                          'approved': states.get('approved', (0, 0))[0], 'rejected': states.get('rejected', (0, 0))[0],
                          'failed_emails': stuck, 'enabled': enabled(), 'uploads': uploads_enabled(), 'approvers': people,
-                         'merchant': {'name': shop['payee_name'], 'vpa': shop['vpa']} if shop else None,
+                         'merchant': {'name': shop['payee_name'], **{k: shop[k] for k in ('vpa', 'sha256', 'created', 'live')}} if shop else None,
                          'scope': 'External customers only, AVARA Pay payments only.'})
 
+    ON_BUYERS_COMPUTER = ('SELECT x.order_id FROM pay_checkouts x JOIN license_orders o ON o.id=x.order_id JOIN app_installations i '
+                          'ON i.id=o.installation_id AND i.user_id=x.user_id WHERE ')
+
     def on_buyers_computer(con, order_id: int) -> bool:
-        return bool(con.execute('SELECT 1 FROM pay_checkouts x JOIN license_orders o ON o.id=x.order_id JOIN app_installations i '
-                                'ON i.id=o.installation_id WHERE x.order_id=? AND i.user_id=x.user_id', (order_id,)).fetchone())
+        return bool(con.execute(ON_BUYERS_COMPUTER + 'x.order_id=?', (order_id,)).fetchone())
 
     def records(con, state: str = '', q: str = '', limit: int = 100, user_id: int | None = None) -> list[dict]:
         clauses, args = ['1=1'], []
@@ -1367,14 +1419,17 @@ def install(app, store) -> None:
         with store.db() as con:
             require_ready(con)
             items = records(con, state, q.strip())
+            by_order = {item['order_id']: item for item in items}
+            marks = ','.join('?' * len(by_order)) or 'NULL'
             for item in items:
-                item['account_changed'] = not on_buyers_computer(con, item['order_id'])
-                item['evidence'] = []
-                for e in con.execute('SELECT id,state,submitted_at,sha256,deleted_at,disputed,utr_cipher FROM pay_evidence '
-                                     "WHERE order_id=? AND state<>'uploading' ORDER BY submitted_at DESC", (item['order_id'],)).fetchall():
-                    twin = con.execute('SELECT 1 FROM pay_evidence WHERE sha256=? AND order_id<>?', (e[3], item['order_id'])).fetchone()
-                    item['evidence'].append({'id': e[0], 'state': e[1], 'submitted_at': e[2], 'deleted': bool(e[4]),
-                                             'disputed': bool(e[5]), 'duplicate_image': bool(twin), 'utr': unseal(e[6])})
+                item.update(account_changed=True, evidence=[])
+            for (order_id,) in con.execute(ON_BUYERS_COMPUTER + f'x.order_id IN ({marks})', tuple(by_order)).fetchall():
+                by_order[order_id]['account_changed'] = False
+            for e in con.execute('SELECT e.id,e.state,e.submitted_at,e.deleted_at,e.disputed,e.utr_cipher,e.order_id,'
+                                 '(SELECT COUNT(*) FROM pay_evidence t WHERE t.sha256=e.sha256 AND t.order_id<>e.order_id) FROM pay_evidence e '
+                                 f"WHERE e.order_id IN ({marks}) AND e.state<>'uploading' ORDER BY e.submitted_at DESC", tuple(by_order)).fetchall():
+                by_order[e[6]]['evidence'].append({'id': e[0], 'state': e[1], 'submitted_at': e[2], 'deleted': bool(e[3]),
+                                                   'disputed': bool(e[4]), 'duplicate_image': bool(e[7]), 'utr': unseal(e[5])})
         return no_store({'items': items})
 
     @app.get('/api/owner/pay/evidence/{evidence_id}')
@@ -1543,7 +1598,7 @@ def install(app, store) -> None:
                 raise HTTPException(400, 'Choose one of the paid plans.')
             if data.amount_paise != plan['price_inr'] * 100:
                 raise HTTPException(409, f"{plan['name']} costs {rupees(plan['price_inr'] * 100)} now. Reload and try again.")
-            computers = customer_computers(con, data.user_id, now)
+            computers = customer_computers(con, [data.user_id], now)[data.user_id]
             if not computers:
                 raise HTTPException(409, 'This customer has not signed in to AVARA on a computer yet, so there is nothing to activate. '
                                          'Ask them to sign in to AVARA first.')

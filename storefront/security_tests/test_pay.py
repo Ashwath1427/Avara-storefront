@@ -195,12 +195,12 @@ class Shop:
                                json={'email': email, 'code': self.setup_code(email), 'password': PASSWORD})
         assert done.status_code == 200, done.text
 
-    def add_passkey(self, email=REVIEWER):
+    def add_passkey(self, email=REVIEWER, device=''):
         self.monkeypatch.setenv('AVARA_STORE_PUBLIC_URL', 'https://testserver')
         key, code = Passkey(), self.setup_code(email)
         start = self.owner.post('/api/owner/pay/setup/start', headers=self.owner_headers, json={'email': email, 'code': code}).json()
         done = self.owner.post('/api/owner/pay/setup/finish', headers=self.owner_headers, json={
-            'email': email, 'code': code, 'challenge_id': start['challenge_id'], 'credential': key.create(start['publicKey'])})
+            'email': email, 'code': code, 'challenge_id': start['challenge_id'], 'credential': key.create(start['publicKey']), 'device': device})
         assert done.status_code == 200, done.text
         return key
 
@@ -513,6 +513,89 @@ def test_owner_signs_in_with_a_passkey_and_nothing_else_passes(shop):
     assert tries == [403] * 10 + [429]
 
 
+def test_one_device_can_be_removed_and_the_others_keep_working(shop):
+    shop.monkeypatch.setenv('AVARA_STORE_PUBLIC_URL', 'https://testserver')
+    mac, phone = shop.add_passkey(device='Mac, Safari'), shop.add_passkey(device='iPhone, Safari')
+    listed = lambda: shop.owner.get('/api/owner/pay/summary').json()['approvers'][0]['devices']  # noqa: E731
+    assert [(d['name'], d['last_used']) for d in listed()] == [('Mac, Safari', None), ('iPhone, Safari', None)]
+    assert Passkey.b64(mac.id) not in shop.owner.get('/api/owner/pay/summary').text
+    remove = lambda who, device, **more: who.post('/api/owner/pay/devices/revoke', json={'device': device, **more},  # noqa: E731
+                                                  headers=shop.owner_headers)
+    lost, elsewhere = listed()[1]['id'], shop.client()
+    assert elsewhere.post('/api/owner/login', json={'key': OWNER_KEY}).status_code == 200
+    assert remove(shop.client(), lost).status_code == 401
+    asked = remove(shop.owner, lost)
+    assert asked.status_code == 428 and len(listed()) == 2                             # nothing happens without a passkey
+    asked = asked.json()['confirm']
+    proof = {'challenge_id': asked['challenge_id'], 'credential': mac.get(asked['publicKey'])}
+    assert remove(shop.owner, listed()[0]['id'], confirm=proof).status_code == 403     # that yes was for the other device
+    asked = remove(shop.owner, lost).json()['confirm']
+    proof = {'challenge_id': asked['challenge_id'], 'credential': mac.get(asked['publicKey'])}
+    assert remove(shop.owner, lost, confirm=proof).status_code == 200
+    assert [d['name'] for d in listed()] == ['Mac, Safari'] and listed()[0]['last_used']
+    assert elsewhere.get('/api/owner/session').status_code == 401 and shop.owner.get('/api/owner/session').status_code == 200
+    assert remove(shop.owner, listed()[0]['id']).status_code == 409                    # the last one stays
+    def enter(key):
+        web = shop.client()
+        asked = web.post('/api/owner/passkey/start', json={'role': 'full'}).json()
+        return web.post('/api/owner/passkey/finish', json={'role': 'full', 'challenge_id': asked['challenge_id'],
+                                                           'credential': key.get(asked['publicKey'])}).status_code
+    assert (enter(phone), enter(mac)) == (403, 200)
+
+
+def test_waiting_database_connections_are_clean_and_replaced_when_dead(shop):
+    if shop.backend == 'sqlite':
+        pytest.skip('PostgreSQL only')
+    server._idle_connections.clear()
+    pid = 'SELECT pg_backend_pid()'
+    with server.db() as con:
+        first = con.execute(pid).fetchone()[0]
+    with pytest.raises(ZeroDivisionError):
+        with server.db() as con:
+            assert con.execute(pid).fetchone()[0] == first                             # the same connection again
+            con.execute("INSERT INTO rate_limits(bucket,window_start,hits) VALUES ('half-done',1,1)")
+            raise ZeroDivisionError
+    with server.db() as con, server.db() as other:                                     # two at once are never shared
+        assert con.execute("SELECT COUNT(*) FROM rate_limits WHERE bucket='half-done'").fetchone()[0] == 0
+        assert con.execute('SHOW search_path').fetchone()[0] == 'avara_store, pg_catalog'
+        assert other.execute(pid).fetchone()[0] != first
+        other.execute('SELECT pg_terminate_backend(?)', (first,))                      # the database hangs up
+        with pytest.raises(Exception):
+            con.execute('SELECT 1')
+    with server.db() as con:
+        victim = con.execute(pid).fetchone()[0]
+    import psycopg
+    with psycopg.connect(PG_URL, autocommit=True) as outside:
+        outside.execute('SELECT pg_terminate_backend(%s)', (victim,))
+    assert shop.rows('SELECT 1')[0][0] == 1                                            # a dead one is replaced unnoticed
+    server._idle_connections[:] = [(con, since - server.IDLE_SECONDS - 1, url) for con, since, url in server._idle_connections]
+    old = [con for con, *_ in server._idle_connections]
+    assert shop.rows('SELECT 1')[0][0] == 1 and all(con.closed for con in old)
+
+
+def test_owner_screens_stay_fast_with_many_customers(shop):
+    """Each trip to the database costs about 70 ms in production, so no Owner screen may ask once per customer."""
+    if shop.backend == 'sqlite':
+        pytest.skip('PostgreSQL only: SQLite is a local file')
+    for n in range(1, 13):
+        shop.customer(n)
+    real, trips = server.db, []
+
+    def counted():
+        con = real()
+        if 'execute' not in vars(con):  # a reused connection is counted already
+            execute = con.execute
+            con.execute = lambda *a, **k: (trips.append(a[0]), execute(*a, **k))[1]
+        return con
+    shop.owner.get('/api/owner/pay/home')
+    shop.monkeypatch.setattr(server, 'db', counted)
+    for path, body in (('session', None), ('pay/home', None), ('pay/customers', {}), ('pay/queue', None), ('entitlements', None),
+                       ('license-orders', None), ('accounts', None), ('command-centre', None), ('pay/summary', None)):
+        trips.clear()
+        answer = shop.owner.post('/api/owner/' + path, json=body, headers=shop.owner_headers) if body is not None else shop.owner.get('/api/owner/' + path)
+        assert answer.status_code == 200 and len(trips) <= 15, (path, answer.status_code, len(trips))
+
+
 def test_setup_needs_the_allow_list_and_the_mailbox(shop):
     post = lambda path, **body: shop.owner.post('/api/owner/pay/setup/' + path, headers=shop.owner_headers, json=body)  # noqa: E731
     before = shop.rows('SELECT COUNT(*) FROM pay_outbox')[0][0]
@@ -688,7 +771,8 @@ def test_upload_links_expire_work_once_and_survive_a_lost_answer(shop):
 
 @pytest.mark.parametrize('data,status', [
     (b'<svg onload=alert(1)></svg>', 415), (b'MZ\x90\x00 not a picture', 415), (picture(kind='GIF'), 415),
-    (b'\x89PNG' + b'0' * (5 * 1024 * 1024), 413), (picture(size=(6000, 5000)), 413), (b'', 413)])
+    (b'\x89PNG' + b'0' * (5 * 1024 * 1024), 413), (picture(size=(6000, 5000)), 413), (b'', 413)],
+    ids=['svg', 'program', 'gif', 'too-heavy', 'too-many-pixels', 'empty'])  # else the whole picture becomes the test's name
 def test_bad_files_are_refused(shop, data, status):
     web = shop.customer()
     link = shop.link(web, shop.order())
@@ -1061,7 +1145,15 @@ def test_merchant_qr_cannot_be_swapped(shop):
     assert web.get('/api/pay/merchant-qr').status_code == 503
     shop.monkeypatch.setenv('AVARA_PAY_QR_SHA256', 'f' * 64)  # pinned to something else in hosting
     assert web.get(f'/api/pay/orders/{order_id}').json()['payee'] is None
+    shop.monkeypatch.delenv('AVARA_PAY_QR_SHA256')
+    shop.monkeypatch.setenv('RENDER', 'true')                  # live site, saved but not confirmed in hosting
+    shop.monkeypatch.setattr(server, 'cookie_secure', lambda: True)
+    assert web.get(f'/api/pay/orders/{order_id}').json()['payee'] is None and web.get('/api/pay/merchant-qr').status_code != 200
+    saved = shop.owner.get('/api/owner/pay/summary').json()['merchant']
+    assert (saved['vpa'], saved['sha256'], saved['live']) == ('avara.test@examplebank', digest, False)  # the Owner still sees it
+    shop.monkeypatch.delenv('RENDER')
     shop.monkeypatch.setenv('AVARA_PAY_QR_SHA256', digest)
+    assert shop.owner.get('/api/owner/pay/summary').json()['merchant']['live'] is True
     assert web.get(f'/api/pay/orders/{order_id}').json()['payee']['vpa'] == 'avara.test@examplebank'
 
 

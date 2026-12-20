@@ -341,7 +341,8 @@ def test_command_centre_is_private_and_legacy_operations_remain_available(client
                                                      'Usage', 'Early Access', 'Support', 'Internal',
                                                      'Archive', 'Recycle bin', 'Audit history', 'Settings'))
     assert '[hidden]{display:none!important}' in command.text
-    assert "$('#login').hidden=false;$('#app').hidden=true;req('/api/owner/session')" in command.text
+    assert '<section id="login" class="login" hidden>' in command.text and '<div id="app" class="layout" hidden>' in command.text
+    assert "if(r.ok){const d=await r.json();$('#checking').hidden=true;started(d)}" in command.text  # shown only after a yes
     legacy = client.get('/owner/admin')
     assert legacy.status_code == 200 and 'AVARA Owner' in legacy.text
 
