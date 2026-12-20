@@ -769,12 +769,12 @@ def plan_slug(plan: str):
     raise HTTPException(400, 'This order has an unknown plan.')
 
 
-class ActivationApproval(BaseModel):
+class ActivationApproval(pay.Signed):
     code: str = Field(min_length=1, max_length=80)
     replace_existing: bool = False
 
 
-class SubscriptionChange(BaseModel):
+class SubscriptionChange(pay.Signed):
     action: str = Field(pattern=r'^(pause|resume|cancel|change_plan|renew)$')
     plan: str | None = Field(default=None, pattern=r'^(basic|pro|six_month_basic|six_month_pro|six_month_plus)$')
 
@@ -805,7 +805,8 @@ def activation_table(con):
 
 @app.post('/api/admin/order/{order_id}/activate')
 def activate_installation(order_id: int, data: ActivationApproval, request: Request):
-    actor = owner_session(request)
+    reviewer = pay.start_decision(request, data)
+    actor = f'reviewer:{reviewer}'
     edition, _, digits = data.code.strip().upper().partition('-')
     code = digits.replace('-', '')
     if not re.fullmatch(r'[0-9A-F]{32}', code):
@@ -813,6 +814,7 @@ def activate_installation(order_id: int, data: ActivationApproval, request: Requ
     with db() as con:
         activation_table(con)
         con.execute('BEGIN IMMEDIATE')
+        pay.authorise(con, reviewer)
         order = con.execute('SELECT plan,status,user_id,platform FROM orders WHERE id=? AND deleted_at IS NULL', (order_id,)).fetchone()
         if not order or order[1] != 'approved':
             raise HTTPException(409, 'Only a paid and approved order can activate an installation.')
@@ -902,10 +904,11 @@ def check_installation(data: InstallationCheck, response: Response, request: Req
 
 @app.post('/api/admin/order/{order_id}/subscription')
 def change_subscription(order_id: int, data: SubscriptionChange, request: Request):
-    actor = owner_session(request)
-    now = int(time.time())
+    reviewer = pay.start_decision(request, data)
+    actor, now = f'reviewer:{reviewer}', int(time.time())
     with db() as con:
         activation_table(con)
+        pay.authorise(con, reviewer)
         if not con.execute('SELECT 1 FROM orders WHERE id=? AND deleted_at IS NULL', (order_id,)).fetchone():
             raise HTTPException(404, 'Order not found. Restore deleted orders before changing them.')
         row = con.execute(
@@ -2338,8 +2341,9 @@ def restore_order(order_id: int, request: Request):
 
 
 @app.post('/api/admin/order/{order_id}/approve')
-def approve_order(order_id: int, request: Request, background_tasks: BackgroundTasks):
-    actor = owner_session(request)
+def approve_order(order_id: int, data: pay.Signed, request: Request, background_tasks: BackgroundTasks):
+    reviewer = pay.start_decision(request, data)
+    actor = f'reviewer:{reviewer}'
     transport = email_transport()
     if not transport:
         raise HTTPException(503, 'Customer email delivery is not configured.')
@@ -2355,6 +2359,7 @@ def approve_order(order_id: int, request: Request, background_tasks: BackgroundT
             return {'message': f'Order #{order_id} is already approved.', 'status': status}
         if not plan_bundle_ready(plan, platform):
             raise HTTPException(409, f'Upload {plan_filename(plan, platform)} before approving this order.')
+        pay.authorise(con, reviewer)
         approved_at = int(time.time())
         updated = con.execute(
             "UPDATE orders SET status='approved',approved_at=?,delivery_email_status='pending' WHERE id=? AND status='pending' AND deleted_at IS NULL",
@@ -4716,9 +4721,7 @@ def owner_mobile_session(request: Request, response: Response):
         role_ready, _archive_ready = owner_extension_schema(con)
         if not role_ready:
             raise HTTPException(503, 'Owner mobile security schema is unavailable. Apply the reviewed Owner migration before enabling mobile access.')
-        row = con.execute("SELECT 1 FROM owner_sessions WHERE token_hash=? AND expires>? AND access_role='mobile'",
-                          (hashlib.sha256(token.encode()).hexdigest(), int(time.time()))).fetchone()
-    if not row:
+    if not owner_role(request, token):  # a full Owner session may also open the phone app; never the other way round
         raise HTTPException(401, 'Your mobile session expired. Sign in again.')
     return token
 
@@ -4726,7 +4729,7 @@ def owner_mobile_session(request: Request, response: Response):
 @app.get('/api/owner/mobile/session')
 def owner_mobile_session_info(request: Request, response: Response):
     token = owner_mobile_session(request, response)
-    return {'actor': 'owner:mobile', 'csrf': owner_csrf(token), 'access': 'read-only'}
+    return {'actor': 'owner:mobile', 'csrf': owner_csrf(token), 'access': 'full' if owner_role(request, token) == 'full' else 'read-only'}
 
 
 @app.post('/api/owner/mobile/logout')
@@ -4736,8 +4739,7 @@ def owner_mobile_logout(request: Request):
     if not supplied or not hmac.compare_digest(supplied, owner_csrf(token)):
         raise HTTPException(403, 'Security check failed. Reload the Owner app and try again.')
     with db() as con:
-        con.execute("DELETE FROM owner_sessions WHERE token_hash=? AND access_role='mobile'",
-                    (hashlib.sha256(token.encode()).hexdigest(),))
+        con.execute('DELETE FROM owner_sessions WHERE token_hash=?', (hashlib.sha256(token.encode()).hexdigest(),))
         audit(con, 'owner:mobile', 'owner_mobile_logout', None, None, client_ip(request))
     response = JSONResponse({'message': 'Signed out.'})
     response.delete_cookie(OWNER_COOKIE, path='/', secure=cookie_secure(), httponly=True, samesite='strict')
@@ -5303,7 +5305,7 @@ def owner_asp_review(referral_id: int, data: AspReferralReview, request: Request
 
 # ------------------------------------------------------------- owner: codes and orders
 
-class CodeApprovalRequest(BaseModel):
+class CodeApprovalRequest(pay.Signed):
     code: str | None = Field(default=None, max_length=40)
     order_id: int | None = Field(default=None, ge=1)
     payment_reference: str | None = Field(default=None, max_length=120)
@@ -5321,7 +5323,7 @@ class OrderHold(BaseModel):
     need: str | None = Field(default=None, max_length=300)
 
 
-class EntitlementChange(BaseModel):
+class EntitlementChange(pay.Signed):
     action: str = Field(pattern=r'^(pause|resume|cancel|change_plan|extend)$')
     plan_id: str | None = Field(default=None, pattern=r'^[a-z_]{2,40}$')
     days: int = Field(default=30, ge=1, le=400)
@@ -5568,11 +5570,12 @@ def _owner_refusal(actor, action, target, error: LicenseError, ip):
 
 @app.post('/api/owner/license-orders/approve')
 def owner_approve_code(data: CodeApprovalRequest, request: Request, background_tasks: BackgroundTasks):
-    return approve_app_order(data, owner_session(request), client_ip(request), background_tasks)
+    reviewer = pay.start_decision(request, data)
+    return approve_app_order(data, f'reviewer:{reviewer}', client_ip(request), background_tasks, lambda con, _order: pay.authorise(con, reviewer))
 
 
-def approve_app_order(data: CodeApprovalRequest, actor: str, ip: str, background_tasks: BackgroundTasks, allow=None):
-    """`allow(con, order_id)` may refuse by raising, inside the transaction and before the first write."""
+def approve_app_order(data: CodeApprovalRequest, actor: str, ip: str, background_tasks: BackgroundTasks, allow):
+    """`allow(con, order_id)` must check who confirmed: it refuses by raising, before the first write."""
     with db() as con:
         require_licensing(con)
         con.execute('BEGIN IMMEDIATE')
@@ -5590,8 +5593,7 @@ def approve_app_order(data: CodeApprovalRequest, actor: str, ip: str, background
         if not row:
             error = LicenseError(404, 'No order uses this code. Check the code with the customer.', 'unknown_code')
         else:
-            if allow:
-                allow(con, row[0])
+            allow(con, row[0])
             try:
                 granted = grant_license_order(con, row[0], actor, 'manual', (data.payment_reference or '').strip() or None)
                 hint = con.execute('SELECT c.hint FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash '
@@ -6152,6 +6154,10 @@ def owner_account_delete(data: AccountDeletion, request: Request):
 @app.post('/api/owner/entitlements/{entitlement_id}')
 def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, request: Request, background_tasks: BackgroundTasks):
     actor = owner_session(request)
+    gives = data.action in ('change_plan', 'extend')  # more than the customer has now, so as serious as an approval
+    if gives:
+        reviewer = pay.start_decision(request, data)
+        actor = f'reviewer:{reviewer}'
     now = int(time.time())
     with db() as con:
         require_licensing(con)
@@ -6197,11 +6203,13 @@ def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, reque
                 raise HTTPException(400, 'Write a short reason. It is kept in the audit log.')
             plan = plan_change(con, entitlement_id, data.plan_id, now)['proposed']
             expires = plan['expires_at']
+            pay.authorise(con, reviewer)
             con.execute('UPDATE entitlements SET plan_id=?, tier=?, six_month=?, expires_at=?, updated_at=? WHERE id=?',
                         (plan['id'], plan['tier'], int(plan['six_month']), expires, now, entitlement_id))
             message = f"Changed to {plan['name']}."
             plan_name = plan['name']
         else:
+            pay.authorise(con, reviewer)
             expires = max(now, expires) + data.days * 86400
             con.execute('UPDATE entitlements SET expires_at=?, updated_at=? WHERE id=?', (expires, now, entitlement_id))
             message = f'Extended by {data.days} days.'

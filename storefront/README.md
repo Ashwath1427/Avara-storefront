@@ -51,7 +51,7 @@ Needs migrations `20261208000013_calls.sql` and `20261208000014_calls_schedule.s
 Kept for reference: the current flow is the universal installer below.
 
 1. Customer signs up/signs in and requests a cash order for Windows or Mac and a monthly or six-month plan.
-2. Owner verifies payment and approves the order at `/owner` using the private owner key.
+2. Owner verifies payment and approves the order at `/owner` with a passkey (Windows Hello, Touch ID, Face ID or a fingerprint). The Owner key alone cannot approve.
 3. The ordering account receives a protected download. Mac users choose Apple Silicon or Intel; older links open a chip-choice page.
 4. The customer installs the EXE/DMG and sends the displayed one-time installation code and order number to the owner.
 5. The owner activates the approved order. The order determines Basic/Pro and the 30/180-day term; the platform installer is shared by both plans.
@@ -131,7 +131,7 @@ One Windows setup and one Apple Silicon DMG for every plan. The plan is never in
 - `GET /api/plans`: plan catalog (prices come from `avara_store.plans`).
 - `POST /api/v2/installations/register`: the app chooses a plan. Creates a pending order and a one-time code `AVR-XXXX-XXXX` (48 h, one installation, one use). Only HMACs of codes and SHA-256 of installation secrets are stored.
 - `POST /api/v2/activation/status`: Ed25519-signed ticket (installation, plan, expiry, six-month flag, issued-at). The app verifies it with the public key it ships and works offline until the ticket expires.
-- Owner (`/owner`, session cookie + CSRF token, every action audit-logged): `/api/owner/login`, `/api/owner/license-orders` (+ `/approve`, `/{id}/reject`), `/api/owner/entitlements/{id}` (pause, resume, cancel, change_plan, extend), `/api/owner/audit`.
+- Owner (`/owner`, session cookie + CSRF token, every action audit-logged): `/api/owner/login`, `/api/owner/license-orders` (+ `/approve`, `/{id}/reject`), `/api/owner/entitlements/{id}` (pause, resume, cancel, change_plan, extend), `/api/owner/audit`. Approving an order, `extend` and `change_plan` answer 428 with a passkey question first; the answer goes back as `confirm`.
 - `GET /api/downloads` (availability, size, SHA-256; `signin_required`), `GET /download/windows|mac` (sign-in, then GitHub's signed link; see **Downloads** above). Closed until `universal-installers.json` is enabled or `AVARA_PUBLIC_DOWNLOADS=true`.
 - `GET /api/owner/accounts`: every customer account for the owner page (no password data).
 - Old copies keep using `POST /api/activation/check`; old website orders keep their downloads.

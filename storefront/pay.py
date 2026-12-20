@@ -636,6 +636,15 @@ def confirmed(request: Request, data: Signed) -> str | None:
     return _passkey_owner(proof.credential, _take_challenge(request, proof.challenge_id, _action_hash(request, data)))
 
 
+def start_decision(request: Request, data: Signed, phone: bool = False) -> str | None:
+    """Every action that gives paid time or moves money begins here and ends with authorise(), on every Owner screen."""
+    _owner(request, phone)
+    with _store.db() as con:
+        require_ready(con)
+    request.state.pay_action = _action_hash(request, data)
+    return confirmed(request, data)
+
+
 def _passkey_owner(credential: dict, challenge: bytes | None) -> str:
     """Whose passkey answered this challenge, with Face ID, a fingerprint or a PIN really used."""
     refused = HTTPException(403, 'The passkey was not accepted or took too long. Try again.')
@@ -667,8 +676,8 @@ def _password_confirmed(proof: Confirm) -> str:
     with _store.db() as con:
         row = con.execute("SELECT salt,password FROM pay_reviewers WHERE email=? AND state='active'", (email,)).fetchone()
         has_passkey = con.execute('SELECT 1 FROM pay_passkeys WHERE email=?', (email,)).fetchone()
-    if has_passkey:
-        raise HTTPException(403, 'Use your passkey. The password stopped working when you added one.')
+    if has_passkey or os.getenv('RENDER') == 'true':  # the password exists for local practice without HTTPS
+        raise HTTPException(403, 'Use your passkey. A password cannot approve here.')
     if not (row and row[1] and email in reviewer_emails()
             and hmac.compare_digest(bytes(row[1]), _store._hash_password(proof.password, bytes(row[0])))):
         _store.rate_limit(failures, 5, 900)
@@ -1225,6 +1234,8 @@ def install(app, store) -> None:
                 raise
             except Exception:  # the library raises many types; none may reveal or allow anything
                 raise HTTPException(400, 'The passkey was not saved. Try again.') from None
+        elif os.getenv('RENDER') == 'true':
+            raise HTTPException(400, 'Use Face ID, a fingerprint or Windows Hello. A password cannot approve here.')
         elif len(data.password) < 12:
             raise HTTPException(400, 'Use at least 12 characters.')
         with store.db() as con:
@@ -1321,15 +1332,24 @@ def install(app, store) -> None:
                 (f'SELECT {net} {real} AND p.occurred_at>?', now - 30 * DAY),
                 (f'SELECT COUNT(*) FROM (SELECT p.account_id {real} GROUP BY p.account_id HAVING {net}>0) x',),
                 (active + '>0', now), (active + '<=0', now), ("SELECT COUNT(*) FROM pay_outbox WHERE status='failed'",),
-                ("SELECT COUNT(*) FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash WHERE o.status='pending' "
-                 'AND c.expires_at>? AND NOT EXISTS (SELECT 1 FROM pay_checkouts x WHERE x.order_id=o.id)', now))
+                (f'SELECT COUNT(*) {WAITING_APP_ORDERS}', now))
+            no_payment = 'AND NOT EXISTS (SELECT 1 FROM owner_payment_events p WHERE p.source_type={} AND p.source_id=CAST(o.id AS TEXT))'
+            unproven = sum(store.single_values(con,
+                ("SELECT COUNT(*) FROM license_orders o WHERE o.status='approved' " + no_payment.format("'app_order'"),),
+                ("SELECT COUNT(*) FROM orders o WHERE o.status='approved' AND o.deleted_at IS NULL " + no_payment.format("'website_order'"),)))
+            running = con.execute('SELECT plan_id,source_order_id,legacy_order_id,source_referral_reward_id FROM entitlements '
+                                  "WHERE state='active' AND expires_at>?", (now,)).fetchall()
+            money = store.verified_money(con, [s for r in running for s in (('app_order', r[1]), ('website_order', r[2]))])
+            kinds = [store.subscription_type(*r, money) for r in running]
             items = records(con, 'under_review')
             people, waiting = approvers(con), waiting_count(con) if len(items) == 100 else len(items)  # the list stops at 100
             plans = [{k: p[k] for k in ('id', 'name', 'price_inr', 'term_days')} for p in store.plan_catalog(con) if p['price_inr'] > 0]
         site = passkey_site()
         return no_store({'revenue_paise': int(total), 'revenue_30d_paise': int(month), 'paying_customers': paying,
                          'active_paid': int(paid), 'active_other': int(other), 'waiting': waiting, 'items': items[:3],
-                         'app_orders': app_orders, 'failed_emails': failed, 'enabled': enabled(), 'plans': plans, 'server_time': now,
+                         'app_orders': app_orders, 'unproven_orders': unproven,
+                         'kinds': {k: kinds.count(k) for k in store.SUBSCRIPTION_TYPES}, 'failed_emails': failed, 'enabled': enabled(),
+                         'plans': plans, 'server_time': now,
                          'practice': _local_dir() is not None, 'approvers': len(people),
                          'passkey_origin': site[1] if site and any(p['passkeys'] for p in people) else None})
 
@@ -1399,6 +1419,8 @@ def install(app, store) -> None:
                          'merchant': {'name': shop['payee_name'], **{k: shop[k] for k in ('vpa', 'sha256', 'created', 'live')}} if shop else None,
                          'scope': 'External customers only, AVARA Pay payments only.'})
 
+    WAITING_APP_ORDERS = ("FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash WHERE o.status='pending' AND "
+                          'c.expires_at>? AND NOT EXISTS (SELECT 1 FROM pay_checkouts x WHERE x.order_id=o.id)')
     ON_BUYERS_COMPUTER = ('SELECT x.order_id FROM pay_checkouts x JOIN license_orders o ON o.id=x.order_id JOIN app_installations i '
                           'ON i.id=o.installation_id AND i.user_id=x.user_id WHERE ')
 
@@ -1502,12 +1524,7 @@ def install(app, store) -> None:
         found = await run_in_threadpool(confirm_options, request, request.state.pay_action)
         return JSONResponse({'detail': 'Confirm it is you.', 'confirm': found}, 428, headers={'Cache-Control': 'no-store'})
 
-    def action_start(request: Request, data: Signed, phone: bool = False) -> str | None:
-        _owner(request, phone)
-        with store.db() as con:
-            require_ready(con)
-        request.state.pay_action = _action_hash(request, data)
-        return confirmed(request, data)
+    action_start = start_decision
 
     def under_review(con, order_id: int, now: int) -> dict:
         checkout = _checkout(con, order_id, now)
@@ -1599,10 +1616,23 @@ def install(app, store) -> None:
         return no_store({'message': f"Approved. {granted['plan_name']} active until {when(granted['expires'])}.",
                          'receipt': number, 'plan': granted['plan_name'], 'expires': granted['expires']})
 
+    @app.get('/api/owner/pay/app-orders')
+    def app_orders(request: Request):
+        _owner(request, phone=True)
+        now = int(time.time())
+        with store.db() as con:
+            require_ready(con)
+            rows = con.execute('SELECT o.id,o.created,c.expires_at,o.price_inr,o.note,(SELECT p.name FROM plans p WHERE p.id=o.plan_id),'
+                               '(SELECT u.email FROM app_installations i JOIN users u ON u.id=i.user_id WHERE i.id=o.installation_id) '
+                               f'{WAITING_APP_ORDERS} ORDER BY c.expires_at LIMIT 100', (now,)).fetchall()
+        return no_store({'orders': [{'id': r[0], 'created': r[1], 'code_expires': r[2], 'price_inr': r[3], 'note': r[4],
+                                     'plan_name': store.licensing.plan_label(r[5]), 'customer_email': r[6]} for r in rows],
+                         'server_time': now})
+
     @app.post('/api/owner/pay/app-orders/{order_id}/approve')
     def approve_app_order(order_id: int, data: AppOrder, request: Request, background_tasks: BackgroundTasks):
         """An order made in the app and paid outside AVARA Pay. It activates the plan; it makes no receipt and no revenue."""
-        email = action_start(request, data)
+        email = action_start(request, data, phone=True)
         if not data.money_checked:
             raise HTTPException(400, 'Check that you really received the money first.')
 

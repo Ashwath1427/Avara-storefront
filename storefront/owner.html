@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
   <meta name="referrer" content="no-referrer">
   <title>AVARA Owner</title>
@@ -119,7 +119,7 @@
     [hidden]{display:none!important}
     @media(max-width:760px){.item{grid-template-columns:1fr}.item .actions{justify-content:flex-start;max-width:none}}
     @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-  </style><link rel="stylesheet" href="/site3d/theme.css?v=1">
+  </style><link rel="stylesheet" href="/site3d/theme.css?v=1"><link rel="stylesheet" href="/owner/pay.css">
   <style>
     :root{--bg:#070a08;--panel:#101511;--panel2:#151c16;--line:#dbe5d51d;--line-strong:#dbe5d538;--cyan:#b7e39a;--ink:#071008;--text:#f5f7f2;--muted:#a5b0a6;--ok:#a5e6a6;--warn:#ffcf85;--bad:#ff929f;scroll-padding-top:86px}
     body{background:radial-gradient(ellipse 60% 34% at 80% -8%,#23332366,transparent 70%),linear-gradient(180deg,#0a0f0b 0,#070a08 370px);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -135,8 +135,10 @@
   <h1>Business Command Centre</h1>
   <p class="meta">A private operational view of AVARA. Every administrative change is recorded in the audit log.</p>
 
+  <div class="notice" id="notice" role="status" aria-live="polite"></div>
   <section class="panel" id="login-panel" hidden>
     <h2>Sign in</h2>
+    <div class="ap" id="face-login"></div>
     <p class="meta">Enter the private owner key configured in Render. It is sent once; afterwards a secure session cookie is used. Never share it.</p>
     <!-- Its own "username", so the browser keeps the owner key apart from customer account passwords on this same site
          (without it, a saved website-account password was auto-filled here and rejected). -->
@@ -158,18 +160,17 @@
       <button role="tab" data-tab="audit" aria-selected="false">Audit log</button>
       <button role="tab" data-tab="archive" aria-selected="false">Archive</button>
     </nav>
-    <div class="notice" id="notice" role="status" aria-live="polite"></div>
 
     <section class="panel" data-panel="codes">
       <h2>Review a plan request</h2>
       <p class="meta">Review the payment in its original channel before granting access. AVARA does not yet maintain a verified receipt/refund ledger; an approval, note or plan price is not recorded as verified revenue.</p>
       <form class="row" id="approve-form">
         <input class="grow" id="approve-code" autocomplete="off" spellcheck="false" maxlength="40" placeholder="AVR-XXXX-XXXX" required>
-        <input class="grow" id="approve-ref" autocomplete="off" maxlength="120" placeholder="Payment note (optional, e.g. UPI ref)">
+        <input class="grow" id="approve-ref" autocomplete="off" maxlength="120" placeholder="Payment note (optional)">
         <button class="btn" type="submit">Find order</button>
       </form>
       <div class="row" style="margin-top:16px">
-        <input class="grow" id="code-search" placeholder="Search by code, customer email, order # or installation id" maxlength="254">
+        <input class="grow" id="code-search" placeholder="Code, email, order # or ID" maxlength="254">
         <select id="code-status" aria-label="Status"><option value="recent">Waiting + decided today</option><option value="pending">Waiting for approval</option><option value="all">All</option><option value="approved">Approved</option><option value="expired">Expired</option><option value="rejected">Rejected</option><option value="superseded">Replaced</option></select>
         <button class="btn secondary" id="code-refresh" type="button">Refresh</button>
       </div>
@@ -187,7 +188,7 @@
     </section>
 
     <section class="panel" data-panel="installs" hidden>
-      <div class="row"><input class="grow" id="install-search" placeholder="Search by code, customer email, number or installation id" maxlength="254"><button class="btn secondary" id="install-refresh" type="button">Refresh</button></div>
+      <div class="row"><input class="grow" id="install-search" placeholder="Code, email, number or ID" maxlength="254"><button class="btn secondary" id="install-refresh" type="button">Refresh</button></div>
       <div class="list" id="install-list"></div>
       <h3>Computers sharing AVARA Free</h3>
       <p class="meta">Up to three accounts per computer share one allowance. Release a place only for a genuine computer replacement: it is recorded in the audit log and never resets used allowance or the Pro trial.</p>
@@ -204,7 +205,7 @@
 
     <section class="panel" data-panel="archive" hidden>
       <h2>Protected archive</h2><p class="meta">Archived records remain intact in source tables. Restoring an archive entry changes only its visibility metadata; payments and entitlements are not rewritten.</p>
-      <div class="row"><input class="grow" id="archive-search" placeholder="Search archived record ID, type or reason" maxlength="100"><button class="btn secondary" id="archive-refresh" type="button">Refresh</button></div>
+      <div class="row"><input class="grow" id="archive-search" placeholder="Record ID, type or reason" maxlength="100"><button class="btn secondary" id="archive-refresh" type="button">Refresh</button></div>
       <div class="list" id="archive-list"></div>
     </section>
 
@@ -362,6 +363,7 @@
   </dialog>
 </main><script src="/plan-time.js"></script>
 <script src="/owner/plans.js"></script>
+<script src="/owner/pay.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 let csrf = '', activeTab = document.querySelector(`[data-tab="${CSS.escape(location.hash.slice(1))}"]`)?.dataset.tab || 'codes', liveTimer = null, plans = [];
@@ -402,6 +404,7 @@ async function api(path, method = 'GET', body) {
   const response = await fetch(path, {method, cache: 'no-store', credentials: 'same-origin', headers, body: body ? JSON.stringify(body) : undefined});
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) { showLogin(); }
+  if (response.status === 428) return AvaraPay.decide(path, body || {}, 'This gives access to a paid plan, so it needs your passkey.', data.confirm);
   if (!response.ok) { const error = new Error(typeof data.detail === 'string' ? data.detail : (data.detail?.message || 'Request failed.')); error.detail = data.detail; error.status = response.status; throw error; }
   return data;
 }
@@ -409,7 +412,7 @@ function button(label, style, handler) { const b = el('button', 'btn ' + (style 
 
 function showLogin() { clearInterval(liveTimer); $('dashboard').hidden = true; $('login-panel').hidden = false; csrf = ''; }
 async function showDashboard(info) {
-  csrf = info.csrf || csrf; ownerSign = info.signature || ownerSign; $('who').textContent = 'Signed in · session ' + (info.actor || '').split(':').pop();
+  csrf = info.csrf || csrf; AvaraPay.connect(csrf, {onExpired: showLogin}); ownerSign = info.signature || ownerSign; $('who').textContent = 'Signed in · session ' + (info.actor || '').split(':').pop();
   $('login-panel').hidden = true; $('dashboard').hidden = false; selectTab(activeTab);
   clearInterval(liveTimer); liveTimer = setInterval(() => { if (activeTab === 'codes' && !document.hidden) loadCodes(true); }, 10000);
 }
@@ -429,6 +432,8 @@ $('login-form').onsubmit = async event => {
     await showDashboard(await api('/api/owner/session'));
   } catch (error) { notice(error.message); }
 };
+$('face-login').append(AvaraPay.signInButton('full', async () => { notice(''); await showDashboard(await api('/api/owner/session')); }, $('notice')));
+AvaraPay.phoneFrame(); if (matchMedia('(max-width:720px)').matches) document.querySelector('h1').textContent = document.querySelector(`[data-tab="${activeTab}"]`).textContent;
 $('logout').onclick = async () => { try { await api('/api/owner/logout', 'POST'); } catch {} showLogin(); notice('Signed out.'); };
 
 function selectTab(tab) {
@@ -807,7 +812,7 @@ function renderLegacy(order) {
     };
     actions.append(input, button('Activate old app', '', () => activate(false)));
   } else if (!order.deleted_at && order.status === 'pending') {
-    actions.append(button('Approve and email customer', '', async () => { if (!confirm('Approve order #' + order.id + ' and email the customer?')) return; notice((await api('/api/admin/order/' + order.id + '/approve', 'POST')).message); loadLegacy(); }));
+    actions.append(button('Approve and email customer', '', async () => { if (!confirm('Approve order #' + order.id + ' and email the customer?')) return; notice((await api('/api/admin/order/' + order.id + '/approve', 'POST', {})).message); loadLegacy(); }));
   }
   if (order.owner_archive_id) actions.append(button('Restore archive entry', 'secondary', async () => {
     notice((await api('/api/owner/archives/' + encodeURIComponent(order.owner_archive_id) + '/restore', 'POST', {})).message); loadLegacy();

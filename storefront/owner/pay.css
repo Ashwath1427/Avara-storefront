@@ -52,3 +52,45 @@
 @media(min-width:721px){.ap-stats,.ap-quicks{grid-template-columns:repeat(4,minmax(0,1fr))}.ap.ap-full{max-width:1080px}}
 @media(max-width:345px){.ap-pair{grid-template-columns:1fr}.ap-hero>strong{font-size:38px}.ap-stat strong{font-size:21px}}
 @media(prefers-reduced-motion:reduce){.ap *,.ap-dialog *{animation:none!important;transition:none!important}}
+
+/* ---- the bottom bar of the phone app, also shown on the older pages when they are opened on a phone */
+.tabbar{flex:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));justify-content:center;width:100%;padding:4px calc(4px + env(safe-area-inset-right,0px)) calc(4px + env(safe-area-inset-bottom,0px)) calc(4px + env(safe-area-inset-left,0px));border-top:1px solid #1d3226;background:#07100b}
+.tabbar :is(button,a){position:relative;display:grid;justify-items:center;align-content:center;gap:2px;min-width:0;min-height:50px;padding:0;border:0;border-radius:12px;background:none;color:#a2b5a9;font-size:11px;line-height:1.3;text-decoration:none;transition:color .15s}.tabbar :is(button,a)[aria-current=page]{color:#a6f4b5;font-weight:700}
+.tabbar svg{width:22px;height:22px;transition:transform .15s}.tabbar :is(button,a):active svg{transform:scale(.88)}.tabbar [data-tab=more] svg{stroke-width:3.4}
+[data-count]::after{content:attr(data-count);box-sizing:border-box;position:absolute;top:2px;left:calc(50% + 8px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#ffb454;color:#241400;font:700 11px/18px system-ui,sans-serif;text-align:center}
+.ap-phonebar{display:none}
+@media(min-width:760px){.tabbar{grid-template-columns:repeat(5,120px)}}
+@media(max-height:430px){.tabbar :is(button,a){min-height:42px}.tabbar span{display:none}}
+@media(prefers-reduced-motion:reduce){.tabbar *{transition:none!important}}
+
+@media(max-width:720px){
+  .ap-stats,.ap-quicks{gap:8px}.ap-stat{padding:10px 12px;border-radius:12px}.ap-stat span{font-size:13px}.ap-stat strong{margin:3px 0 2px;font-size:21px}.ap-stat small{line-height:1.35}
+  .ap-quick{display:flex;align-items:center;min-height:48px;padding:8px 12px;border-radius:12px;font-size:14px!important;text-align:left}.ap-quick .ap-icon{width:20px;height:20px}
+  .ap-card{padding:12px}.ap-row{min-height:54px;padding:9px 12px;border-radius:12px}.ap-btn{min-height:46px;padding:9px 14px}.ap h3{margin:18px 0 8px}.ap-title{margin:18px 0 8px!important}.ap-hero>strong{font-size:38px}
+}
+
+/* ---- the older pages on a phone: no side menu, one column, tables as cards */
+@media(max-width:720px),(max-height:500px) and (pointer:coarse){
+  html:has(.ap-framed){-webkit-text-size-adjust:100%;overflow-x:clip}
+  .ap-framed .ap-phonebar{display:grid;position:fixed;z-index:15;left:0;right:0;bottom:0}
+  .ap-framed :is(input:not([type=checkbox],[type=radio]),select,textarea){max-width:100%;font-size:16px!important} /* smaller text makes iPhone zoom in and cut the page off */
+  .ap-framed aside,.ap-framed .mobile-signout,.ap-framed .row:has(>#who),.ap-framed nav.tabs,.ap-framed .wrap>.top,.ap-framed .wrap>.meta{display:none!important}
+  .ap-framed .main,.ap-framed .wrap{width:auto;margin:0;padding:calc(10px + env(safe-area-inset-top,0px)) calc(14px + env(safe-area-inset-right,0px)) calc(84px + env(safe-area-inset-bottom,0px)) calc(14px + env(safe-area-inset-left,0px))}
+  .ap-framed :is(button,select,.btn){font-family:inherit}.ap-framed .period-wrap select{min-height:44px;max-width:none}.ap-framed .layout{display:block}.ap-framed .top{gap:8px;padding-bottom:10px}.ap-framed .top input{flex:1;width:auto;min-width:0;max-width:none}
+  .ap-framed h1{font-size:22px;letter-spacing:-.02em;margin:0}.ap-framed .title-row{margin:12px 0 2px}.ap-framed .panel{padding:12px;border-radius:14px;margin-top:10px}
+  .ap-framed .metric{min-height:0;padding:10px 12px}.ap-framed .metric strong{font-size:20px;margin:4px 0 0}.ap-framed .metric small{font-size:11.5px}.ap-framed .metric label{font-size:12px}
+  .ap-framed .controls>*{flex:1 1 130px}.ap-framed .controls>input{flex-basis:100%}
+  .ap-framed .row>*{min-width:0}.ap-framed .row>.grow{flex:1 1 100%}.ap-framed .list{grid-template-columns:minmax(0,1fr)}.ap-framed .item{grid-template-columns:minmax(0,1fr);min-width:0;gap:10px;padding:12px}.ap-framed .item.sel{grid-template-columns:auto minmax(0,1fr)}.ap-framed .item.sel>.actions{grid-column:1/-1}.ap-framed .item *{overflow-wrap:anywhere}.ap-framed .actions{justify-content:flex-start;max-width:none}.ap-framed .actions>.btn{flex:1 1 auto}.ap-framed .btn{padding-inline:14px}
+  .ap-framed #notice:not(:empty){position:sticky;z-index:9;top:calc(6px + env(safe-area-inset-top,0px));margin:8px 0;padding:10px 12px;border:1px solid #6b5426;border-radius:12px;background:#241b0b}
+  .ap-framed .drawer{padding:calc(14px + env(safe-area-inset-top,0px)) 16px calc(24px + env(safe-area-inset-bottom,0px));border:0}
+  .ap-framed dialog{max-height:calc(100dvh - 32px);overflow:auto;padding:16px}
+  .ap-framed .mail-body{overflow-x:hidden}.ap-framed .subtabs{overflow:visible}.ap-framed .subtabs button{flex:1;justify-content:center;padding:8px 4px;font-size:13px}
+  .ap-framed .erow{gap:10px;padding:12px;flex-wrap:wrap}.ap-framed .seg{display:flex;width:100%}.ap-framed .seg .chip{flex:1;padding:0 6px}
+  .ap-framed table:has(td[data-label]){display:block;table-layout:auto}.ap-framed table:has(td[data-label]) :is(thead,tbody){display:block}.ap-framed table:has(td[data-label]) thead:not(:has(input)),.ap-framed table:has(td[data-label]) th:not(:has(input)),.ap-framed table:has(td[data-label]) colgroup{display:none}
+  .ap-framed tr:has(td[data-label]){display:block;margin:0 0 8px;padding:6px 12px;border:1px solid #25392e;border-radius:12px;background:#0f1d16}
+  .ap-framed td[data-label]{display:flex;align-items:baseline;justify-content:space-between;gap:14px;width:auto;padding:5px 0;border:0;text-align:right;white-space:normal;overflow-wrap:anywhere}.ap-framed td[data-label]>*{min-width:0}
+  .ap-framed td[data-label]::before{content:attr(data-label);flex:none;max-width:45%;color:#a2b5a9;font:400 13px/1.45 system-ui,sans-serif;text-align:left}.ap-framed td[data-label=""]::before{content:none}
+  .ap-framed table:not(:has(td[data-label])) thead:not(:has(input)){display:none}
+  .ap-framed .filters .chip,.ap-framed .seg .chip{min-height:44px}.ap-framed .sw{height:44px;border:solid transparent!important;border-width:9px 0!important;background-clip:padding-box}
+  .ap-framed .ename-s,.ap-framed .ename-k{white-space:normal}
+}

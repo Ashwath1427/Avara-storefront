@@ -4,7 +4,7 @@
   "short_name":"Owner",
   "description":"Private AVARA Owner administration companion.",
   "start_url":"/owner/app/",
-  "scope":"/owner/app/",
+  "scope":"/owner",
   "display":"standalone",
   "background_color":"#050906",
   "theme_color":"#07110b",

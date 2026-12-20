@@ -2,7 +2,7 @@
    written with textContent. Every decision is made by the server; these screens only ask. */
 (() => {
   'use strict';
-  let csrf = '', phone = false, onExpired = null, info = null, ticket = 0, timer = null, confirming = false, imageUrls = [];
+  let csrf = '', phone = false, full = true, onExpired = null, info = null, ticket = 0, timer = null, confirming = false, imageUrls = [];
 
   // ---------------------------------------------------------------- small building blocks
 
@@ -15,6 +15,7 @@
     wallet: 'M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12v3 M16 13h2', cash: 'M2 6h20v12H2z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6 M6 12h.01 M18 12h.01',
     people: 'M16 20v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 20v-1a4 4 0 0 0-3-3.9 M16 3.1a4 4 0 0 1 0 7.8', help: 'M4 13v-1a8 8 0 0 1 16 0v1 M4 13h3v6H5a1 1 0 0 1-1-1z M20 13h-3v6h2a1 1 0 0 0 1-1z M18 19a4 4 0 0 1-4 3h-2',
     back: 'M19 12H5 M11 6l-6 6 6 6', image: 'M4 4h16v16H4z M4 16l5-5 5 5 2-2 4 4 M15 9h.01', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M20 20l-4-4', next: 'M9 6l6 6-6 6', check: 'M5 13l4 4L19 7',
+    home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', activity: 'M3 12h4l3-8 4 16 3-8h4', more: 'M5 12h.01 M12 12h.01 M19 12h.01', lock: 'M6 11h12v9H6z M8 11V8a4 4 0 0 1 8 0v3',
     face: 'M4 8V6a2 2 0 0 1 2-2h2 M16 4h2a2 2 0 0 1 2 2v2 M20 16v2a2 2 0 0 1-2 2h-2 M8 20H6a2 2 0 0 1-2-2v-2 M9 10h.01 M15 10h.01 M9 15a4 4 0 0 0 6 0'};
   function icon(name) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(svg.namespaceURI, 'path');
@@ -98,7 +99,7 @@
   }
   let early = null; // Home asked for while the session is still being checked; shown only after the sign-in is known to be valid
   const prefetch = () => { early = {at: Date.now(), answer: call('/api/owner/pay/home').catch(() => null)}; };
-  const loadInfo = async () => { const asked = early && Date.now() - early.at < 15000 ? early.answer : null; early = null; info = await asked || await call('/api/owner/pay/home'); dispatchEvent(new CustomEvent('avara-waiting', {detail: info.waiting})); return info; };
+  const loadInfo = async () => { const asked = early && Date.now() - early.at < 15000 ? early.answer : null; early = null; info = await asked || await call('/api/owner/pay/home'); dispatchEvent(new CustomEvent('avara-waiting', {detail: {payments: info.waiting, orders: info.app_orders}})); return info; };
 
   const ACTIONS = {account_created: 'Customer account created', app_account_created: 'Customer account created', app_signed_out: 'Customer signed out', owner_login: 'Owner signed in on a computer', owner_logout: 'Owner signed out', owner_mobile_login: 'Owner signed in on a phone', owner_passkey_login: 'Owner signed in with a passkey', owner_passkey_login_failed: 'A passkey sign-in was refused', owner_mobile_logout: 'Owner signed out on a phone',
     pay_approved: 'Payment approved', pay_rejected: 'Payment rejected', pay_cash_recorded: 'Cash payment recorded', pay_cash_chosen: 'Customer chose to pay in cash', pay_upi_chosen: 'Customer chose to pay by UPI', pay_checkout_created: 'Customer started a payment', pay_checkout_cancelled: 'Customer cancelled a payment', pay_evidence_submitted: 'Customer sent a payment for review', pay_evidence_viewed: 'Payment screenshot opened', pay_correction_requested: 'Correction requested from customer',
@@ -147,9 +148,8 @@
   }
 
   /* Sends a decision. The server checks it first, then asks who is confirming: the same request goes again with the proof. */
-  async function decide(path, body, what) {
-    let need;
-    try { return await call(path, body); } catch (e) { if (e.status !== 428) throw e; need = e.confirm; }
+  async function decide(path, body, what, need) { // `need`: the server's question, when the caller already has it
+    if (!need) try { return await call(path, body); } catch (e) { if (e.status !== 428) throw e; need = e.confirm; }
     if (!need.people.length) { setupDevice(); throw new Error('Set up this device first, then try again.'); }
     const passkey = need.publicKey && canPasskey(need.origin), typed = need.people.filter(p => !p.passkeys);
     if (!passkey && !typed.length) throw new Error(need.origin && need.origin !== location.origin ? `Open ${need.origin} to confirm with your passkey.` : 'This browser cannot use your passkey.');
@@ -240,19 +240,37 @@
 
   function practiceNote() { return info?.practice ? el('p', 'ap-practice', 'Practice data. Nothing here is real business.') : null; }
 
+  /* Says plainly which running plans were paid. An approval alone is not a payment. */
+  const planKinds = k => [[k.paid, 'paid'], [k.unverified, 'approved, payment not recorded'], [k.granted + k.referral, 'given without payment'], [k.refunded, 'refunded'], [k.free + k.trial, 'free or trial']].filter(x => x[0]).map(x => x.join(' ')).join(' · ') || 'None yet';
+
+  /* Everything waiting for a decision, for the phone: app orders here, payments on their own screen. */
+  function approvals(root, go) {
+    return show(root, async () => { const [d, o] = await Promise.all([loadInfo(), call('/api/owner/pay/app-orders')]); return {waiting: d.waiting, approvers: d.approvers, orders: o.orders, server_time: o.server_time}; }, d => {
+      const good = el('p', 'ap-good'); good.setAttribute('role', 'status');
+      const cards = d.orders.map(o => {
+        const card = box('ap-card', box('ap-line', el('strong', '', o.plan_name), el('strong', 'ap-amount', money(o.price_inr * 100))), el('p', 'ap-muted', `Order #${o.id} · ${o.customer_email || 'No account linked'}`), el('p', 'ap-muted', `Asked ${when(o.created)} · code ends ${when(o.code_expires)}`), o.note ? el('p', 'ap-warning', o.note) : null);
+        card.append(button('Check and approve', '', async () => { card.lastChild.remove(); card.append(approveOrder(o, text => { approvals(root, go).then(() => { if (root.isConnected) { root.prepend(good); good.textContent = text; } }); })); })); return card;
+      });
+      root.replaceChildren(...[d.approvers ? null : box('ap-card', el('p', '', 'This device cannot approve yet.'), button('Set up this device', 'primary', async () => setupDevice(() => approvals(root, go)))),
+        box('ap-title', el('h3', '', 'Orders from the AVARA app'), d.orders.length ? chip(d.orders.length + ' waiting', 'wait') : null), ...(cards.length ? cards : [empty('No app order is waiting.')]),
+        box('ap-title', el('h3', '', 'Payments'), d.waiting ? chip(d.waiting + ' waiting', 'wait') : null), button('Open payments', '', async () => go('payments'), null, 'wallet')].filter(Boolean));
+    });
+  }
+
   function home(root, go) {
     root.classList.add('ap-full');
     return show(root, loadInfo, d => {
       const stat = (label, value, note, target) => { const b = el('button', 'ap-stat'); b.type = 'button'; b.append(el('span', '', label), el('strong', '', value), el('small', '', note)); b.onclick = () => go(target); return b; };
       const quick = (symbol, text, target) => { const b = el('button', 'ap-quick'); b.type = 'button'; b.append(icon(symbol), el('span', '', text)); b.onclick = () => go(target); return b; };
-      const title = el('div', 'ap-title'); title.append(el('h3', '', 'Needs your attention')); if (d.waiting) title.append(chip(d.waiting + ' pending', 'wait'));
+      const title = el('div', 'ap-title'); title.append(el('h3', '', 'Needs your attention')); if (d.waiting + d.app_orders) title.append(chip(d.waiting + d.app_orders + ' pending', 'wait'));
       const tasks = d.items.map(item => { const card = box('ap-card', box('ap-line', el('strong', '', item.plan + ' subscription'), el('strong', 'ap-amount', money(item.amount_paise))), el('p', 'ap-muted', `${item.customer_name} · ${item.cash_due ? 'Wants to pay in cash' : 'UPI · Awaiting verification'}`)); card.append(item.cash_due ? button('Record cash', 'primary', async () => go('cash', cashFor(item)), null, 'cash') : button('Review payment', 'primary', async () => go('review', item.reference))); return card; });
-      if (d.app_orders) tasks.push(box('ap-card', el('p', '', `${d.app_orders} order${d.app_orders > 1 ? 's' : ''} from the AVARA app waiting for approval.${phone ? ' Approve on a computer.' : ''}`), phone ? null : button('Open orders', 'primary', async () => go('orders'))));
+      if (d.app_orders) tasks.push(box('ap-card', el('p', '', `${d.app_orders} order${d.app_orders > 1 ? 's' : ''} from the AVARA app waiting for approval.`), button(phone ? 'Review and approve' : 'Open orders', 'primary', async () => go(phone ? 'approvals' : 'orders'))));
       if (d.failed_emails) tasks.push(box('ap-card', el('p', '', `${d.failed_emails} customer email${d.failed_emails > 1 ? 's' : ''} could not be sent. Check the email service.`)));
       if (!d.approvers) tasks.unshift(box('ap-card', el('p', '', 'This device cannot approve payments yet.'), button('Set up this device', 'primary', async () => setupDevice(() => home(root, go)))));
       root.replaceChildren(...[practiceNote(), box('ap-stats',
-        stat('Revenue', money(d.revenue_paise), money(d.revenue_30d_paise) + ' in the last 30 days', 'payments'), stat('Paying customers', d.paying_customers, 'Real customers only', 'customers'),
-        stat('Active subscriptions', d.active_paid, `plus ${d.active_other} free or trial`, 'plans'), stat('Pending payments', d.waiting, d.waiting ? 'Waiting for you' : 'All checked', 'payments')),
+        stat('Revenue', money(d.revenue_paise), money(d.revenue_30d_paise) + ' in the last 30 days', 'payments'), stat('Paying customers', d.paying_customers, 'With a verified payment', 'customers'),
+        stat('Active plans', d.active_paid, planKinds(d.kinds), 'plans'), stat('Pending payments', d.waiting, d.waiting ? 'Waiting for you' : 'All checked', 'payments')),
+        d.unproven_orders ? el('p', 'ap-muted', `${d.unproven_orders} older approved order${d.unproven_orders > 1 ? 's have' : ' has'} no recorded payment, so ${d.unproven_orders > 1 ? 'they are' : 'it is'} not counted as revenue or as paying customers.`) : null,
         el('h3', '', 'Quick actions'), box('ap-quicks', quick('wallet', 'Review payments', 'payments'), quick('cash', 'Record cash', 'cash'), quick('people', 'Find customer', 'customers'), quick('help', 'Support', 'support')),
         title, ...(tasks.length ? tasks : [empty('Nothing is waiting. New payments appear here by themselves.')])].filter(Boolean));
     }, true);
@@ -338,7 +356,7 @@
       } else {
         if (item.receipt) parts.push(button('View receipt', '', () => openReceipt(item.receipt), out));
         if (item.state === 'correction_requested') parts.push(el('p', 'ap-muted', 'The customer has been asked to send it again. It comes back to you by itself.'));
-        if (!phone && ['approved', 'rejected'].includes(item.state)) parts.push(refunds(item, base, who, () => review(root, go, reference, back)));
+        if (full && ['approved', 'rejected'].includes(item.state)) parts.push(refunds(item, base, who, () => review(root, go, reference, back)));
         parts.push(out);
       }
       root.replaceChildren(...parts); root.scrollIntoView?.({block: 'start'});
@@ -349,7 +367,7 @@
   function approveOrder(order, done) {
     const out = notice(), note = field('How was it paid? (optional note)', {maxlength: 120, autocomplete: 'off'}), checked = tick('I have really received this money.');
     const what = `Approve order #${order.id}: ${order.plan_name} for ${order.customer_email || 'this computer'}.`;
-    const root = box('ap', el('p', 'ap-muted', 'This activates the plan. It makes no receipt and is not counted as revenue. To hold or cancel the order, open “Codes, hold and cancel” in the menu.'), note, checked, button('Approve and activate', 'primary', async () => {
+    const root = box('ap', el('p', 'ap-muted', `This activates the plan. It makes no receipt and is not counted as revenue. To hold or cancel the order, open “${phone ? 'Codes and orders” under More' : 'Codes, hold and cancel” in the menu'}.`), note, checked, button('Approve and activate', 'primary', async () => {
       if (!checked.input.checked) throw new Error('Tick the box only after you received the money.');
       done((await decide(`/api/owner/pay/app-orders/${order.id}/approve`, {note: note.input.value.trim(), money_checked: true}, what)).message);
     }, out), out);
@@ -470,11 +488,11 @@
     });
   }
 
-  // ---------------------------------------------------------------- payment settings (desktop only)
+  // ---------------------------------------------------------------- payment settings. part: 'qr', 'devices' or everything
 
-  function settings(root) {
+  function settings(root, part) {
     return show(root, async () => { const [d, s] = await Promise.all([loadInfo(), call('/api/owner/pay/summary')]); return {...s, practice: d.practice}; }, s => {
-      const card = (title, ...children) => box('ap-card', el('h3', '', title), ...children), again = () => settings(root);
+      const card = (title, ...children) => box('ap-card', el('h3', '', title), ...children), again = () => settings(root, part);
       const out = notice(), good = el('p', 'ap-good'), preview = el('div'); good.setAttribute('role', 'status');
       const file = field('Choose the QR picture from your bank or UPI app', {type: 'file', accept: 'image/png,image/jpeg,image/webp'});
       file.input.onchange = async () => {
@@ -504,14 +522,30 @@
       advanced.append(el('summary', '', 'Advanced'), el('p', 'ap-muted', `Approved ${s.approved} · rejected ${s.rejected} · emails not sent ${s.failed_emails} · screenshot uploads ${s.uploads ? 'on' : 'off'}`), download,
         button('Count old screenshots', '', async () => { const d = await call('/api/owner/pay/cleanup?apply=false', {}); note.textContent = `${d.expired_screenshots} old screenshots and ${d.unfinished_uploads} unfinished uploads can be deleted.`; }, note),
         button('Delete old screenshots now', 'danger', async () => { const d = await decide('/api/owner/pay/cleanup?apply=true', {}, 'Permanently delete the screenshots that are past their date.'); note.textContent = `Deleted ${d.expired_screenshots} old screenshots and ${d.unfinished_uploads} unfinished uploads.`; }, note), note);
-      root.replaceChildren(...[practiceNote(), card('Payment QR', fact('Online payments', s.enabled ? 'On' : 'Off'), live, file, preview, out, good),
-        card('Who can approve payments', ...(people.length ? people : [el('p', 'ap-muted', 'Nobody yet.')]), button('Set up this device', '', async () => setupDevice(again)), el('p', 'ap-muted', 'Set up each of your devices once: Windows PC, Mac, iPhone or Android. Lost your only device? Choose Remove access, then “Lost every device?”, and set up the new one with an emailed code.')), advanced].filter(Boolean));
+      const qrCard = card('Payment QR', fact('Online payments', s.enabled ? 'On' : 'Off'), live, file, preview, out, good),
+        devicesCard = card('Who can approve payments', ...(people.length ? people : [el('p', 'ap-muted', 'Nobody yet.')]), button('Set up this device', '', async () => setupDevice(again)), el('p', 'ap-muted', 'Set up each of your devices once: Windows PC, Mac, iPhone or Android. Lost your only device? Choose Remove access, then “Lost every device?”, and set up the new one with an emailed code.'));
+      root.replaceChildren(...[practiceNote(), part === 'devices' ? null : qrCard, part === 'qr' ? null : devicesCard, part ? null : advanced].filter(Boolean));
     });
   }
 
+  // ---------------------------------------------------------------- the older Owner pages on a phone
+
+  /* The phone app's bottom bar, and a name beside every table value (pay.css turns rows into cards). Hidden on wide screens. */
+  function phoneFrame() {
+    const bar = el('nav', 'tabbar ap-phonebar'); bar.setAttribute('aria-label', 'Owner navigation');
+    [['home', 'Home', 'home'], ['payments', 'Payments', 'wallet'], ['customers', 'Customers', 'people'], ['activity', 'Activity', 'activity'], ['more', 'More', 'more']].forEach(([tab, text, symbol]) => {
+      const a = el('a'); a.href = '/owner/app/#' + tab; a.dataset.tab = tab; a.append(icon(symbol), el('span', '', text)); if (tab === 'more') a.setAttribute('aria-current', 'page'); bar.append(a); });
+    document.body.classList.add('ap-framed'); document.body.append(bar);
+    const label = () => document.querySelectorAll('table').forEach(t => {
+      const heads = [...t.querySelectorAll('thead th')].map(h => h.textContent);
+      if (heads.length) t.querySelectorAll('tbody tr').forEach(r => { if (r.children.length > 1) [...r.children].forEach((c, i) => { c.dataset.label = heads[i] || ''; }); });
+    });
+    new MutationObserver(label).observe(document.body, {childList: true, subtree: true}); label();
+  }
+
   window.AvaraPay = {
-    approveOrder,
-    connect(token, options = {}) { csrf = token; phone = Boolean(options.phone); onExpired = options.onExpired || null; info = null; },
+    approveOrder, approvals, decide, signIn, phoneFrame,
+    connect(token, options = {}) { csrf = token; phone = Boolean(options.phone); full = options.full !== false; onExpired = options.onExpired || null; info = null; },
     kit: {el, box, icon, button, chip, fact, empty, show, money, when, actionName},
     home, payments, review, customers, customer, cash, settings, setupDevice, signInButton, prefetch, leave, unlock,
     busy: () => confirming, // Face ID may cover the page for a moment; that is not leaving the app

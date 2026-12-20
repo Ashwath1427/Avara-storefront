@@ -745,7 +745,7 @@ def test_screenshots_use_only_the_private_storage_route(monkeypatch):
 
 def test_old_buttons_and_plan_changes_are_refused_while_under_review(shop):
     _web, order_id = shop.submitted()
-    old = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id})
+    old = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id, 'confirm': SIGNED})
     assert old.status_code == 409 and 'AVARA Pay' in old.json()['detail'], old.text
     rejected = shop.owner.post(f'/api/owner/license-orders/{order_id}/reject', headers=shop.owner_headers, json={'reason': 'synthetic'})
     assert rejected.status_code == 409, rejected.text
@@ -757,9 +757,90 @@ def test_old_buttons_and_plan_changes_are_refused_while_under_review(shop):
 def test_cash_orders_without_pay_still_use_the_old_button(shop):
     shop.customer(1)
     order_id = shop.order()
-    answer = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id})
+    answer = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id, 'confirm': SIGNED})
     assert answer.status_code == 200, answer.text
     assert shop.rows('SELECT COUNT(*) FROM owner_payment_events')[0][0] == 0  # never counted as verified revenue
+    home = shop.owner.get('/api/owner/pay/home').json()
+    assert (home['revenue_paise'], home['paying_customers'], home['active_paid']) == (0, 0, 1)
+    assert home['unproven_orders'] == 1 and {k: n for k, n in home['kinds'].items() if n} == {'unverified': 1}
+
+
+def test_nothing_gives_paid_time_without_a_fresh_confirmation(shop):
+    """The older page, scripts with the Owner key and the hidden website-order routes: a signed-in browser is never enough."""
+    shop.customer(1)
+    shop.customer(2)
+    order_id, now = shop.order(1), int(time.time())
+    inst = licensing.installation_id(token_of(2))
+    with server.db() as con:
+        plan = con.execute("INSERT INTO entitlements(installation_id,plan_id,tier,six_month,state,starts_at,expires_at,updated_at) "
+                           "VALUES (?,'basic','basic',0,'active',?,?,?) RETURNING id", (inst, now, now + 86400, now)).fetchone()[0]
+        user = con.execute('SELECT id FROM users ORDER BY id LIMIT 1').fetchone()[0]
+        web = con.execute("INSERT INTO orders(user_id,plan,addon,terms_version,created,status,platform) VALUES "
+                          "(?,'Pro — ₹200/month','None','t',?,'pending','windows') RETURNING id", (user, now)).fetchone()[0]
+    shop.monkeypatch.setattr(server, 'plan_bundle_ready', lambda *_: True)
+    version = shop.owner.get(f'/api/owner/entitlements/{plan}/plan-change', params={'plan_id': 'pro'}).json()['version']
+    state = lambda: (shop.rows('SELECT status FROM license_orders'), shop.rows('SELECT status FROM orders'),  # noqa: E731
+                     shop.rows('SELECT plan_id,expires_at FROM entitlements'))
+    before = state()
+    asked = [('/api/owner/license-orders/approve', {'order_id': order_id}), (f'/api/owner/pay/app-orders/{order_id}/approve', {'money_checked': True}),
+             (f'/api/owner/entitlements/{plan}', {'action': 'extend', 'days': 30}),
+             (f'/api/owner/entitlements/{plan}', {'action': 'change_plan', 'plan_id': 'pro', 'version': version, 'reason': 'Try it'}),
+             (f'/api/admin/order/{web}/approve', {}), (f'/api/admin/order/{web}/activate', {'code': 'PRO-' + 'A' * 32}),
+             (f'/api/admin/order/{web}/subscription', {'action': 'renew'})]
+    phone = shop.phone()
+    for path, body in asked:
+        answer = shop.owner.post(path, headers=shop.owner_headers, json=body)
+        assert answer.status_code == 428, (path, answer.text)
+        assert shop.client().post(path, headers={'Authorization': 'Bearer ' + OWNER_KEY}, json=body).status_code == 428, path
+        assert shop.owner.post(path, headers=shop.owner_headers, json={**body, 'confirm': {**SIGNED, 'password': 'wrong'}}).status_code in (403, 429), path
+        assert phone.post(path, json=body).status_code == (428 if '/pay/app-orders/' in path else 403), path
+    assert state() == before
+    with server.db() as con:
+        con.execute('DELETE FROM rate_limits')                       # the wrong passwords above used up the attempts
+    shop.monkeypatch.setattr(server, '_deliver_ready_email', lambda *_: None)
+    shop.monkeypatch.setattr(server, '_update_supabase_order_status', lambda *_: None)
+    for path, body in asked[2:5]:                                    # the same requests work once somebody confirms
+        answer = shop.owner.post(path, headers=shop.owner_headers, json={**body, 'confirm': SIGNED})
+        assert answer.status_code == 200, (path, answer.text)
+        if 'extend' in str(body):
+            asked[3][1]['version'] = shop.owner.get(f'/api/owner/entitlements/{plan}/plan-change', params={'plan_id': 'pro'}).json()['version']
+
+
+def test_a_password_never_approves_on_the_live_site(shop):
+    shop.customer(1)
+    order_id = shop.order()
+    shop.monkeypatch.setenv('RENDER', 'true')
+    answer = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id, 'confirm': SIGNED})
+    assert answer.status_code == 403 and shop.plan() == []
+
+
+def test_the_phone_lists_and_approves_an_app_order_with_its_passkey(shop):
+    shop.customer(1)
+    order_id, key, phone = shop.order(), shop.add_passkey(), shop.phone()
+    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '0')
+    listed, = phone.get('/api/owner/pay/app-orders').json()['orders']
+    assert listed['id'] == order_id and listed['customer_email'] == 'customer1@example.test' and listed['price_inr'] == 200
+    url, body = f'/api/owner/pay/app-orders/{order_id}/approve', {'money_checked': True}
+    need = phone.post(url, json=body).json()['confirm']
+    stolen = {'confirm': {'challenge_id': need['challenge_id'], 'credential': key.get(need['publicKey'])}}
+    assert shop.owner.post(url, headers=shop.owner_headers, json={**body, **stolen}).status_code == 403  # belongs to the phone's session
+    need = phone.post(url, json=body).json()['confirm']
+    seen = key.get(need['publicKey'], verified=False)                                                   # a tap without Face ID
+    assert phone.post(url, json={**body, 'confirm': {'challenge_id': need['challenge_id'], 'credential': seen}}).status_code == 403
+    need = phone.post(url, json=body).json()['confirm']
+    proof = {'confirm': {'challenge_id': need['challenge_id'], 'credential': key.get(need['publicKey'])}}
+    assert phone.post(url, json={**body, **proof}).status_code == 200
+    assert phone.post(url, json={**body, **proof}).status_code == 403                                    # one confirmation, one decision
+    assert phone.get('/api/owner/pay/app-orders').json()['orders'] == [] and len(shop.plan()) == 1
+
+
+def test_one_sign_in_opens_both_owner_apps_but_the_phone_key_stays_limited(shop):
+    phone = shop.phone()
+    assert phone.get('/api/owner/mobile/session').json()['access'] == 'read-only' and phone.get('/api/owner/accounts').status_code == 403
+    found = shop.owner.get('/api/owner/mobile/session').json()
+    assert found['access'] == 'full' and found['csrf'] == shop.owner_headers['X-CSRF-Token']
+    assert shop.owner.post('/api/owner/mobile/logout', headers=shop.owner_headers).status_code == 200
+    assert shop.owner.get('/api/owner/session').status_code == 401 and phone.get('/api/owner/mobile/session').status_code == 200
 
 
 def test_app_orders_are_approved_with_a_passkey_once_even_while_payments_are_off(shop):
@@ -773,7 +854,7 @@ def test_app_orders_are_approved_with_a_passkey_once_even_while_payments_are_off
     assert home()['app_orders'] == 1 and home()['enabled'] is False
     assert post({'money_checked': False}).status_code == 400
     assert post(web=shop.client(), headers={'X-CSRF-Token': 'x'}).status_code in (401, 403)
-    assert post(web=shop.phone(), headers={}).status_code in (401, 403)
+    assert post(web=shop.client(), headers={}).status_code == 401
     asked = post()
     assert asked.status_code == 428 and shop.plan() == []                      # nothing without the passkey
     signed = sign(asked.json()['confirm'])
@@ -794,7 +875,8 @@ def test_app_orders_are_approved_with_a_passkey_once_even_while_payments_are_off
     assert shop.rows('SELECT status,decided_by,payment_method FROM license_orders') == [('approved', f'reviewer:{REVIEWER}', 'manual')]
     assert shop.rows('SELECT COUNT(*) FROM owner_payment_events')[0][0] == shop.rows('SELECT COUNT(*) FROM pay_receipts')[0][0] == 0
     assert home()['app_orders'] == 0 and home()['revenue_paise'] == 0
-    older = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id})
+    old = lambda **extra: shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id, **extra})  # noqa: E731
+    older = old(**sign(old().json()['confirm']))
     assert older.status_code == 409 and shop.plan()[0][2] == expires           # nor by the older page afterwards
 
 

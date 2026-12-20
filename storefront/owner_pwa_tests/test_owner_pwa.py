@@ -321,7 +321,7 @@ def test_only_the_owner_app_is_served_and_it_is_unlisted(client):
     assert page.status_code == 200 and '<title>AVARA Owner</title>' in page.text
     assert 'noindex' in page.headers['x-robots-tag'] and 'name="robots" content="noindex' in page.text
     manifest = client.get('/owner/app/manifest.webmanifest').json()
-    assert manifest['start_url'] == manifest['scope'] == manifest['id'] == '/owner/app/'
+    assert manifest['start_url'] == manifest['id'] == '/owner/app/' and manifest['scope'] == '/owner'  # the older pages open inside the app
     for icon in manifest['icons']:
         assert client.get(icon['src']).headers['content-type'] == 'image/png'
     assert client.get('/owner/app/sw.js').status_code == 200
