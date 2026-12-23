@@ -786,6 +786,7 @@ function askToSignIn(platform) {
   pendingDownload = platform;
   pendingDownloadRequest = true;
   if (field('account-dialog')) { openAvaraModal('account-dialog','#email'); return; }
+  if (storefrontPage === 'account') return; // Already on the sign-in page. Keep the selected platform.
   location.href = '/account.html?next=download-page&platform=' + encodeURIComponent(platform) + '&download=' + encodeURIComponent(platform);
 }
 for (const link of document.querySelectorAll('.download-card .btn')) {
