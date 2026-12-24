@@ -1488,6 +1488,11 @@ def classic_home():
     return HTMLResponse(_public_storefront_page('home'), headers={'Cache-Control': 'no-store'})
 
 
+@app.get('/about', include_in_schema=False)
+def about_page():
+    return FileResponse(ROOT / 'about.html', media_type='text/html', headers={'Cache-Control': 'public, max-age=300'})
+
+
 app.mount('/site3d', StaticFiles(directory=ROOT / 'site3d'), name='site3d')
 app.mount('/owner/app', StaticFiles(directory=ROOT / 'owner' / 'app', html=True), name='avara_owner_mobile_app')
 

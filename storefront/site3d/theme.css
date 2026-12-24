@@ -56,6 +56,7 @@ body.has-chrome .wrap { width:min(1180px,calc(100% - 32px)); margin-inline:auto;
 body.has-chrome .topbar { position:sticky; z-index:5; }
 body.has-chrome .nav { display:flex; align-items:center; justify-content:space-between; gap:16px; }
 body.has-chrome .brand { display:inline-flex; align-items:center; color:#e8ede9; text-decoration:none; font-weight:800; }
+body.has-chrome footer .brand .mark { display:none; }
 body.has-chrome .nav-links { display:flex; align-items:center; gap:22px; }
 body.has-chrome .nav-links a { color:#aab3ac; text-decoration:none; font-size:.92rem; font-weight:600; }
 body.has-chrome .nav-links a:hover { color:#e8ede9; }

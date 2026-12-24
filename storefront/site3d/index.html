@@ -8,22 +8,24 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/site3d/avara-assets/avara-doomsday-192.png">
 <link rel="apple-touch-icon" href="/site3d/avara-assets/avara-doomsday-192.png">
 <link rel="preload" href="/site3d/assets/inter-latin-wght-normal-B-_oQOMI.woff2" as="font" type="font/woff2" crossorigin>
-<title>AVARA | Personal Desktop AI Assistant for Windows &amp; Mac</title>
+<link rel="preload" as="image" href="/site3d/showcase/home-phone.webp" media="(max-width: 900px)" fetchpriority="high">
+<link rel="preload" as="image" href="/site3d/showcase/home-960.webp" imagesrcset="/site3d/showcase/home-960.webp 960w, /site3d/showcase/home-1600.webp 1600w" imagesizes="min(51vw, 960px)" media="(min-width: 900.1px)" fetchpriority="high">
+<title>AVARA Desktop AI Assistant — Your desktop. Your AI.</title>
 <meta name="description" content="AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
 <meta property="og:title" content="AVARA — Your desktop. Your AI.">
 <meta property="og:description" content="AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, control your desktop, plan your day, study and create websites.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="AVARA">
-<meta property="og:image" content="https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png">
-<meta property="og:image:width" content="512">
-<meta property="og:image:height" content="512">
+<meta property="og:image" content="https://avara-storefront.onrender.com/site3d/social.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta property="og:url" content="https://avara-storefront.onrender.com/">
-<meta property="og:image:alt" content="AVARA Doomsday logo: a silver A with a small metallic mask">
-<meta name="twitter:card" content="summary">
+<meta property="og:image:alt" content="AVARA Desktop AI Assistant — Your desktop. Your AI.">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="AVARA | Personal Desktop AI Assistant">
 <meta name="twitter:description" content="AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac.">
-<meta name="twitter:image" content="https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png">
-<meta name="twitter:image:alt" content="AVARA Doomsday logo">
+<meta name="twitter:image" content="https://avara-storefront.onrender.com/site3d/social.jpg">
+<meta name="twitter:image:alt" content="The AVARA desktop app: Your desktop. Your AI.">
 <link rel="canonical" href="https://avara-storefront.onrender.com/">
 <meta name="google-site-verification" content="EJ07MIz7-MLJx7ISDg2V_h10CiAhQvd9xGqr5Kh5OQk" />
 <script>document.documentElement.className+=" js"</script>
@@ -55,16 +57,28 @@
       "description": "AVARA is a personal desktop AI assistant for Windows and Apple Silicon Macs, co-founded by Ashwath and Sai Charan.",
       "founder": [
         {
-          "@type": "Person",
-          "name": "Ashwath",
-          "jobTitle": "Co-Founder"
+          "@id": "https://avara-storefront.onrender.com/about#ashwath",
+          "@type": "Person"
         },
         {
-          "@type": "Person",
-          "name": "Sai Charan",
-          "jobTitle": "Co-Founder"
+          "@id": "https://avara-storefront.onrender.com/about#sai-charan",
+          "@type": "Person"
         }
       ]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://avara-storefront.onrender.com/about#ashwath",
+      "name": "Ashwath",
+      "jobTitle": "Co-founder & CEO",
+      "worksFor": { "@id": "https://avara-storefront.onrender.com/#organization" }
+    },
+    {
+      "@type": "Person",
+      "@id": "https://avara-storefront.onrender.com/about#sai-charan",
+      "name": "Sai Charan",
+      "jobTitle": "Co-founder & COO",
+      "worksFor": { "@id": "https://avara-storefront.onrender.com/#organization" }
     },
     {
       "@type": "WebSite",
@@ -79,7 +93,7 @@
     {
       "@type": "SoftwareApplication",
       "@id": "https://avara-storefront.onrender.com/#software",
-      "name": "AVARA",
+      "name": "AVARA Desktop AI Assistant",
       "url": "https://avara-storefront.onrender.com/",
       "image": "https://avara-storefront.onrender.com/site3d/avara-assets/avara-doomsday-512.png",
       "applicationCategory": "DesktopEnhancementApplication",
@@ -136,8 +150,77 @@
   ]
 }
 </script>
-  <script type="module" crossorigin src="/site3d/assets/index-D64QyxNS-134-live.js"></script>
-  <link rel="stylesheet" crossorigin href="/site3d/assets/index-Ctt0pHIY.css">
+  <script>
+  // React routes can mount before the 3D sections and ScrollTrigger pin spacers
+  // have their final geometry. Keep fragment navigation aligned to the target
+  // as layout changes, and cancel stale work when navigation changes.
+  window.avaraScrollStableTarget = function (target) {
+    window.avaraScrollStableTarget.cancel?.();
+    let cancelled = false, frame = 0, stableFrames = 0, lastHeight = -1, lastTop = -1, aligned = false;
+    const root = document.getElementById('root');
+    const stop = () => {
+      cancelled = true;
+      if (window.avaraScrollStableTarget.cancel === stop) {
+        window.avaraScrollStableTarget.cancel = null;
+        window.avaraScrollStableTarget.realign = null;
+      }
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      document.removeEventListener('load', reset, true);
+      removeEventListener('wheel', stop, true);
+      removeEventListener('touchstart', stop, true);
+      removeEventListener('pointerdown', stop, true);
+      removeEventListener('keydown', stop, true);
+    };
+    const align = () => {
+      if (cancelled || !target.isConnected) return null;
+      const height = document.documentElement.scrollHeight;
+      const top = target.getBoundingClientRect().top;
+      const documentTop = top + window.scrollY;
+      const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+      if (!aligned || Math.abs(top - margin) > 1) {
+        aligned = true;
+        window.scrollTo(0, Math.round(documentTop - margin));
+      }
+      return {height, documentTop};
+    };
+    const queue = () => {
+      if (cancelled) return;
+      stableFrames = 0;
+      // ResizeObserver and ScrollTrigger refresh run after their layout changes.
+      // Keep the target in view before the next paint, not one frame later.
+      align();
+      if (!frame) frame = requestAnimationFrame(check);
+    };
+    const reset = () => queue();
+    const observer = new ResizeObserver(queue);
+    observer.observe(document.documentElement);
+    if (root) observer.observe(root);
+    observer.observe(target);
+    document.addEventListener('load', reset, true);
+    document.fonts?.ready.then(queue);
+    addEventListener('wheel', stop, {capture: true, passive: true});
+    addEventListener('touchstart', stop, {capture: true, passive: true});
+    addEventListener('pointerdown', stop, {capture: true, passive: true});
+    addEventListener('keydown', stop, true);
+    const check = () => {
+      frame = 0;
+      if (cancelled || !target.isConnected) return stop();
+      const {height, documentTop} = align();
+      if (height === lastHeight && Math.abs(documentTop - lastTop) < 0.5) stableFrames++;
+      else stableFrames = 0;
+      lastHeight = height;
+      lastTop = documentTop;
+      if (stableFrames < 4) frame = requestAnimationFrame(check);
+    };
+    window.avaraScrollStableTarget.cancel = stop;
+    window.avaraScrollStableTarget.realign = queue;
+    queue();
+    return stop;
+  };
+  </script>
+  <script type="module" crossorigin src="/site3d/assets/index-D64QyxNS-135-show.js"></script>
+  <link rel="stylesheet" crossorigin href="/site3d/assets/index-Ctt0pHIY-135.css">
 <style>
 @font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:optional;src:url(/site3d/assets/inter-latin-wght-normal-B-_oQOMI.woff2) format("woff2")}
 html{background:#060c08}
@@ -147,7 +230,7 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
 .js #seo-fallback{position:fixed;inset:0;z-index:9999;overflow:auto;background-color:#060c08}
 .js #root{min-height:100vh;min-height:100svh}
 .js:not(.ready) #avara-about{visibility:hidden}
-#seo-fallback.is-done{opacity:0}
+#seo-fallback.is-done{opacity:0;pointer-events:none}
 #seo-fallback[hidden]{display:none}
 #seo-fallback main{max-width:56rem;display:flex;flex-direction:column;align-items:center}
 #seo-fallback .logo{width:112px;height:112px;border-radius:26px;box-shadow:0 0 0 1px #929a9633,0 18px 60px #356b3655}
@@ -211,7 +294,16 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
 .more-shots>div>article{flex:0 1 calc(33.333% - 1rem);min-width:min(100%,18rem)}
 @media (max-width:900px){.orbit-section .orbit-dock{scrollbar-width:none;scroll-padding-inline:var(--gutter,22px)}.orbit-section .orbit-dock::-webkit-scrollbar{display:none}.orbit-section .orbit-dock::after{content:"";flex:0 0 var(--gutter,22px)}}
 </style>
-
+<style>
+/* Keep the keyboard skip link clear of the fixed navigation. */
+#root .skip:focus{position:fixed;top:80px;z-index:50}
+/* Fragment headings remain below the fixed header, including the moved About section. */
+#workflows,#integrations,#avara-about{scroll-margin-top:112px}
+/* Place the cue outside the scrolling tab row so it cannot compete for a snap point. */
+@media(max-width:900px){#workflows,#integrations,#avara-about{scroll-margin-top:80px}.orbit-section .headline::after{content:"Scroll for more capabilities →";display:block;margin-top:.75rem;color:#c6cdb9;font-size:.75rem}.orbit-section .orbit-dock{scroll-snap-type:x proximity}}
+@media(max-width:560px){.hero-copy .availability{gap:12px;margin-top:20px;padding-bottom:26px}.hero-copy .availability>a{min-height:44px}}
+</style>
+<link rel="stylesheet" href="/site3d/showcase/showcase.css">
 </head>
 <body style="margin:0;background:#050a05;color:#fbfdf8">
 <div id="root"></div>
@@ -219,9 +311,53 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
   <main>
     <img class="logo" src="/site3d/avara-assets/avara-doomsday-192.png" width="112" height="112" alt="AVARA logo" fetchpriority="high">
     <h1>AVARA — Your desktop. Your AI.</h1>
-    <p>AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac. Use voice commands, understand your screen, control desktop apps, plan your day, study and create websites.</p>
-    <nav class="avara-pills" aria-label="AVARA information"><a class="primary" href="/download?platform=windows">Get AVARA for Windows</a><a href="/classic">Features and plans</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Community reviews</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
+    <p>AVARA Desktop AI Assistant was created by Ashwath, Co-founder and CEO, and Sai Charan, Co-founder and COO.</p>
+    <p>AVARA is your desktop AI assistant for Windows and Apple Silicon Mac. Your desktop. Your AI.</p>
+    <nav class="avara-pills" aria-label="AVARA information"><a class="primary" href="/download?platform=windows">Get AVARA for Windows</a><a href="/about">About AVARA</a><a href="/classic">Features and plans</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Community reviews</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
   </main>
+</section>
+<!-- The app showcase. It is plain HTML so that search engines and visitors without JavaScript get it too; once the page is up it is moved
+     into the hero (#showcase-slot). New app look: take the pictures again with pages/showcase_images.py. Pictures show made-up data. -->
+<section id="showcase" class="showcase" aria-label="The AVARA desktop app">
+  <div class="sc-tilt"><div class="sc-turn"><div class="sc-float"><div class="sc-window">
+    <figure class="sc-scene is-on" id="sc-home" role="tabpanel" aria-labelledby="sc-tab-home">
+      <picture><source media="(max-width:900px)" srcset="/site3d/showcase/home-phone.webp" width="800" height="640"><img src="/site3d/showcase/home-960.webp" srcset="/site3d/showcase/home-960.webp 960w, /site3d/showcase/home-1600.webp 1600w" sizes="(max-width:900px) 91vw, min(51vw, 960px)" width="1600" height="1000" alt="AVARA 1.3.4 for Windows, Home screen: a box to ask anything by text or voice, buttons for a daily briefing, planning the day and creating something, and quick links" decoding="async" fetchpriority="high"></picture>
+      <figcaption><b>AVARA Home</b>Ask by voice or text, attach a file, or start with one tap.</figcaption>
+    </figure>
+    <figure class="sc-scene" id="sc-chat" role="tabpanel" aria-labelledby="sc-tab-chat" hidden>
+      <picture><source media="(max-width:900px)" srcset="/site3d/showcase/chat-phone.webp" width="800" height="640"><img src="/site3d/showcase/chat-960.webp" srcset="/site3d/showcase/chat-960.webp 960w, /site3d/showcase/chat-1600.webp 1600w" sizes="(max-width:900px) 91vw, min(51vw, 960px)" width="1600" height="1000" alt="AVARA desktop app, Chat screen: AVARA explains Newton’s law of gravitation, then makes a quiz from an attached PDF" loading="lazy" decoding="async"></picture>
+      <figcaption><b>AI chat</b>Ask, attach a file and keep going. You choose what it remembers.</figcaption>
+    </figure>
+    <figure class="sc-scene" id="sc-website" role="tabpanel" aria-labelledby="sc-tab-website" hidden>
+      <picture><source media="(max-width:900px)" srcset="/site3d/showcase/website-phone.webp" width="800" height="640"><img src="/site3d/showcase/website-960.webp" srcset="/site3d/showcase/website-960.webp 960w, /site3d/showcase/website-1600.webp 1600w" sizes="(max-width:900px) 91vw, min(51vw, 960px)" width="1600" height="1000" alt="AVARA desktop app, Build screen: a four-page website called Riverside Cafe has been created and can be downloaded as a ZIP" loading="lazy" decoding="async"></picture>
+      <img class="sc-made" src="/site3d/showcase/site.webp" width="720" height="450" alt="The Riverside Cafe example website that AVARA made" loading="lazy" decoding="async">
+      <figcaption><b>Website builder</b>Name it, choose the pages, and open the finished site.</figcaption>
+    </figure>
+    <figure class="sc-scene" id="sc-slides" role="tabpanel" aria-labelledby="sc-tab-slides" hidden>
+      <picture><source media="(max-width:900px)" srcset="/site3d/showcase/slides-phone.webp" width="800" height="640"><img src="/site3d/showcase/slides-960.webp" srcset="/site3d/showcase/slides-960.webp 960w, /site3d/showcase/slides-1600.webp 1600w" sizes="(max-width:900px) 91vw, min(51vw, 960px)" width="1600" height="1000" alt="AVARA desktop app: the presentation The Solar System is ready, with buttons to open the PowerPoint file, the PDF or the folder" loading="lazy" decoding="async"></picture>
+      <img class="sc-made" src="/site3d/showcase/slide.webp" width="720" height="405" alt="A slide from the example presentation, with four facts about the Solar System" loading="lazy" decoding="async">
+      <figcaption><b>Presentations</b>Give it a topic. Get an editable PowerPoint file and a PDF copy.</figcaption>
+    </figure>
+    <figure class="sc-scene" id="sc-agent" role="tabpanel" aria-labelledby="sc-tab-agent" hidden>
+      <picture><source media="(max-width:900px)" srcset="/site3d/showcase/agent-phone.webp" width="800" height="640"><img src="/site3d/showcase/agent-960.webp" srcset="/site3d/showcase/agent-960.webp 960w, /site3d/showcase/agent-1600.webp 1600w" sizes="(max-width:900px) 91vw, min(51vw, 960px)" width="1600" height="1000" alt="AVARA desktop app, Agent Mode: a plan with five steps and the buttons Start, Edit and Cancel; it asks before sending, deleting, paying or installing" loading="lazy" decoding="async"></picture>
+      <figcaption><b>Agent Mode, on paid plans</b>See the plan first. Touch the mouse to pause, press Esc to stop.</figcaption>
+    </figure>
+    <figure class="sc-scene" id="sc-calendar" role="tabpanel" aria-labelledby="sc-tab-calendar" hidden>
+      <picture><source media="(max-width:900px)" srcset="/site3d/showcase/calendar-phone.webp" width="800" height="640"><img src="/site3d/showcase/calendar-960.webp" srcset="/site3d/showcase/calendar-960.webp 960w, /site3d/showcase/calendar-1600.webp 1600w" sizes="(max-width:900px) 91vw, min(51vw, 960px)" width="1600" height="1000" alt="AVARA desktop app, Calendar screen: December 2026 with study and project events, and the agenda for one day" loading="lazy" decoding="async"></picture>
+      <figcaption><b>Calendar</b>Plan your days here. Connect Google Calendar if you use it.</figcaption>
+    </figure>
+  </div></div></div></div>
+  <div class="sc-bar">
+    <button type="button" class="sc-pause" aria-label="Pause the showcase" aria-pressed="false"><svg class="stop" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h3.500v12H3zM9.500 2H13v12H9.500z"/></svg><svg class="play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z"/></svg></button>
+    <div class="sc-tabs" role="tablist" aria-label="Choose a part of AVARA">
+      <button type="button" role="tab" id="sc-tab-home" aria-controls="sc-home" aria-selected="true">Home<i aria-hidden="true"></i></button>
+      <button type="button" role="tab" id="sc-tab-chat" aria-controls="sc-chat" aria-selected="false" tabindex="-1">Chat<i aria-hidden="true"></i></button>
+      <button type="button" role="tab" id="sc-tab-website" aria-controls="sc-website" aria-selected="false" tabindex="-1">Websites<i aria-hidden="true"></i></button>
+      <button type="button" role="tab" id="sc-tab-slides" aria-controls="sc-slides" aria-selected="false" tabindex="-1">Slides<i aria-hidden="true"></i></button>
+      <button type="button" role="tab" id="sc-tab-agent" aria-controls="sc-agent" aria-selected="false" tabindex="-1">Automate<i aria-hidden="true"></i></button>
+      <button type="button" role="tab" id="sc-tab-calendar" aria-controls="sc-calendar" aria-selected="false" tabindex="-1">Calendar<i aria-hidden="true"></i></button>
+    </div>
+  </div>
 </section>
 <section id="avara-about" aria-labelledby="about-title">
   <div class="wrap">
@@ -230,22 +366,25 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
       <div>
         <p class="eyebrow">About AVARA</p>
         <h2 id="about-title">A personal AI assistant that lives on your desktop.</h2>
-        <p>AVARA is a personal desktop AI assistant for Windows and Apple Silicon Macs, co-founded by Ashwath and Sai Charan.</p>
+        <p>AVARA Desktop AI Assistant was created by Ashwath, Co-founder and CEO, and Sai Charan, Co-founder and COO.</p>
       </div>
     </div>
     <div class="founders" role="list" aria-label="Meet the founders">
-      <div class="founder" role="listitem"><span class="mono" aria-hidden="true">A</span><div><b>Ashwath</b><span class="role">Co-Founder</span></div></div>
-      <div class="founder" role="listitem"><span class="mono" aria-hidden="true">SC</span><div><b>Sai Charan</b><span class="role">Co-Founder</span></div></div>
+      <div class="founder" role="listitem"><span class="mono" aria-hidden="true">A</span><div><b>Ashwath</b><span class="role">Co-founder &amp; CEO</span></div></div>
+      <div class="founder" role="listitem"><span class="mono" aria-hidden="true">SC</span><div><b>Sai Charan</b><span class="role">Co-founder &amp; COO</span></div></div>
     </div>
     <p class="eyebrow">Frequently asked questions</p>
     <div class="faq">
       <div><h3>What is AVARA?</h3><p>AVARA is a personal desktop AI assistant for Windows and Apple Silicon Macs, co-founded by Ashwath and Sai Charan. You can talk to it, let it understand your screen, control desktop apps, plan your day, study and create websites.</p></div>
       <div><h3>Who created and founded AVARA?</h3><p>AVARA was created and founded by its co-founders, Ashwath and Sai Charan.</p></div>
+      <div><h3>Who is the CEO of AVARA?</h3><p>Ashwath is Co-founder and CEO of AVARA.</p></div>
+      <div><h3>Who is the COO of AVARA?</h3><p>Sai Charan is Co-founder and COO of AVARA.</p></div>
+      <div><h3>Who are AVARA's founders?</h3><p>AVARA was founded by Ashwath, Co-founder and CEO, and Sai Charan, Co-founder and COO.</p></div>
       <div><h3>Where can I download AVARA?</h3><p>Download AVARA from the Download section of this website. Sign in or create a free account, then choose <a href="/download?platform=windows">Windows</a> or <a href="/download?platform=mac">Apple Silicon Mac</a>.</p></div>
       <div><h3>What is the latest public version of AVARA?</h3><p>The latest public version is AVARA 1.3.4 for Windows 10 or 11 (64-bit), and AVARA 1.3.3 for Apple Silicon Macs on macOS 14 or later. See the <a href="/changelog.html">changelog</a>.</p></div>
     </div>
     <div class="release"><p><strong>Latest public release: AVARA 1.3.4</strong> for Windows, and AVARA 1.3.3 for Apple Silicon Mac. <a href="/changelog.html">Read the changelog</a> or the <a href="/setup.html">setup guide</a>.</p></div>
-    <nav class="avara-pills about-foot" aria-label="AVARA pages"><a href="/classic">Features and plans</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Community reviews</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
+    <nav class="avara-pills about-foot" aria-label="AVARA pages"><a href="/about">About AVARA</a><a href="/classic">Features and plans</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Community reviews</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
   </div>
 </section>
 
@@ -262,14 +401,13 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
     if (!about || placing) return false;
     placing = true;
     var moved = false;
+    // the app showcase goes into the hero in the same way
+    var showcase = document.getElementById('showcase'), hero = root.querySelector('#showcase-slot');
+    if (showcase && hero && showcase.parentNode !== hero) { hero.appendChild(showcase); moved = true; }
     if (slot && about.parentNode !== slot) { slot.appendChild(about); moved = true; }
     else if (!slot && foot && foot.parentNode && about.parentNode !== foot.parentNode) { foot.parentNode.insertBefore(about, foot); moved = true; }
     placing = false;
     return moved;
-  }
-  function goToAbout() {
-    var about = document.getElementById('avara-about');
-    if (location.hash === '#avara-about' && about) about.scrollIntoView();
   }
   function hideWhenReady() {
     var hasHero = Array.prototype.some.call(root.querySelectorAll('h1'), function (heading) {
@@ -288,11 +426,15 @@ body{background:#060c08 url(/site3d/doom/smoke.webp) center top/cover fixed no-r
       fallback.classList.add('is-done');
       setTimeout(function () { fallback.hidden = true; }, 260);
       observer.disconnect();
-      goToAbout();
-      new MutationObserver(function () { if (placeAbout()) goToAbout(); }).observe(root, { childList: true, subtree: true });
+      new MutationObserver(placeAbout).observe(root, { childList: true, subtree: true });
     }
   }
-  setTimeout(function () { placeAbout(); document.documentElement.classList.add('ready'); goToAbout(); }, 8000); // if the 3D page never mounts, still show the About section
+  setTimeout(function () {
+    // Only the actual failure fallback needs this. A mounted page has its own
+    // fragment navigation and must not jump back to About after user scrolling.
+    if (document.documentElement.classList.contains('ready')) return;
+    placeAbout(); document.documentElement.classList.add('ready');
+  }, 8000); // if the 3D page never mounts, still show the About section
   var observer = new MutationObserver(hideWhenReady);
   observer.observe(root, { childList: true, subtree: true, characterData: true });
   hideWhenReady();
@@ -344,5 +486,6 @@ if (matchMedia('(min-width: 901px) and (min-height: 701px)').matches && !matchMe
   addEventListener('load', function () { setTimeout(mark, 1200); });
 })();
 </script>
+<script src="/site3d/showcase/showcase.js"></script>
 <noscript>Enable JavaScript for the interactive AVARA website, or open <a href="/classic">the standard site</a>. AVARA is a personal desktop AI assistant for Windows and Apple Silicon Mac.</noscript>
 </body></html>

@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://avara-storefront.onrender.com/</loc><lastmod>2026-12-17</lastmod></url>
-  <url><loc>https://avara-storefront.onrender.com/classic</loc><lastmod>2026-12-17</lastmod></url>
-  <url><loc>https://avara-storefront.onrender.com/early-access.html</loc><lastmod>2026-12-17</lastmod></url>
-  <url><loc>https://avara-storefront.onrender.com/setup.html</loc></url>
-  <url><loc>https://avara-storefront.onrender.com/changelog.html</loc></url>
-  <url><loc>https://avara-storefront.onrender.com/reviews.html</loc></url>
-  <url><loc>https://avara-storefront.onrender.com/privacy.html</loc></url>
-  <url><loc>https://avara-storefront.onrender.com/terms.html</loc></url>
+  <url><loc>https://avara-storefront.onrender.com/</loc><lastmod>2026-12-24</lastmod></url>
+  <url><loc>https://avara-storefront.onrender.com/about</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://avara-storefront.onrender.com/classic</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://avara-storefront.onrender.com/early-access.html</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://avara-storefront.onrender.com/setup.html</loc><lastmod>2026-12-24</lastmod></url>
+  <url><loc>https://avara-storefront.onrender.com/changelog.html</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://avara-storefront.onrender.com/reviews.html</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://avara-storefront.onrender.com/privacy.html</loc><lastmod>2026-12-24</lastmod></url>
+  <url><loc>https://avara-storefront.onrender.com/terms.html</loc><lastmod>2026-12-22</lastmod></url>
 </urlset>
