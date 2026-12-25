@@ -57,6 +57,7 @@ FREE_PLAN = {'id': 'free', 'name': 'AVARA Free', 'tier': 'basic', 'price_inr': 0
 PRO_TRIAL = {'id': 'pro_trial', 'name': 'Pro trial', 'tier': 'pro', 'price_inr': 0, 'term_days': 7,
              'six_month': False, 'sort': 91, 'legacy_label': 'AVARA Pro trial — 7 days'}
 FREE_MONTH_SECONDS = 30 * 86400
+UNPAID_PLANS = ('free', 'pro_trial', 'free_week')
 # Free website, presentation and screen quotas reset on the account's license month.
 FREE_FEATURE_LIMITS = {'website': 3, 'presentation': 3, 'screen': 3}
 FREE_WINDOWS = {'website': 'month', 'presentation': 'month', 'screen': 'week'}
@@ -821,7 +822,9 @@ def activate_installation(order_id: int, data: ActivationApproval, request: Requ
         if edition not in {'BASIC', 'PRO'}:
             raise HTTPException(409, 'Enter a valid Plus or Pro installation code.')
         term_days = 180 if order[0].startswith(('AVARA 6-Month Plus', '6-Month Basic', '6-Month Pro')) else 30
-        expires = int(time.time()) + term_days * 86400
+        now = int(time.time())
+        current = website_order_plan(con, code, order[2], order[3])
+        current, expires, pause = website_order_term(current, licensing.legacy_plan_id(order[0]) or plan, term_days, now)
         existing = con.execute(
             '''SELECT installations.order_id,orders.user_id,orders.platform,orders.plan
                FROM installations JOIN orders ON orders.id=installations.order_id
@@ -845,6 +848,7 @@ def activate_installation(order_id: int, data: ActivationApproval, request: Requ
             )
             # The old paid order remains in history but cannot activate a second device.
             con.execute("UPDATE orders SET status='superseded' WHERE id=?", (existing[0],))
+            hand_to_website_order(con, current, code, pause, now)
             sync_legacy_entitlement(con, code)
             audit(con, actor, 'legacy_installation_replaced', f'order:{order_id}',
                   {'previous_order': existing[0], 'plan': plan, 'term_days': term_days}, client_ip(request))
@@ -856,6 +860,7 @@ def activate_installation(order_id: int, data: ActivationApproval, request: Requ
         )
         if not inserted.rowcount:
             raise HTTPException(409, 'This activation code or order has already been used.')
+        hand_to_website_order(con, current, code, pause, now)
         sync_legacy_entitlement(con, code)
         audit(con, actor, 'legacy_installation_activated', f'order:{order_id}',
               {'plan': plan, 'term_days': term_days}, client_ip(request))
@@ -2832,6 +2837,62 @@ def legacy_entitlement_view(con, code: str):
     ).fetchone()
 
 
+PLATFORM_NAMES = {'windows': 'Windows', 'mac': 'Mac', 'linux': 'Linux'}
+
+
+def website_order_plan(con, code: str, buyer: int, platform: str):
+    """The plan record this activation code may change, or None when there is none yet. The code only says which computer is meant, never
+    whose it is: that takes a sign-in to AVARA there, or an earlier order of the same customer on it. The rows stay locked, so the
+    answer is still true when the order is written."""
+    ready, held = licensing_ready(con), '' if isinstance(con, sqlite3.Connection) else ' FOR UPDATE'
+    computer = con.execute('SELECT id,user_id,platform FROM app_installations WHERE legacy_code=?' + held, (code,)).fetchone() if ready else None
+    if computer and computer[1] is None:
+        raise HTTPException(409, 'Nobody is signed in to AVARA on this computer, so it is not clear whose it is. Ask the customer to sign in '
+                                 'there first. Nothing was changed.')
+    if computer and computer[1] != buyer:
+        raise HTTPException(409, "This computer belongs to a different customer's account. Nothing was changed.")
+    if computer and computer[2] != platform:
+        raise HTTPException(409, f'This order is for {PLATFORM_NAMES.get(platform, platform)}, but AVARA on this computer reports '
+                                 f'{PLATFORM_NAMES.get(computer[2], "no known system")}. Nothing was changed.')
+    ask = ('SELECT id,state,expires_at,paused_at,plan_id,installation_id,legacy_order_id FROM entitlements WHERE legacy_code=? OR installation_id=?' + held,
+           (code, computer[0] if computer else ''))
+    plans = con.execute(*ask).fetchall() if ready else []
+    known = con.execute('SELECT 1 FROM installations WHERE code=?', (code,)).fetchone()
+    if ready and known and not plans:  # an old activation that was never copied: its days left count too
+        sync_legacy_entitlement(con, code)
+        plans = con.execute(*ask).fetchall()
+    if len(plans) > 1 or plans and plans[0][5] != (computer[0] if computer else None) and plans[0][5] is not None:
+        raise HTTPException(409, 'This code has more than one plan record, or its plan was moved to another computer. Nothing was changed. '
+                                 'Use an order from the app or record the payment in AVARA Pay.')
+    if plans and plans[0][5] is None:  # not linked to a computer: only the order that made the plan says whose it is
+        first = con.execute('SELECT user_id,platform FROM orders WHERE id=?', (plans[0][6],)).fetchone()
+        if not first or tuple(first) != (buyer, platform):
+            raise HTTPException(409, 'The plan of this code does not belong to the customer and system of this order. Nothing was changed.')
+    if not computer and not plans and not known:
+        raise HTTPException(409, 'AVARA does not know yet whose computer this is; the code alone does not prove it. Ask the customer to install '
+                                 'the current AVARA and sign in there with the account of this order, then try again. Nothing was changed.')
+    return plans[0][:5] if plans else None
+
+
+def website_order_term(current, plan_id: str, term_days: int, now: int):
+    """(this computer's plan when the order takes it over, new end, pause given back) for an older website order."""
+    if current and current[4] not in (*UNPAID_PLANS, plan_id) and (current[1] == 'paused' or current[1] == 'active' and current[2] > now):
+        return None, now + term_days * 86400, 0  # another paid plan is running: unchanged, the owner has not decided a new rule
+    return (current, *paid_until(current, term_days, now))
+
+
+def hand_to_website_order(con, current, code: str, pause: int, now: int):
+    """Free, an ended plan or the same plan from a newer order must not keep a paid website order from working."""
+    if not current:
+        return
+    _archive_entitlement(con, current[0], now, 'website_order_activated')
+    _shift_referral_pause(con, current[0], current[3], pause)
+    goes_on = current[4] not in UNPAID_PLANS and current[1] == 'active' and current[2] > now
+    con.execute("UPDATE entitlements SET legacy_code=?,source_order_id=NULL,source_referral_reward_id=NULL,plan_id=CASE WHEN plan_id IN "
+                "('free','pro_trial','free_week') THEN 'basic' ELSE plan_id END,starts_at=CASE WHEN ? THEN starts_at ELSE ? END WHERE id=?",
+                (code, goes_on, now, current[0]))
+
+
 def sync_legacy_entitlement(con, code: str):
     """Mirror one legacy installation into entitlements without rewriting the legacy row."""
     if not licensing_ready(con):
@@ -3267,7 +3328,10 @@ def lock_computer(con, inst_id: str) -> None:
 
 
 def paid_until(current, term_days: int, now: int) -> tuple[int, int]:
-    """(new end, seconds of pause given back) when a paid term is added. current: id, state, expires_at, paused_at, or None."""
+    """(new end, seconds of pause given back) when a paid term is added. current: id, state, expires_at, paused_at, plan_id, or None.
+    Paid time that is left is kept. Free and trial time is not: the paid term starts now."""
+    if current and current[4] in UNPAID_PLANS:
+        current = None
     extension = max(0, now - current[3]) if current and current[1] == 'paused' and current[3] else 0
     base = max(now, current[2] + extension) if current and current[1] in ('active', 'paused') else now
     return base + term_days * 86400, extension
@@ -3308,7 +3372,7 @@ def grant_license_order(con, order_id: int, actor: str, method: str = 'manual', 
         "UPDATE license_orders SET status='approved', decided_at=?, decided_by=?, payment_method=?, payment_reference=? "
         "WHERE id=? AND status='pending'", (now, actor[:80], method[:40], reference, order_id),
     )
-    current = con.execute('SELECT id, state, expires_at,paused_at FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
+    current = con.execute('SELECT id, state, expires_at,paused_at,plan_id FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
     expires, extension = paid_until(current, plan['term_days'], now)
     if current and current[1] == 'paused':
         _shift_referral_pause(con, current[0], current[3], extension)
@@ -3317,7 +3381,7 @@ def grant_license_order(con, order_id: int, actor: str, method: str = 'manual', 
         con.execute(
             '''UPDATE entitlements SET plan_id=?, tier=?, six_month=?, state='active', paused_at=NULL,
                  referral_epoch=CASE WHEN state IN ('active','paused') AND expires_at>? THEN referral_epoch ELSE referral_epoch+1 END,
-                 starts_at=CASE WHEN state='active' AND expires_at>? THEN starts_at ELSE ? END,
+                 starts_at=CASE WHEN state='active' AND expires_at>? AND plan_id NOT IN ('free','pro_trial','free_week') THEN starts_at ELSE ? END,
                  expires_at=?, source_order_id=?, updated_at=? WHERE id=?''',
             (plan['id'], plan['tier'], int(plan['six_month']), current[3] or now, now, now, expires, order_id, now, current[0]),
         )

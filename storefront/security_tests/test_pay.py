@@ -778,7 +778,7 @@ def waiting_orders(shop):
                      shop.rows('SELECT plan_id,expires_at FROM entitlements'), shop.rows('SELECT status FROM activation_codes ORDER BY code_hash'),
                      shop.rows('SELECT order_id,plan,state,expires FROM installations'))
     return [('/api/owner/license-orders/approve', {'order_id': app_order}), (f'/api/admin/order/{web}/approve', {}),
-            (f'/api/admin/order/{old_app}/activate', {'code': 'PRO-' + 'A' * 32})], state
+            (f'/api/admin/order/{old_app}/activate', {'code': 'PRO-' + licensing.legacy_code(token_of(1))})], state
 
 
 def proof(key, asked, **how):
