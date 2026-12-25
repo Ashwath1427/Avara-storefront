@@ -1300,10 +1300,10 @@ def _share_tags(text: str, path: str) -> str:
     """Canonical and share tags for a plain page, from its own title and description."""
     title = re.search(r'<title>(.*?)</title>', text, re.S)
     desc = re.search(r'<meta name="description" content="([^"]*)">', text)
-    tags = ''
+    tags = '' if 'rel="icon"' in text else '<link rel="icon" href="/favicon.ico" sizes="48x48">'
     if 'rel="canonical"' not in text:
         tags += f'<link rel="canonical" href="{_SITE}{path}">'
-    tags += f'<meta property="og:site_name" content="AVARA"><meta property="og:type" content="website"><meta property="og:url" content="{_SITE}{path}">'
+    tags += f'<meta property="og:site_name" content="AVARA Storefront"><meta property="og:type" content="website"><meta property="og:url" content="{_SITE}{path}">'
     if title:
         tags += f'<meta property="og:title" content="{title.group(1)}">'
     if desc:
@@ -1330,6 +1330,8 @@ def _with_chrome(response: Response, path: str) -> Response:
 _SITE = 'https://avara-storefront.onrender.com'
 # (canonical path, robots, title, description) for the pages cut from the shared storefront shell
 _PAGE_SEO = {
+    'store': ('/', None, 'AVARA Storefront | Download & Plans for Windows and Mac',
+              'Download the official AVARA desktop assistant, compare Free, Plus and Pro plans, check installer requirements and manage your AVARA account.'),
     'home': ('/classic', None, 'AVARA plans and pricing | Desktop AI assistant for Windows and Mac',
              'Compare AVARA Free, Plus, Pro and six-month plans, see what each includes, and download AVARA for Windows or Apple Silicon Mac.'),
     'account': ('/account.html', 'noindex, follow', None, None),
@@ -1344,7 +1346,7 @@ def _apply_page_seo(markup: str, page_key: str) -> str:
         return markup
     path, robots, title, description = seo
     markup = re.sub(r'<link rel="canonical" href="[^"]*">', f'<link rel="canonical" href="{_SITE}{path}">', markup, count=1)
-    extra = f'<meta property="og:site_name" content="AVARA"><meta property="og:type" content="website"><meta property="og:url" content="{_SITE}{path}">'
+    extra = f'<meta property="og:site_name" content="AVARA Storefront"><meta property="og:type" content="website"><meta property="og:url" content="{_SITE}{path}">'
     if title:
         markup = re.sub(r'<title>.*?</title>', lambda _m: f'<title>{html.escape(title, quote=False)}</title>', markup, count=1, flags=re.S)
         extra += f'<meta property="og:title" content="{html.escape(title)}">'
@@ -1397,6 +1399,20 @@ def _section_spans(markup: str):
     return spans
 
 
+def _installer_cards() -> str:
+    """The installers on offer, from the signed release list, so the page never shows an old version."""
+    cards = ''
+    for platform, (_key, _media, requirement) in PUBLIC_PLATFORMS.items():
+        release = universal_platform(platform) if public_downloads_enabled() else None
+        name = 'Windows' if platform == 'windows' else 'Apple Silicon Mac'
+        facts = 'Not available right now. Please check back shortly.' if not release else (
+            f"Version {html.escape(str(release.get('version') or UNIVERSAL_RELEASE.get('version')))} · {release['size'] / 1024 / 1024:.0f} MB")
+        proof = f'<p class="fine" style="overflow-wrap:anywhere">SHA-256: <code>{html.escape(release["sha256"])}</code></p>' if release else ''
+        cards += (f'<article class="feature"><h3>AVARA for {name}</h3><p>{facts}</p><p>Needs {html.escape(requirement)}.</p>{proof}'
+                  f'<a href="/download?platform={platform}">Download for {name}</a></article>')
+    return cards
+
+
 def _public_storefront_page(page_key: str) -> str:
     """Render only the requested public page sections from the shared branded shell."""
     markup = contact_page('index.html').body.decode('utf-8')
@@ -1407,7 +1423,7 @@ def _public_storefront_page(page_key: str) -> str:
     inner_start, inner_end = main_open.end(), main_close
     inner = markup[inner_start:inner_end]
     home_modals = ''
-    if page_key in {'home', 'account', 'early-access', 'download-page'}:
+    if page_key in {'store', 'home', 'account', 'early-access', 'download-page'}:
         # Reuse the real, validated forms in accessible dialogs across public
         # routes; their dedicated URLs still render the original full pages.
         account_span = _element_span_by_id(inner, 'section', 'account')
@@ -1441,17 +1457,19 @@ def _public_storefront_page(page_key: str) -> str:
                 '<div class="modal-panel"><button class="modal-close" type="button" aria-label="Close account dialog">×</button>'
                 + account_markup + '</div></dialog>'
                 )
+    if page_key == 'store':
+        inner = contact_page('home.html').body.decode('utf-8').replace('{{INSTALLERS}}', _installer_cards())
     desired = {'account': 'account', 'early-access': 'early-access', 'download-page': 'download'}.get(page_key)
     remove = []
     for section_id, start, end in _section_spans(inner):
-        if page_key == 'home':
+        if page_key in ('store', 'home'):
             if section_id in {'account', 'download'}:
                 remove.append((start, end))
         elif section_id != desired:
             remove.append((start, end))
     for start, end in reversed(remove):
         inner = inner[:start] + inner[end:]
-    if page_key != 'home':
+    if page_key not in ('store', 'home'):
         hero = _element_span_by_id(inner, 'div', 'home')
         if hero:
             inner = inner[:hero[0]] + inner[hero[1]:]
@@ -1459,11 +1477,14 @@ def _public_storefront_page(page_key: str) -> str:
         form = _element_span_by_id(inner, 'form', 'early-access-form')
         if form:
             inner = inner[:form[0]] + inner[form[1]:]
+    if desired:  # the only section left is the page, so its title is the page's headline
+        inner = re.sub(rf'<h2 (id="{desired}-title")>(.*?)</h2>', r'<h1 \1>\2</h1>', inner)
     inner = re.sub(r'<hr\b[^>]*class=["\']divider["\'][^>]*>', '', inner, flags=re.I)
     markup = markup[:inner_start] + inner + markup[inner_end:]
     if home_modals:
         markup = markup.replace('</main>', home_modals + '</main>', 1)
-    markup = markup.replace('<body>', f'<body data-storefront-page="{page_key}">', 1)
+    store = ' data-windows-store' if store_listing() else ''
+    markup = markup.replace('<body>', f'<body data-storefront-page="{"home" if page_key == "store" else page_key}"{store}>', 1)
     route_titles = {'account': 'Account', 'early-access': 'Early Access', 'download-page': 'Download'}
     if page_key in route_titles:
         markup = re.sub(r'<title>.*?</title>', f'<title>AVARA | {route_titles[page_key]}</title>', markup, count=1, flags=re.I | re.S)
@@ -1475,7 +1496,7 @@ def home(request: Request):
     legacy_download = request.query_params.get('download', '')
     if legacy_download in PUBLIC_PLATFORMS:
         return download_entry(request, legacy_download)
-    return FileResponse(ROOT / 'site3d' / 'index.html', headers={'Cache-Control': 'no-store'})
+    return HTMLResponse(_public_storefront_page('store'), headers={'Cache-Control': 'no-store'})
 
 
 @app.get('/favicon.ico', include_in_schema=False)
@@ -1508,6 +1529,9 @@ def _account_download_url(platform: str | None) -> str:
 @app.get('/download')
 def download_entry(request: Request, platform: str = ''):
     platform = platform if platform in PUBLIC_PLATFORMS else ''
+    if store_listing() and (platform == 'windows' or (not platform and 'Windows NT' in request.headers.get('user-agent', ''))):
+        # no AVARA sign-in for the Store; the EXE installer stays on /download-page.html
+        return RedirectResponse(store_listing(), status_code=302, headers={'Cache-Control': 'no-store'})
     destination = '/download-page.html' + (f'?platform={platform}' if platform else '')
     try:
         user_id = session(request)[0]
@@ -6722,6 +6746,12 @@ def storage_parts_ready(release) -> bool:
     return ready
 
 
+def store_listing() -> str:
+    """The Microsoft Store page of AVARA for Windows, or '' (off). Off until AVARA_MS_STORE_URL holds a real listing."""
+    url = os.getenv('AVARA_MS_STORE_URL', '').strip()
+    return url if re.fullmatch(r'https://apps\.microsoft\.com/detail/[A-Za-z0-9]{12}', url) else ''
+
+
 @app.get('/api/downloads')
 def public_download_status(response: Response):
     response.headers['Cache-Control'] = 'no-store'
@@ -6737,6 +6767,8 @@ def public_download_status(response: Response):
             **({'filename': release['filename'], 'size': release['size'], 'sha256': release['sha256'],
                 'version': release.get('version') or UNIVERSAL_RELEASE.get('version')} if available else {}),
         }
+        if platform == 'windows' and store_listing():
+            result['platforms'][platform]['store'] = store_listing()
     return result
 
 

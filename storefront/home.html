@@ -1,0 +1,87 @@
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://avara-ai.pages.dev/#organization", "name": "AVARA", "url": "https://avara-ai.pages.dev/", "logo": "https://avara-ai.pages.dev/site3d/avara-assets/avara-doomsday-192.png", "sameAs": ["https://avara-storefront.onrender.com/"], "founder": [{"@id": "https://avara-ai.pages.dev/about#ashwath"}, {"@id": "https://avara-ai.pages.dev/about#sai-charan"}]}, {"@type": "Person", "@id": "https://avara-ai.pages.dev/about#ashwath", "name": "Ashwath", "jobTitle": "Co-founder & CEO", "worksFor": {"@id": "https://avara-ai.pages.dev/#organization"}}, {"@type": "Person", "@id": "https://avara-ai.pages.dev/about#sai-charan", "name": "Sai Charan", "jobTitle": "Co-founder & COO", "worksFor": {"@id": "https://avara-ai.pages.dev/#organization"}}, {"@type": "SoftwareApplication", "@id": "https://avara-ai.pages.dev/#avara", "name": "AVARA Desktop AI Assistant", "url": "https://avara-ai.pages.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Windows 10/11; macOS 14 or later (Apple Silicon)", "publisher": {"@id": "https://avara-ai.pages.dev/#organization"}, "downloadUrl": "https://avara-storefront.onrender.com/download"}, {"@type": "WebSite", "@id": "https://avara-storefront.onrender.com/#website", "name": "AVARA Storefront", "url": "https://avara-storefront.onrender.com/", "publisher": {"@id": "https://avara-ai.pages.dev/#organization"}}, {"@type": "WebPage", "@id": "https://avara-storefront.onrender.com/#webpage", "url": "https://avara-storefront.onrender.com/", "name": "AVARA Storefront | Download & Plans for Windows and Mac", "isPartOf": {"@id": "https://avara-storefront.onrender.com/#website"}, "about": {"@id": "https://avara-ai.pages.dev/#avara"}}]}</script>
+<div class="hero" id="home" style="min-height:0">
+  <div class="wrap">
+    <div class="hero-copy" style="max-width:820px">
+      <span class="pill">The official AVARA storefront</span>
+      <h1>Download AVARA <span>for Windows and Mac.</span></h1>
+      <p class="hero-lead">Get the current public AVARA desktop assistant, check the supported operating systems and installer details, compare plans, and manage your account in one place.</p>
+      <div class="hero-actions"><a class="btn" href="/download?platform=windows">Download for Windows</a><a class="btn ghost" href="/download?platform=mac">Download for Apple Silicon Mac</a></div>
+      <p class="fine">Downloads need a free AVARA account. Already have one? <a href="/account.html">Sign in</a>.</p>
+    </div>
+  </div>
+</div>
+
+<section id="installers" aria-labelledby="installers-title">
+  <div class="wrap">
+    <div class="section-head"><span class="eyebrow">Current installers</span><h2 id="installers-title">Check it before you install</h2><p>One installer per system, the same for every plan. Compare the SHA-256 value with your file to be sure it is the original.</p></div>
+    <div class="features">{{INSTALLERS}}</div>
+    <p class="fine" style="margin-top:var(--s4)">To check a file, run <code>Get-FileHash &lt;file&gt;</code> in PowerShell on Windows, or <code>shasum -a 256 &lt;file&gt;</code> in Terminal on a Mac. <a href="/changelog.html">Release notes</a> · <a href="/setup.html">Installation and troubleshooting guide</a></p>
+  </div>
+</section>
+
+<section id="how" aria-labelledby="how-title">
+  <div class="wrap">
+    <div class="section-head"><span class="eyebrow">From download to ready</span><h2 id="how-title">Four steps</h2></div>
+    <ol class="steps">
+      <li class="step"><h3>Sign in</h3><p>Create a free account or sign in. Your account keeps your plan when you change computers.</p></li>
+      <li class="step"><h3>Download &amp; install</h3><p>Windows: run the setup. Mac: open the DMG and drag AVARA to Applications.</p></li>
+      <li class="step"><h3>Choose how to start</h3><p>Use AVARA Free, or try Pro free for 7 days, once per account and computer.</p></li>
+      <li class="step"><h3>Add a paid plan if you want</h3><p>Pick it inside AVARA to get a one-time code. Email the code to {{CONTACT_LINK}} and pay by cash or UPI. AVARA unlocks after approval.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section id="pricing" aria-labelledby="plans-title">
+  <span id="plans" aria-hidden="true"></span>
+  <div class="wrap">
+    <div class="section-head"><span class="eyebrow">Plans</span><h2 id="plans-title">What each plan includes</h2><p>Limits below are for AVARA 1.3.4 on Windows. The Mac release is 1.3.3 and has its own limits; the full comparison explains both.</p></div>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="plans-title">
+      <table>
+        <thead><tr><th scope="col">Plan</th><th scope="col">Price</th><th scope="col">Lasts</th><th scope="col">AVARA AI messages</th><th scope="col">Websites and presentations</th><th scope="col">Screen actions</th></tr></thead>
+        <tbody>
+          <tr><td>AVARA Free</td><td>₹0</td><td>No end date</td><td>15 a week</td><td>3 of each a month</td><td>3 a week</td></tr>
+          <tr><td>AVARA Plus</td><td>₹150</td><td>30 days</td><td>100 a week</td><td>5 of each a week</td><td>5 a day</td></tr>
+          <tr><td>AVARA Pro</td><td>₹200</td><td>30 days</td><td>250 a week</td><td>10 of each a week</td><td>10 a day</td></tr>
+          <tr><td>6-Month Plus</td><td>₹1,000</td><td>180 days</td><td>100 a week</td><td>10 of each a week</td><td>10 a day</td></tr>
+          <tr><td>6-Month Pro</td><td>₹1,400</td><td>180 days</td><td>250 a week</td><td>20 of each a week</td><td>20 a day</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="margin-top:var(--s5)"><a class="btn ghost" href="/classic#pricing">Compare all plans in detail</a></p>
+    <p class="fine" style="margin-top:var(--s4)">Payment is by cash or UPI to the AVARA owner. A plan starts only after the payment is confirmed and the owner approves it.</p>
+  </div>
+</section>
+
+<section id="account-help" aria-labelledby="manage-title">
+  <div class="wrap">
+    <div class="section-head"><span class="eyebrow">Your AVARA</span><h2 id="manage-title">Account, reviews and updates</h2></div>
+    <div class="features">
+      <article class="feature"><h3>Your account</h3><p>See your plan, download again or move to a new computer.</p><a href="/account.html">Sign in or create an account</a></article>
+      <article class="feature"><h3>Customer reviews</h3><p>Read what people say about AVARA, or sign in to write your own.</p><a href="/reviews.html">Read reviews</a></article>
+      <article class="feature"><h3>Early Access</h3><p>Get updates on what is coming next. Joining does not pay for a plan or start a trial.</p><a href="/early-access.html#early-access-form" data-early-access-trigger>Join the list</a></article>
+      <article class="feature" id="support"><h3>Support</h3><p>Questions about a download, your account or a plan?</p><a href="mailto:{{CONTACT}}">Contact customer support</a></article>
+    </div>
+  </div>
+</section>
+
+<section id="help" aria-labelledby="faq-title">
+  <span id="faq" aria-hidden="true"></span>
+  <div class="wrap">
+    <div class="section-head"><span class="eyebrow">Help</span><h2 id="faq-title">Download and account questions</h2></div>
+    <div class="faq">
+      <details><summary>Will AVARA run on my computer?</summary><p>AVARA runs on Windows 10 or 11 (64-bit), and on Apple Silicon Macs with macOS 14 or later. The two releases have different version numbers and feature sets.</p></details>
+      <details><summary>Why do I need an account to download?</summary><p>Your account holds your plan. When you get a new computer, install AVARA and sign in with the same email; the plan moves by itself, one computer at a time.</p></details>
+      <details><summary>The download is not available. What can I do?</summary><p>Sign in first. If you are signed in, wait a minute and try again: the download may be busy. If it still fails, contact customer support.</p></details>
+      <details><summary>Windows says the publisher is not recognized.</summary><p>Compare the SHA-256 value on this page with your file and use only a file downloaded from this website. Stop if you are not sure where a file came from, and do not turn off your computer’s protection.</p></details>
+      <details><summary>How do I update AVARA?</summary><p>AVARA 1.3.3 for Windows offers 1.3.4 inside the app. From an older version, make a backup if you can, then download 1.3.4 here and install it over the old one.</p></details>
+      <details><summary>Can I change or renew my plan?</summary><p>Yes. Open the plan screen in AVARA and choose Renew or change plan. Renewing early adds the new days to your current expiry date.</p></details>
+    </div>
+    <p style="margin-top:var(--s5)"><a href="/classic#faq">More answers about plans, trials and privacy</a></p>
+  </div>
+</section>
+
+<section id="official" aria-labelledby="official-title">
+  <div class="wrap">
+    <div class="section-head" style="margin-bottom:0"><span class="eyebrow">Who makes AVARA</span><h2 id="official-title">From the founders of AVARA</h2><p>AVARA Desktop AI Assistant was created by <a href="https://avara-ai.pages.dev/about">Ashwath, Co-founder &amp; CEO, and Sai Charan, Co-founder &amp; COO</a>.</p><p><a href="https://avara-ai.pages.dev/">Explore AVARA’s product features</a> on the official AVARA showcase website.</p></div>
+  </div>
+</section>

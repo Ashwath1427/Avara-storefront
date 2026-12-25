@@ -8,10 +8,14 @@
   <meta name="google-site-verification" content="EJ07MIz7-MLJx7ISDg2V_h10CiAhQvd9xGqr5Kh5OQk" />
   <link rel="canonical" href="https://avara-storefront.onrender.com/">
   <title>AVARA | Desktop AI Assistant for Windows &amp; Mac</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap">
+  <link rel="preload" href="/site3d/assets/manrope-latin-v23.woff2" as="font" type="font/woff2" crossorigin>
   <style>
+    /* Manrope and DM Mono (SIL Open Font License 1.1), served from here so the first text never waits for another site */
+    @font-face { font-family:"DM Mono"; font-weight:400; font-display:swap; src:url(/site3d/assets/dm-mono-400-latin-v16.woff2) format("woff2"); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+    @font-face { font-family:"DM Mono"; font-weight:500; font-display:swap; src:url(/site3d/assets/dm-mono-500-latin-v16.woff2) format("woff2"); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+    @font-face { font-family:"Manrope"; font-weight:400 800; font-display:swap; src:url(/site3d/assets/manrope-greek-v23.woff2) format("woff2"); unicode-range:U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF; }
+    @font-face { font-family:"Manrope"; font-weight:400 800; font-display:swap; src:url(/site3d/assets/manrope-latin-ext-v23.woff2) format("woff2"); unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+    @font-face { font-family:"Manrope"; font-weight:400 800; font-display:swap; src:url(/site3d/assets/manrope-latin-v23.woff2) format("woff2"); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
     /* ---------- tokens (AVARA "Special" palette) ---------- */
     :root {
       color-scheme: dark;
@@ -330,41 +334,23 @@
   <nav class="nav wrap" aria-label="Main">
     <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a>
     <div class="nav-links">
-      <a href="/#orbit">Features</a><a href="/#workflows">Showcase</a><a href="/#integrations">Integrations</a><a href="/classic#pricing">Pricing</a><a href="/#avara-about">About</a><a href="/setup.html">Docs</a>
+      <a href="https://avara-ai.pages.dev/#orbit">Features</a><a href="https://avara-ai.pages.dev/#workflows">Showcase</a><a href="https://avara-ai.pages.dev/#integrations">Integrations</a><a href="/classic#pricing">Pricing</a><a href="https://avara-ai.pages.dev/about">About</a><a href="/setup.html">Docs</a>
       <a class="keep" href="/account.html">Account</a><a class="btn mobile-download" href="/download">Get AVARA</a>
-      <details class="nav-menu"><summary aria-label="More navigation links">☰</summary><nav class="menu-panel" aria-label="More pages"><a href="/">Home</a><a href="/#orbit">Features</a><a href="/#workflows">Showcase</a><a href="/#integrations">Integrations</a><a href="/classic#pricing">Pricing</a><a href="/#avara-about">About and founders</a><a href="/setup.html">Setup guide</a><a href="/early-access.html#early-access-form">Early Access</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Reviews</a><a href="/classic#faq">FAQ</a><a href="/classic#support">Support</a><a href="/account.html">Account / Login</a></nav></details>
+      <details class="nav-menu"><summary aria-label="More navigation links">☰</summary><nav class="menu-panel" aria-label="More pages"><a href="/">Home</a><a href="https://avara-ai.pages.dev/#orbit">Features</a><a href="https://avara-ai.pages.dev/#workflows">Showcase</a><a href="https://avara-ai.pages.dev/#integrations">Integrations</a><a href="/classic#pricing">Pricing</a><a href="https://avara-ai.pages.dev/about">About and founders</a><a href="/setup.html">Setup guide</a><a href="/early-access.html#early-access-form">Early Access</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Reviews</a><a href="/classic#faq">FAQ</a><a href="/classic#support">Support</a><a href="/account.html">Account / Login</a></nav></details>
     </div>
   </nav>
 </header>
 
 <main id="main">
-  <div class="hero" id="home">
+  <div class="hero" id="home" style="min-height:0">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <span class="pill">PERSONAL AI FOR WINDOWS AND MAC</span>
-        <h1>Your desktop.<span>Your AI.</span></h1>
-        <p class="hero-lead">Hold one key and talk. AVARA opens your apps, plays your music, sets reminders, reads the files you drop in — even videos — and locks your computer when it’s time to focus.</p>
-        <div class="hero-actions"><a class="btn" href="/download">Get AVARA · available now</a><a class="btn ghost" href="/early-access.html#early-access-form" data-early-access-trigger>Join the update list</a></div>
+        <span class="pill">AVARA PLANS</span>
+        <h1>Compare every <span>AVARA plan.</span></h1>
+        <p class="hero-lead">Prices, how long each plan lasts and what is included in Free, Plus, Pro and the six-month plans.</p>
+        <div class="hero-actions"><a class="btn" href="#pricing">See the plans</a><a class="btn ghost" href="/download">Get AVARA</a></div>
         <div class="platforms"><span>Windows 1.3.4 · Available now</span><span>Apple Silicon Mac 1.3.3 · Available now</span></div>
       </div>
-      <figure class="preview" aria-label="Preview of the AVARA app">
-        <div class="preview-bar"><i></i><i></i><i></i><span>AVARA · COMMAND CENTER</span></div>
-        <div class="preview-body">
-          <div class="orb" aria-hidden="true">Λ</div>
-          <p class="greeting">Good evening.</p>
-          <div class="chat">
-            <p class="bubble me">AVARA, help me plan my day.</p>
-            <div class="bubble ai">Here’s a plan around your calendar:
-              <ul class="plan-list">
-                <li><span>Review today’s priorities</span><time datetime="09:00">9:00</time></li>
-                <li><span>Focus time</span><time datetime="10:30">10:30</time></li>
-                <li><span>Prepare presentation outline</span><time datetime="14:00">14:00</time></li>
-              </ul>
-            </div>
-          </div>
-          <div class="composer" aria-hidden="true">Ask AVARA…<b>➤</b></div>
-        </div>
-      </figure>
     </div>
   </div>
 
@@ -381,37 +367,7 @@
   </section>
   <hr class="divider">
 
-  <section id="start-here" aria-labelledby="start-title">
-    <div class="wrap">
-      <div class="section-head"><span class="eyebrow">Start here</span><h2 id="start-title">Try a small study example</h2><p>Explore a sample quiz, then download the current release and start with AVARA Free or the 7-day Pro trial.</p></div>
-      <div class="start-here">
-        <article class="starter-card"><h3>Windows notes-to-quiz</h3><p class="fine">AVARA turns your notes into a quiz, checks each answer and explains the ones you miss. Recorded in the app with a sample quiz.</p><video controls autoplay loop muted playsinline preload="metadata" width="1280" height="900" style="width:100%;height:auto;border-radius:var(--r-md)" poster="/site3d/avara-assets/quiz-poster.jpg" src="/site3d/avara-assets/quiz.mp4?v=2" aria-label="AVARA Study Mode quiz demonstration"></video><a href="/download">Get AVARA 1.3.4</a></article>
-        <article class="starter-card"><h3>View a sample quiz</h3><p class="fine">Illustrative example of a study question.</p><div class="sample-quiz"><strong>Which process lets plants turn light into stored chemical energy?</strong><button type="button" id="sample-answer-button" aria-expanded="false" aria-controls="sample-answer">Show answer</button><p id="sample-answer" hidden>Photosynthesis.</p></div><a class="btn ghost" href="/download">Get AVARA</a><p class="fine">AVARA Free has no subscription charge and has usage limits, shared by up to three Free accounts on one computer (from version 1.3.4). The 7-day Pro trial is available once per eligible account and computer.</p></article>
-      </div>
-    </div>
-  </section>
-  <hr class="divider">
-
-  <section id="features" aria-labelledby="features-title">
-    <div class="wrap">
-      <div class="section-head"><span class="eyebrow">What AVARA does</span><h2 id="features-title">An assistant that lives on your desktop</h2><p>Windows AVARA 1.3.4 includes built-in AVARA AI on every plan, including AVARA Free (15 messages a week). You can also use your own API key. The Apple Silicon Mac release is 1.3.3; check its version-specific capabilities. Your settings and data stay on your computer.</p></div>
-      <div class="features">
-        <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">✦</span></div><h3>It does things, not just talks</h3><p>“Play some lo-fi”, “remind me at 7”, “open Notepad” — AVARA does it on your computer, and asks first before anything important. It also helps with what’s on your screen.</p></article>
-        <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">◉</span><span class="tag">New</span></div><h3>Hold a key and talk</h3><p>Hold Right Alt (Right Option on Mac) and just say it. A small island at the top of your screen shows what AVARA is doing, and it answers in a natural Indian English voice.</p></article>
-        <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">⎙</span><span class="tag">New</span></div><h3>Drop in any file</h3><p>PDF, Word, Excel, PowerPoint, photos — even videos. Ask “summarise this” or “what is this video about?” and get the answer in seconds.</p></article>
-        <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">◷</span></div><h3>Plan your day</h3><p>Tasks, a local calendar, reminders and a day planner that builds a schedule around your commitments.</p></article>
-        <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">✎</span></div><h3>Study &amp; focus lock</h3><p>Study tools and focus sessions — and a focus lock that turns your whole screen into a countdown until time is up. Only your PIN ends it early.</p></article>
-        <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">☺</span><span class="tag">New</span></div><h3>A personality you set</h3><p>Choose how funny, how sarcastic and how detailed AVARA is. It remembers your name and your preferences, and stays serious when things are serious.</p></article>
-        <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">◫</span><span class="tag">Free, Plus &amp; Pro</span></div><h3>Websites &amp; presentations</h3><p>Create websites and presentations from a prompt. Each plan has its own allowance; Pro has no usage cap in AVARA 1.3.3 and a weekly allowance from 1.3.4.</p></article>
-      <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">⌁</span></div><h3>Phone remote</h3><p>Send commands and open approved apps or sites on your computer from your paired phone through a secure connection.</p></article>
-        <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">＋</span></div><h3>Plugins</h3><p>Drag in a plugin file or create your own with the built-in prompt. AVARA checks it against its guidelines first.</p></article>
-        <article class="feature"><div class="feature-top"><span class="icon" aria-hidden="true">⛨</span></div><h3>Safe and steady</h3><p>Back up everything — including your API keys and connected accounts — locked with a password. If AVARA ever closes unexpectedly, it reopens by itself.</p></article>
-      </div>
-    </div>
-  </section>
-  <hr class="divider">
-
-  <section id="pricing" aria-labelledby="plans-title">
+<section id="pricing" aria-labelledby="plans-title">
     <span id="plans" aria-hidden="true"></span>
     <div class="wrap">
       <div class="section-head center"><span class="eyebrow">Plans</span><h2 id="plans-title">Choose your plan</h2><p>Start with AVARA Free, try Pro free for 7 days, or choose a paid plan inside AVARA. AVARA 1.3.4 is available for Windows and AVARA 1.3.3 for Apple Silicon Mac.</p><a class="btn ghost" href="/download">Get AVARA</a><p class="fine">Free account needed to download.</p></div>
@@ -551,7 +507,7 @@
 <footer>
   <div class="wrap foot">
     <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a>
-    <nav aria-label="Footer"><a href="/#orbit">Features</a><a href="/classic#pricing">Pricing</a><a href="/#avara-about">About and founders</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Reviews</a><a href="/early-access.html#early-access-form">Early access</a><a href="/account.html">Account</a><a href="/classic#help">Help</a><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a></nav>
+    <nav aria-label="Footer"><a href="https://avara-ai.pages.dev/#orbit">Features</a><a href="/classic#pricing">Pricing</a><a href="https://avara-ai.pages.dev/about">About and founders</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Reviews</a><a href="/early-access.html#early-access-form">Early access</a><a href="/account.html">Account</a><a href="/classic#help">Help</a><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a></nav>
   </div>
 </footer>
 
@@ -643,6 +599,10 @@ let pendingDownload = ['windows','mac'].includes(pageParams.get('platform') || p
   ? (pageParams.get('platform') || pageParams.get('download')) : null;
 let pendingDownloadRequest = storefrontPage !== 'download-page' && (pageParams.get('next') === 'download-page' || Boolean(pendingDownload));
 let accountReadyForDownload = false;
+// Windows customers go to the Microsoft Store (sent on by the server) once its listing is switched on.
+function storeFirst(platform) {
+  return 'windowsStore' in document.body.dataset && (platform === 'windows' || (!platform && /Windows NT/.test(navigator.userAgent)));
+}
 function startDownload(platform) {
   pendingDownload = null;
   pendingDownloadRequest = false;
@@ -760,8 +720,9 @@ document.addEventListener('click',event=>{
   const isDownload=target.pathname==='/download'||target.pathname==='/download/'||
     (document.body.dataset.storefrontPage==='home' && target.pathname==='/' && target.hash==='#download');
   if(isDownload){
-    event.preventDefault();
     const platform=target.searchParams.get('platform')||'';
+    if(storeFirst(platform)){event.preventDefault();location.href='/download?platform=windows';return;}
+    event.preventDefault();
     if(accountReadyForDownload){location.href='/download-page.html'+(platform?'?platform='+encodeURIComponent(platform):'');return;}
     pendingDownload=platform; pendingDownloadRequest=true;
     if(!openAvaraModal('account-dialog','#email'))
@@ -771,7 +732,8 @@ document.addEventListener('click',event=>{
 
 // Resolve legacy homepage hash links (including Reviews sign-in) into the dialogs,
 // because the server removes the old embedded account section from the homepage.
-if (storefrontPage === 'home' && ['#account','#download'].includes(location.hash)) {
+if (storefrontPage === 'home' && location.hash === '#download' && storeFirst('')) location.replace('/download?platform=windows');
+else if (storefrontPage === 'home' && ['#account','#download'].includes(location.hash)) {
   if (location.hash === '#download') { pendingDownload = 'windows'; pendingDownloadRequest = true; }
   requestAnimationFrame(() => openAvaraModal('account-dialog','#email'));
 }
@@ -787,16 +749,22 @@ async function loadDownloads() {
     const result = await api('/api/downloads');
     for (const card of cards) {
       const info = result.platforms[card.dataset.platform] || {};
-      const link = card.querySelector('.btn'), detail = card.querySelector('.detail');
+      const link = card.querySelector('.btn:not(.store-link)'), detail = card.querySelector('.detail');
       if (link) {
         link.setAttribute('aria-disabled', String(!info.available));
         link.textContent = info.available ? 'Download for ' + (card.dataset.platform === 'mac' ? 'Mac' : 'Windows') : 'Not available yet';
+      }
+      if (info.store) {  // Microsoft Store first, the installer second
+        if (!card.querySelector('.store-link'))
+          (link || detail).before(Object.assign(document.createElement('a'), {className: 'btn store-link', href: info.store, textContent: 'Get it from Microsoft Store'}));
+        if (link) { link.classList.add('ghost'); if (info.available) link.textContent = 'Or download the EXE installer'; }
       }
       const facts = [];
       if (info.available && info.version) facts.push('Version ' + info.version);
       if (info.available && Number.isFinite(info.size) && info.size > 0) facts.push('File size ' + Math.round(info.size / 1048576) + ' MB');
       if (info.requirement) facts.push(info.requirement);
       if (!info.available) facts.push(info.message || 'Not available right now');
+      if (info.store && !link) facts.push('To get the EXE installer instead, sign in below');
       detail.textContent = facts.join(' · ');
       let sum = card.querySelector('.checksum');
       if (!sum) { sum = document.createElement('p'); sum.className = 'fine checksum'; card.append(sum); }
@@ -810,7 +778,7 @@ async function loadDownloads() {
     }
   } catch {
     cards.forEach(card => {
-      const link = card.querySelector('.btn');
+      const link = card.querySelector('.btn:not(.store-link)');
       if (link) { link.textContent = 'Not available right now'; link.setAttribute('aria-disabled', 'true'); }
       card.querySelector('.detail').textContent = 'Installer details are temporarily unavailable.';
     });
