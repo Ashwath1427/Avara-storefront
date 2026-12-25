@@ -769,7 +769,7 @@ def plan_slug(plan: str):
     raise HTTPException(400, 'This order has an unknown plan.')
 
 
-class ActivationApproval(BaseModel):
+class ActivationApproval(pay.Signed):
     code: str = Field(min_length=1, max_length=80)
     replace_existing: bool = False
 
@@ -805,7 +805,8 @@ def activation_table(con):
 
 @app.post('/api/admin/order/{order_id}/activate')
 def activate_installation(order_id: int, data: ActivationApproval, request: Request):
-    actor = owner_session(request)
+    reviewer = pay.start_decision(request, data)
+    actor = f'reviewer:{reviewer}'
     edition, _, digits = data.code.strip().upper().partition('-')
     code = digits.replace('-', '')
     if not re.fullmatch(r'[0-9A-F]{32}', code):
@@ -837,6 +838,7 @@ def activate_installation(order_id: int, data: ActivationApproval, request: Requ
                     'message': f'This installation is linked to order #{existing[0]} ({existing[3]}). Apply this approved order to the existing installation?',
                     'existing_order_id': existing[0],
                 })
+            pay.authorise(con, reviewer)
             con.execute(
                 "UPDATE installations SET order_id=?,plan=?,expires=?,state='active',paused_at=NULL WHERE code=?",
                 (order_id, plan, expires, code),
@@ -847,6 +849,7 @@ def activate_installation(order_id: int, data: ActivationApproval, request: Requ
             audit(con, actor, 'legacy_installation_replaced', f'order:{order_id}',
                   {'previous_order': existing[0], 'plan': plan, 'term_days': term_days}, client_ip(request))
             return {'message': f'Existing installation updated to AVARA {plan.title()} for {term_days} days using order #{order_id}. The app will refresh at its next license check.'}
+        pay.authorise(con, reviewer)
         inserted = con.execute(
             'INSERT INTO installations(code,order_id,plan,expires,state,paused_at) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING',
             (code, order_id, plan, expires, 'active', None),
@@ -2367,8 +2370,9 @@ def restore_order(order_id: int, request: Request):
 
 
 @app.post('/api/admin/order/{order_id}/approve')
-def approve_order(order_id: int, request: Request, background_tasks: BackgroundTasks):
-    actor = owner_session(request)
+def approve_order(order_id: int, data: pay.Signed, request: Request, background_tasks: BackgroundTasks):
+    reviewer = pay.start_decision(request, data)
+    actor = f'reviewer:{reviewer}'
     transport = email_transport()
     if not transport:
         raise HTTPException(503, 'Customer email delivery is not configured.')
@@ -2384,6 +2388,7 @@ def approve_order(order_id: int, request: Request, background_tasks: BackgroundT
             return {'message': f'Order #{order_id} is already approved.', 'status': status}
         if not plan_bundle_ready(plan, platform):
             raise HTTPException(409, f'Upload {plan_filename(plan, platform)} before approving this order.')
+        pay.authorise(con, reviewer)
         approved_at = int(time.time())
         updated = con.execute(
             "UPDATE orders SET status='approved',approved_at=?,delivery_email_status='pending' WHERE id=? AND status='pending' AND deleted_at IS NULL",
@@ -5332,7 +5337,7 @@ def owner_asp_review(referral_id: int, data: AspReferralReview, request: Request
 
 # ------------------------------------------------------------- owner: codes and orders
 
-class CodeApprovalRequest(BaseModel):
+class CodeApprovalRequest(pay.Signed):
     code: str | None = Field(default=None, max_length=40)
     order_id: int | None = Field(default=None, ge=1)
     payment_reference: str | None = Field(default=None, max_length=120)
@@ -5597,7 +5602,8 @@ def _owner_refusal(actor, action, target, error: LicenseError, ip):
 
 @app.post('/api/owner/license-orders/approve')
 def owner_approve_code(data: CodeApprovalRequest, request: Request, background_tasks: BackgroundTasks):
-    actor = owner_session(request)
+    reviewer = pay.start_decision(request, data)
+    actor = f'reviewer:{reviewer}' if reviewer else owner_session(request)
     ip = client_ip(request)
     with db() as con:
         require_licensing(con)
@@ -5616,6 +5622,7 @@ def owner_approve_code(data: CodeApprovalRequest, request: Request, background_t
         if not row:
             error = LicenseError(404, 'No order uses this code. Check the code with the customer.', 'unknown_code')
         else:
+            pay.authorise(con, reviewer)
             try:
                 granted = grant_license_order(con, row[0], actor, 'manual', (data.payment_reference or '').strip() or None)
                 hint = con.execute('SELECT c.hint FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash '

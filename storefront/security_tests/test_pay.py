@@ -742,7 +742,7 @@ def test_screenshots_use_only_the_private_storage_route(monkeypatch):
 
 def test_old_buttons_and_plan_changes_are_refused_while_under_review(shop):
     _web, order_id = shop.submitted()
-    old = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id})
+    old = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id, 'confirm': SIGNED})
     assert old.status_code == 409 and 'AVARA Pay' in old.json()['detail'], old.text
     rejected = shop.owner.post(f'/api/owner/license-orders/{order_id}/reject', headers=shop.owner_headers, json={'reason': 'synthetic'})
     assert rejected.status_code == 409, rejected.text
@@ -754,9 +754,172 @@ def test_old_buttons_and_plan_changes_are_refused_while_under_review(shop):
 def test_cash_orders_without_pay_still_use_the_old_button(shop):
     shop.customer(1)
     order_id = shop.order()
-    answer = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id})
+    answer = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id, 'confirm': SIGNED})
     assert answer.status_code == 200, answer.text
     assert shop.rows('SELECT COUNT(*) FROM owner_payment_events')[0][0] == 0  # never counted as verified revenue
+
+
+# ------------------------------------------------------------------ the older approval screens: a fresh passkey, every time
+
+def waiting_orders(shop):
+    """An order made in the app, an older website order, and an older app to activate: (route, body) each, and what they would change."""
+    shop.customer(1)
+    app_order = shop.order(1)
+    with server.db() as con:
+        user = con.execute('SELECT id FROM users ORDER BY id LIMIT 1').fetchone()[0]
+        web, old_app = (con.execute("INSERT INTO orders(user_id,plan,addon,terms_version,created,status,platform) VALUES "
+                        "(?,'Pro — ₹200/month','None','t',?,?,'windows') RETURNING id", (user, int(time.time()), status)).fetchone()[0]
+                        for status in ('pending', 'approved'))
+        server.activation_table(con)
+    shop.monkeypatch.setattr(server, 'plan_bundle_ready', lambda *_: True)
+    shop.monkeypatch.setattr(server, '_deliver_ready_email', lambda *_: None)
+    shop.monkeypatch.setattr(server, '_update_supabase_order_status', lambda *_: None)
+    state = lambda: (shop.rows('SELECT status FROM license_orders ORDER BY id'), shop.rows('SELECT status FROM orders ORDER BY id'),  # noqa: E731
+                     shop.rows('SELECT plan_id,expires_at FROM entitlements'), shop.rows('SELECT status FROM activation_codes ORDER BY code_hash'),
+                     shop.rows('SELECT order_id,plan,state,expires FROM installations'))
+    return [('/api/owner/license-orders/approve', {'order_id': app_order}), (f'/api/admin/order/{web}/approve', {}),
+            (f'/api/admin/order/{old_app}/activate', {'code': 'PRO-' + 'A' * 32})], state
+
+
+def proof(key, asked, **how):
+    asked = asked.json()['confirm']
+    return {'confirm': {'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'], **how)}}
+
+
+def test_an_owner_session_or_key_alone_approves_no_order(shop):
+    orders, state = waiting_orders(shop)
+    phone = shop.phone()
+    shop.customer(2)
+    answer = shop.choose_plan(2)
+    code = {'code': re.search(r'AVR-\w{4}-\w{4}', answer.text)[0]}
+    before = state()
+    for path, body in [*orders, (orders[0][0], code)]:
+        answer = shop.owner.post(path, headers=shop.owner_headers, json=body)
+        assert answer.status_code == 428 and answer.json()['confirm']['people'], (path, answer.text)
+        assert shop.client().post(path, headers={'Authorization': 'Bearer ' + OWNER_KEY}, json=body).status_code == 428, path
+        for fake in ({}, {'challenge_id': 'x' * 32, 'credential': {}}, {'challenge_id': 'x' * 32, 'credential': {'id': 'x'}}, {**SIGNED, 'password': 'wrong'}):
+            assert shop.owner.post(path, headers=shop.owner_headers, json={**body, 'confirm': fake}).status_code == 403, (path, fake)
+        assert shop.owner.post(path, json=body).status_code == 403, path                        # no CSRF token
+        assert phone.post(path, json=body).status_code == 403, path                             # the phone app's key
+        assert shop.client().post(path, json=body).status_code == 401, path                     # a stranger
+        assert shop.owner.post(path, headers=shop.owner_headers).status_code == 422, path       # the older page sent no body
+        with server.db() as con:
+            con.execute('DELETE FROM rate_limits')
+    assert state() == before
+    unknown = shop.owner.post(orders[0][0], headers=shop.owner_headers, json={'code': 'AVR-2222-2222'})
+    assert unknown.status_code == 404
+    assert shop.rows("SELECT actor FROM audit_log WHERE action='approve_refused'")[-1][0].startswith('owner:session:')
+
+
+DONE = ('license_order_approved', 'legacy_order_approved', 'legacy_installation_activated')
+
+
+@pytest.mark.parametrize('which', [0, 1, 2])
+def test_a_passkey_confirms_one_exact_order_once(shop, which):
+    orders, state = waiting_orders(shop)
+    key, before = shop.add_passkey(), state()
+    path, body = orders[which]
+    other_path, other_body = orders[(which + 1) % 3]
+    post = lambda extra={}, to=path, sent=body, web=None, headers=None: (web or shop.owner).post(  # noqa: E731
+        to, headers=shop.owner_headers if headers is None else headers, json={**sent, **extra})
+    refused = lambda answer: answer.status_code == 403 and state() == before  # noqa: E731
+
+    late = proof(key, post())
+    shop.run('UPDATE pay_challenges SET expires=?', (int(time.time()) - 1,))
+    assert refused(post(late))                                                                  # too late
+    assert refused(post(proof(key, post(), verified=False)))                                    # a tap without Face ID or PIN
+    assert refused(post(proof(key, post(), origin='https://evil.example')))                     # another website
+    stranger = Passkey()
+    assert refused(post(proof(stranger, post())))                                               # a passkey nobody registered
+    stranger.id = key.id
+    assert refused(post(proof(stranger, post())))                                               # the right name, the wrong key
+    assert refused(post(proof(key, post()), other_path, other_body))                            # signed for the other order
+    assert refused(post(proof(key, post(to=other_path, sent=other_body))))                      # and the other way round
+    if which == 0:
+        assert refused(post({**proof(key, post()), 'payment_reference': 'changed'}))            # signed for other values
+        assert refused(post(proof(key, post(sent={**body, 'payment_reference': 'other'}))))        # and the other way round
+    second = shop.client()
+    signed_in = second.post('/api/owner/login', json={'key': OWNER_KEY}).json()['csrf']
+    assert refused(post(proof(key, post()), web=second, headers={'X-CSRF-Token': signed_in}))   # taken to another session
+    assert refused(post({'confirm': SIGNED}))                                                   # the password ended with the passkey
+
+    good = proof(key, post())
+    assert post(good).status_code == 200
+    after = state()
+    assert after != before
+    again = post(good)
+    assert again.status_code in (200, 403) and state() == after                                 # the same proof gives nothing more
+    if which != 1:                                                                              # nor does a new one
+        assert again.status_code == 403 and post(proof(key, post())).status_code == 409
+    if which == 0:
+        assert shop.rows('SELECT decided_by,payment_method FROM license_orders') == [(f'reviewer:{REVIEWER}', 'manual')]
+        assert abs(shop.plan()[0][2] - time.time() - 30 * 86400) < 120
+    assert state() == after
+    assert shop.rows('SELECT actor FROM audit_log WHERE action=?', (DONE[which],)) == [(f'reviewer:{REVIEWER}',)]
+
+
+def test_moving_an_old_app_to_another_order_asks_first_and_then_needs_the_passkey(shop):
+    orders, state = waiting_orders(shop)
+    key, (path, body) = shop.add_passkey(), orders[2]
+    post = lambda to, sent: shop.owner.post(to, headers=shop.owner_headers, json=sent)  # noqa: E731
+    assert post(path, {**body, **proof(key, post(path, body))}).status_code == 200
+    with server.db() as con:
+        renewal = con.execute("INSERT INTO orders(user_id,plan,addon,terms_version,created,status,platform) SELECT user_id,plan,addon,terms_version,"
+                              "created,'approved',platform FROM orders ORDER BY id LIMIT 1 RETURNING id").fetchone()[0]
+    path, before = f'/api/admin/order/{renewal}/activate', state()
+    asked = post(path, body)                                                                    # the page shows this question
+    assert asked.status_code == 409 and asked.json()['detail']['code'] == 'installation_already_linked'
+    body = {**body, 'replace_existing': True}
+    assert post(path, body).status_code == 428 and state() == before
+    assert post(path, {**body, **proof(key, post(path, body))}).status_code == 200
+    assert shop.rows('SELECT order_id FROM installations') == [(renewal,)]
+    assert shop.rows("SELECT actor FROM audit_log WHERE action='legacy_installation_replaced'") == [(f'reviewer:{REVIEWER}',)]
+
+
+def test_a_removed_person_can_no_longer_approve_an_order(shop):
+    orders, state = waiting_orders(shop)
+    key, before = shop.add_passkey(), state()
+    ready = [(path, body, proof(key, shop.owner.post(path, headers=shop.owner_headers, json=body))) for path, body in orders]
+    assert shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers,
+                           json={'email': REVIEWER, 'owner_key': OWNER_KEY}).status_code == 200
+    for path, body, signed in ready:
+        assert shop.owner.post(path, headers=shop.owner_headers, json={**body, **signed}).status_code == 403, path
+    assert state() == before
+
+
+@pytest.mark.parametrize('which', [0, 1, 2])
+def test_many_confirmed_approvals_at_once_approve_one_time(shop, which):
+    orders, _state = waiting_orders(shop)
+    key, (path, body) = shop.add_passkey(), orders[which]
+    signed = [proof(key, shop.owner.post(path, headers=shop.owner_headers, json=body)) for _ in range(5)]
+    signed += [signed[0], signed[1]]                                                            # and two of them sent twice
+
+    def go(confirm):
+        web = shop.client()
+        web.cookies.update(shop.owner.cookies)
+        return web.post(path, headers=shop.owner_headers, json={**body, **confirm})
+
+    with ThreadPoolExecutor(7) as pool:
+        answers = list(pool.map(go, signed))
+    assert {a.status_code for a in answers} <= {200, 403, 409}, [a.text for a in answers]       # 403: a passkey counter out of order
+    done = [a for a in answers if a.status_code == 200 and 'already' not in a.text]
+    assert len(done) == 1, [a.text for a in answers]
+    assert shop.rows('SELECT COUNT(*) FROM audit_log WHERE action=?', (DONE[which],))[0][0] == 1
+    if which == 0:
+        assert abs(shop.plan()[0][2] - time.time() - 30 * 86400) < 120                          # one term, not two
+
+
+def test_a_password_never_approves_on_the_live_site(shop):
+    _web, paid = shop.submitted(3)
+    orders, state = waiting_orders(shop)
+    before = state()
+    shop.monkeypatch.setenv('RENDER', 'true')
+    for path, body in [*orders, (f'/api/owner/pay/orders/{paid}/approve', APPROVAL)]:
+        assert shop.owner.post(path, headers=shop.owner_headers, json={**body, 'confirm': SIGNED}).status_code == 403, path
+    assert state() == before
+    setup = shop.owner.post('/api/owner/pay/setup/finish', headers=shop.owner_headers,
+                            json={'email': SECOND, 'code': shop.setup_code(SECOND), 'password': PASSWORD})
+    assert setup.status_code == 400 and 'password cannot approve' in setup.json()['detail']
 
 
 # ------------------------------------------------------------------ access to other people's orders

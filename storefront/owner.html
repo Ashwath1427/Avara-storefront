@@ -119,7 +119,7 @@
     [hidden]{display:none!important}
     @media(max-width:760px){.item{grid-template-columns:1fr}.item .actions{justify-content:flex-start;max-width:none}}
     @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-  </style><link rel="stylesheet" href="/site3d/theme.css?v=1">
+  </style><link rel="stylesheet" href="/site3d/theme.css?v=1"><link rel="stylesheet" href="/owner/pay.css">
   <style>
     :root{--bg:#070a08;--panel:#101511;--panel2:#151c16;--line:#dbe5d51d;--line-strong:#dbe5d538;--cyan:#b7e39a;--ink:#071008;--text:#f5f7f2;--muted:#a5b0a6;--ok:#a5e6a6;--warn:#ffcf85;--bad:#ff929f;scroll-padding-top:86px}
     body{background:radial-gradient(ellipse 60% 34% at 80% -8%,#23332366,transparent 70%),linear-gradient(180deg,#0a0f0b 0,#070a08 370px);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -362,6 +362,7 @@
   </dialog>
 </main><script src="/plan-time.js"></script>
 <script src="/owner/plans.js"></script>
+<script src="/owner/pay.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 let csrf = '', activeTab = 'codes', liveTimer = null, plans = [];
@@ -402,6 +403,7 @@ async function api(path, method = 'GET', body) {
   const response = await fetch(path, {method, cache: 'no-store', credentials: 'same-origin', headers, body: body ? JSON.stringify(body) : undefined});
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) { showLogin(); }
+  if (response.status === 428) return AvaraPay.decide(path, body || {}, 'This gives access to a paid plan, so it needs your passkey.');
   if (!response.ok) { const error = new Error(typeof data.detail === 'string' ? data.detail : (data.detail?.message || 'Request failed.')); error.detail = data.detail; error.status = response.status; throw error; }
   return data;
 }
@@ -409,7 +411,7 @@ function button(label, style, handler) { const b = el('button', 'btn ' + (style 
 
 function showLogin() { clearInterval(liveTimer); $('dashboard').hidden = true; $('login-panel').hidden = false; csrf = ''; }
 async function showDashboard(info) {
-  csrf = info.csrf || csrf; ownerSign = info.signature || ownerSign; $('who').textContent = 'Signed in · session ' + (info.actor || '').split(':').pop();
+  csrf = info.csrf || csrf; AvaraPay.connect(csrf, {onExpired: showLogin}); ownerSign = info.signature || ownerSign; $('who').textContent = 'Signed in · session ' + (info.actor || '').split(':').pop();
   $('login-panel').hidden = true; $('dashboard').hidden = false; selectTab(activeTab);
   clearInterval(liveTimer); liveTimer = setInterval(() => { if (activeTab === 'codes' && !document.hidden) loadCodes(true); }, 10000);
 }
@@ -807,7 +809,7 @@ function renderLegacy(order) {
     };
     actions.append(input, button('Activate old app', '', () => activate(false)));
   } else if (!order.deleted_at && order.status === 'pending') {
-    actions.append(button('Approve and email customer', '', async () => { if (!confirm('Approve order #' + order.id + ' and email the customer?')) return; notice((await api('/api/admin/order/' + order.id + '/approve', 'POST')).message); loadLegacy(); }));
+    actions.append(button('Approve and email customer', '', async () => { if (!confirm('Approve order #' + order.id + ' and email the customer?')) return; notice((await api('/api/admin/order/' + order.id + '/approve', 'POST', {})).message); loadLegacy(); }));
   }
   if (order.owner_archive_id) actions.append(button('Restore archive entry', 'secondary', async () => {
     notice((await api('/api/owner/archives/' + encodeURIComponent(order.owner_archive_id) + '/restore', 'POST', {})).message); loadLegacy();

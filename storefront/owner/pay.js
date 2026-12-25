@@ -498,7 +498,7 @@
   window.AvaraPay = {
     connect(token, options = {}) { csrf = token; phone = Boolean(options.phone); onExpired = options.onExpired || null; info = null; },
     kit: {el, box, icon, button, chip, fact, empty, show, money, when, actionName},
-    home, payments, review, customers, customer, cash, settings, setupDevice, signInButton, prefetch, leave, unlock,
+    decide, home, payments, review, customers, customer, cash, settings, setupDevice, signInButton, prefetch, leave, unlock,
     busy: () => confirming, // Face ID may cover the page for a moment; that is not leaving the app
     clear() { leave(); info = null; document.querySelectorAll('dialog.ap-dialog').forEach(d => d.close()); }
   };

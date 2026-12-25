@@ -636,6 +636,15 @@ def confirmed(request: Request, data: Signed) -> str | None:
     return _passkey_owner(proof.credential, _take_challenge(request, proof.challenge_id, _action_hash(request, data)))
 
 
+def start_decision(request: Request, data: Signed, phone: bool = False) -> str | None:
+    """Every approval begins here and ends with authorise(), on every Owner screen."""
+    _owner(request, phone)
+    with _store.db() as con:
+        require_ready(con)
+    request.state.pay_action = _action_hash(request, data)
+    return confirmed(request, data)
+
+
 def _passkey_owner(credential: dict, challenge: bytes | None) -> str:
     """Whose passkey answered this challenge, with Face ID, a fingerprint or a PIN really used."""
     refused = HTTPException(403, 'The passkey was not accepted or took too long. Try again.')
@@ -667,8 +676,8 @@ def _password_confirmed(proof: Confirm) -> str:
     with _store.db() as con:
         row = con.execute("SELECT salt,password FROM pay_reviewers WHERE email=? AND state='active'", (email,)).fetchone()
         has_passkey = con.execute('SELECT 1 FROM pay_passkeys WHERE email=?', (email,)).fetchone()
-    if has_passkey:
-        raise HTTPException(403, 'Use your passkey. The password stopped working when you added one.')
+    if has_passkey or os.getenv('RENDER') == 'true':  # the password exists for local practice without HTTPS
+        raise HTTPException(403, 'Use your passkey. A password cannot approve here.')
     if not (row and row[1] and email in reviewer_emails()
             and hmac.compare_digest(bytes(row[1]), _store._hash_password(proof.password, bytes(row[0])))):
         _store.rate_limit(failures, 5, 900)
@@ -1220,6 +1229,8 @@ def install(app, store) -> None:
                 raise
             except Exception:  # the library raises many types; none may reveal or allow anything
                 raise HTTPException(400, 'The passkey was not saved. Try again.') from None
+        elif os.getenv('RENDER') == 'true':
+            raise HTTPException(400, 'Use Face ID, a fingerprint or Windows Hello. A password cannot approve here.')
         elif len(data.password) < 12:
             raise HTTPException(400, 'Use at least 12 characters.')
         with store.db() as con:
@@ -1495,12 +1506,7 @@ def install(app, store) -> None:
         found = await run_in_threadpool(confirm_options, request, request.state.pay_action)
         return JSONResponse({'detail': 'Confirm it is you.', 'confirm': found}, 428, headers={'Cache-Control': 'no-store'})
 
-    def action_start(request: Request, data: Signed, phone: bool = False) -> str | None:
-        _owner(request, phone)
-        with store.db() as con:
-            require_ready(con)
-        request.state.pay_action = _action_hash(request, data)
-        return confirmed(request, data)
+    action_start = start_decision
 
     def under_review(con, order_id: int, now: int) -> dict:
         checkout = _checkout(con, order_id, now)
