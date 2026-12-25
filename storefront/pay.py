@@ -117,6 +117,11 @@ def enabled() -> bool:
     return os.getenv('AVARA_PAY_ENABLED', '').strip() == '1'
 
 
+def cash_enabled() -> bool:
+    """Cash the Owner records by hand. Its own switch: it never opens online payments, and they never open it."""
+    return os.getenv('AVARA_PAY_CASH', '').strip() == '1'
+
+
 def uploads_enabled() -> bool:
     return os.getenv('AVARA_PAY_UPLOADS', '1').strip() != '0'
 
@@ -741,10 +746,11 @@ class Cash(Signed):
     user_id: int = Field(gt=0)
     plan_id: str = Field(pattern=r'^[a-z_]{2,40}$')
     amount_paise: int = Field(gt=0, le=10_000_000)
-    installation_id: str = Field(default='', max_length=80)
+    installation_id: str = Field(min_length=1, max_length=80)
     account_type: str = Field(default='external', pattern=r'^(external|internal_founder|internal_test)$')
     cash_received: bool
     again: bool = False  # a second cash payment for the same plan on the same day
+    seen_version: str = Field(pattern=r'^(none|[0-9a-f]{20})$')  # the whole plan record the page showed; the passkey signs it too
     request_id: str = Field(pattern=r'^[A-Za-z0-9-]{16,64}$')
 
 
@@ -1333,7 +1339,7 @@ def install(app, store) -> None:
         site = passkey_site()
         return no_store({'revenue_paise': int(total), 'revenue_30d_paise': int(month), 'paying_customers': paying,
                          'active_paid': int(paid), 'active_other': int(other), 'waiting': waiting, 'items': items[:3],
-                         'failed_emails': failed, 'enabled': enabled(), 'plans': plans, 'server_time': now,
+                         'failed_emails': failed, 'enabled': enabled(), 'cash_enabled': cash_enabled(), 'plans': plans, 'server_time': now,
                          'practice': _local_dir() is not None, 'approvers': len(people),
                          'passkey_origin': site[1] if site and any(p['passkeys'] for p in people) else None})
 
@@ -1598,18 +1604,53 @@ def install(app, store) -> None:
         return no_store({'message': f"Approved. {granted['plan_name']} active until {when(granted['expires'])}.",
                          'receipt': number, 'plan': granted['plan_name'], 'expires': granted['expires']})
 
+    def check_computer(con, user_id: int, wanted: str, now: int) -> None:
+        computers = customer_computers(con, [user_id], now)[user_id]
+        if not computers:
+            raise HTTPException(409, 'This customer has not signed in to AVARA on a computer yet, so there is nothing to activate. '
+                                     'Ask them to sign in to AVARA first.')
+        if wanted not in {c['id'] for c in computers}:
+            raise HTTPException(409, "That computer is not on this customer's account any more. Choose again.")
+
+    def plan_now(con, inst_id: str, now: int) -> tuple[str, tuple | None]:
+        """(version of the complete plan record, the plan that runs on this computer or None). The version changes with the plan,
+        state, end, pause or any other update. The plan: id, state, end, paused at, plan id, updated, name."""
+        row = con.execute('SELECT e.id,e.state,e.expires_at,e.paused_at,e.plan_id,e.updated_at,p.name FROM entitlements e '
+                          'JOIN plans p ON p.id=e.plan_id WHERE e.installation_id=?', (inst_id,)).fetchone()
+        if not row:
+            return 'none', None
+        running = row[1] == 'paused' or row[1] == 'active' and row[2] > now
+        return store.entitlement_version(row[0], row[4], row[1], row[2], row[3], row[5]), row if running else None
+
+    @app.get('/api/owner/pay/cash/preview')
+    def cash_preview(request: Request, user_id: int = 0, plan_id: str = '', installation_id: str = ''):
+        """What recording this cash would do. Changes nothing."""
+        _owner(request, phone=True)
+        now = int(time.time())
+        with store.db() as con:
+            require_ready(con)
+            plan = store.plan_row(con, plan_id)
+            if not plan or plan['price_inr'] <= 0:
+                raise HTTPException(400, 'Choose one of the paid plans.')
+            check_computer(con, user_id, installation_id, now)
+            version, current = plan_now(con, installation_id, now)
+        return no_store({'plan': plan['name'], 'expires': store.paid_until(current, plan['term_days'], now)[0],
+                         'seen_version': version,
+                         'current': {'name': store.licensing.plan_label(current[6]), 'state': current[1], 'expires': current[2]} if current else None})
+
     @app.post('/api/owner/pay/cash')
     def cash(data: Cash, request: Request, background_tasks: BackgroundTasks):
         """Cash handed to the Owner: the order, plan, ledger entry and receipt are made together, or not at all."""
         email = action_start(request, data, phone=True)
-        if not enabled():
-            raise HTTPException(503, 'Payments are switched off, so nothing was recorded.')
+        if not cash_enabled():
+            raise HTTPException(503, 'Recording cash is switched off, so nothing was recorded.')
         if not data.cash_received:
             raise HTTPException(400, 'Confirm that you have received the cash.')
         actor, ip, once = f'reviewer:{email}', store.client_ip(request), f'pay:cash:{data.request_id}'
         with store.db() as con:
             require_ready(con)
             con.execute('BEGIN IMMEDIATE')
+            store.lock_computer(con, data.installation_id)  # everything checked below stays true until the last write
             now = int(time.time())
             done = con.execute('SELECT r.number FROM pay_receipts r JOIN owner_payment_events e ON e.id=r.payment_event_id '
                                'WHERE e.idempotency_key=?', (once,)).fetchone()
@@ -1623,13 +1664,8 @@ def install(app, store) -> None:
                 raise HTTPException(400, 'Choose one of the paid plans.')
             if data.amount_paise != plan['price_inr'] * 100:
                 raise HTTPException(409, f"{plan['name']} costs {rupees(plan['price_inr'] * 100)} now. Reload and try again.")
-            computers = customer_computers(con, [data.user_id], now)[data.user_id]
-            if not computers:
-                raise HTTPException(409, 'This customer has not signed in to AVARA on a computer yet, so there is nothing to activate. '
-                                         'Ask them to sign in to AVARA first.')
-            inst_id = data.installation_id or computers[0]['id']
-            if inst_id not in {c['id'] for c in computers}:
-                raise HTTPException(409, "That computer is not on this customer's account any more. Choose again.")
+            inst_id = data.installation_id
+            check_computer(con, data.user_id, inst_id, now)
             if con.execute('SELECT 1 FROM pay_checkouts x JOIN license_orders o ON o.id=x.order_id WHERE o.installation_id=? AND '
                            f"x.state IN ({','.join('?' * len(LOCKED_STATES))})", (inst_id, *LOCKED_STATES)).fetchone():
                 raise HTTPException(409, 'A UPI payment for this computer is waiting. Approve or reject it first.')
@@ -1639,6 +1675,9 @@ def install(app, store) -> None:
             if before and not data.again:
                 return no_store({'repeat': True, 'detail': f'Cash for {plan["name"]} was already recorded for this customer at '
                                  f'{when(before[1])} ({before[0]}). Continue only if they paid a second time.'}, 409)
+            if data.seen_version != plan_now(con, inst_id, now)[0]:  # changed, paused or approved another way in the meantime
+                return no_store({'stale': True, 'detail': 'The plan on this computer changed after this page showed it. Nothing was recorded. '
+                                 'Check the plan and the new end date, then confirm again.'}, 409)
             authorise(con, email)
             # The customer may have chosen cash for exactly this: then their own order is the one that gets paid.
             due = con.execute('SELECT c.order_id,c.reference FROM pay_checkouts c JOIN license_orders o ON o.id=c.order_id JOIN '

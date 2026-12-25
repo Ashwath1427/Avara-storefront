@@ -37,7 +37,7 @@ os.environ.update({
     'AVARA_STORE_DB': str(folder / 'preview.sqlite'), 'AVARA_PAY_LOCAL_DIR': str(folder / 'private'),
     'AVARA_STORE_ADMIN_KEY': owner_key, 'AVARA_OWNER_MOBILE_KEY': mobile_key, 'AVARA_OWNER_DATA_MODE': 'synthetic',
     'AVARA_TICKET_SIGNING_KEY': base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
-    'AVARA_STORE_SECURE_COOKIE': '0', 'AVARA_PAY_ENABLED': '1', 'AVARA_PAY_SECRET': secrets.token_urlsafe(40),
+    'AVARA_STORE_SECURE_COOKIE': '0', 'AVARA_PAY_ENABLED': '1', 'AVARA_PAY_CASH': '1', 'AVARA_PAY_SECRET': secrets.token_urlsafe(40),
     'AVARA_PAY_REVIEWERS': 'reviewer@example.test', 'AVARA_STORE_PUBLIC_URL': base, 'AVARA_PAY_PRINT_CODES': '1',
 })
 

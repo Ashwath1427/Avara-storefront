@@ -32,7 +32,7 @@
     let d = {}; try { d = await r.json(); } catch { /* not JSON */ }
     if (!r.ok) {
       const e = new Error(typeof d.detail === 'string' ? d.detail : r.status === 422 ? 'Check what you entered and try again.' : 'The server did not answer. Try again in a moment.');
-      Object.assign(e, {status: r.status, confirm: d.confirm, repeat: d.repeat});
+      Object.assign(e, {status: r.status, confirm: d.confirm, repeat: d.repeat, stale: d.stale});
       if (r.status === 401 && onExpired) onExpired();
       throw e;
     }
@@ -416,11 +416,22 @@
   function cash(root, go, from, back) {
     const asked = from && typeof from === 'object' ? from : {id: from}, customerId = asked.id;
     let chosen = null, plan = null, requestId = newId(), again = false;
-    const load = async () => { const d = await loadInfo(); return {plans: d.plans, enabled: d.enabled, customer: customerId ? await call('/api/owner/pay/customers/' + encodeURIComponent(customerId)) : null}; };
+    const load = async () => { const d = await loadInfo(); return {plans: d.plans, cash: d.cash_enabled, customer: customerId ? await call('/api/owner/pay/customers/' + encodeURIComponent(customerId)) : null}; };
     return show(root, load, (d, alive) => {
-      const out = notice(), who = el('div'), results = el('div', 'ap-list'), plans = el('fieldset', 'ap-plans'), got = tick('I have received the cash.'), testBox = el('div'), ready = info.passkey_origin && canPasskey(info.passkey_origin);
-      const changed = () => { requestId = newId(); again = false; out.textContent = ''; got.input.checked = false; }; // another sale, so another record
-      let test = testTick(null), computer = null;
+      const out = notice(), who = el('div'), results = el('div', 'ap-list'), plans = el('fieldset', 'ap-plans'), got = tick('I have received the cash.'), testBox = el('div'), dates = el('div'), ready = info.passkey_origin && canPasskey(info.passkey_origin);
+      const changed = () => { requestId = newId(); again = false; out.textContent = ''; got.input.checked = false; showDates(); }; // another sale, so another record
+      let test = testTick(null), computer = null, after = null, asking = 0;
+      const target = () => computer ? computer.value : chosen.computers.length ? chosen.computers[0].id : '';
+      const showDates = async () => { // what this payment changes, calculated by the server
+        const mine = ++asking; after = null; dates.replaceChildren();
+        if (!chosen || !plan || !chosen.computers.length) return;
+        try {
+          const found = await call('/api/owner/pay/cash/preview?' + new URLSearchParams({user_id: chosen.id, plan_id: plan.id, installation_id: target()}));
+          if (mine !== asking) return;
+          after = found;
+          dates.replaceChildren(box('ap-card ap-facts', fact('Plan on this computer now', after.current ? `${after.current.name}, ${after.current.state === 'paused' ? 'paused, ends' : 'until'} ${when(after.current.expires)}` : 'None'), fact('After this payment', `${after.plan} until ${when(after.expires)}`)));
+        } catch (e) { if (mine === asking) dates.replaceChildren(el('p', 'ap-warning', e.message)); }
+      };
       const pick = c => {
         chosen = c; changed(); computer = null; test = testTick(c.account_type); testBox.replaceChildren(test);
         const card = box('ap-card', box('ap-line', el('strong', '', c.name || c.email), button('Change', 'quiet', async () => { chosen = null; changed(); ask(); })), el('p', 'ap-muted', c.email), el('p', 'ap-muted', planLine(c)));
@@ -430,7 +441,7 @@
           if (c.computers.some(pc => pc.id === asked.computer)) computer.value = asked.computer;
           computer.onchange = changed; const label = el('label', 'ap-field'); label.append(el('span', '', 'Activate on'), computer); card.append(label);
         }
-        who.replaceChildren(card);
+        who.replaceChildren(card); showDates();
       };
       const find = finder('', data => { if (alive() && !chosen) results.replaceChildren(...(data.error ? [empty(data.error)] : !find.input.value.trim() ? [] : data.customers.length ? data.customers.slice(0, 6).map(c => customerRow(c, pick)) : [empty('No customer matches.')])); });
       find.firstChild.textContent = 'Select customer';
@@ -438,16 +449,19 @@
       plans.append(el('legend', '', 'Select subscription'));
       d.plans.forEach(p => { const row = tick('', 'radio', 'ap-plan'); row.classList.add('ap-plan'); row.lastChild.replaceChildren(el('strong', '', p.name), el('strong', 'ap-amount', money(p.price_inr * 100))); row.input.onchange = () => { plan = p; changed(); }; if (p.id === asked.plan) { plan = p; row.input.checked = true; } plans.append(row); });
       if (d.customer) pick(d.customer); else ask();
-      root.replaceChildren(...[heading('Record cash payment', back), practiceNote(), d.enabled ? null : el('p', 'ap-warning', 'Payments are switched off, so cash cannot be recorded yet.'), who, plans, got, testBox,
+      dates.setAttribute('aria-live', 'polite');
+      root.replaceChildren(...[heading('Record cash payment', back), practiceNote(), d.cash ? null : el('p', 'ap-warning', 'Recording cash is switched off (AVARA_PAY_CASH on Render).'), who, plans, dates, got, testBox,
         button(ready ? `Confirm with ${unlock} and activate` : 'Confirm and activate', 'primary', async () => {
           if (!chosen) throw new Error('Select the customer first.');
           if (!plan) throw new Error('Select the subscription they paid for.');
           if (!got.input.checked) throw new Error('Tick the box after you have received the cash.');
+          if (!after) throw new Error('The new end date is not shown yet. Try again in a moment.');
           try {
-            const answer = await decide('/api/owner/pay/cash', {user_id: chosen.id, plan_id: plan.id, amount_paise: plan.price_inr * 100, installation_id: computer ? computer.value : '', account_type: test.kind(), cash_received: true, again, request_id: requestId},
-              `Record ${money(plan.price_inr * 100)} in cash from ${chosen.name || chosen.email} and activate ${plan.name}.`);
+            const answer = await decide('/api/owner/pay/cash', {user_id: chosen.id, plan_id: plan.id, amount_paise: plan.price_inr * 100, installation_id: target(), account_type: test.kind(), cash_received: true, again, seen_version: after.seen_version, request_id: requestId},
+              `Record ${money(plan.price_inr * 100)} in cash from ${chosen.name || chosen.email} and give ${plan.name} until ${when(after.expires)}.`);
             success(root, answer.plan ? 'Cash payment recorded' : 'Already recorded', answer, () => back());
           } catch (e) {
+            if (e.stale) changed(); // shows the plan as it is now; it needs a new tick and a new passkey
             if (!e.repeat) throw e;
             const second = modal('Already recorded today', el('p', '', e.message)); // the next press is a deliberate second sale
             second.append(button('They paid a second time', '', async () => { again = true; second.close(); out.textContent = 'Press Confirm once more to record the second payment.'; }), button('Do not record again', 'primary', async () => second.close()));

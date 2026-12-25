@@ -112,7 +112,7 @@ class Shop:
             monkeypatch.delenv(name, raising=False)
         for name, value in {'AVARA_STORE_ADMIN_KEY': OWNER_KEY, 'AVARA_OWNER_MOBILE_KEY': MOBILE_KEY,
                             'AVARA_TICKET_SIGNING_KEY': base64.urlsafe_b64encode(b'k' * 32).decode(),
-                            'AVARA_CODE_PEPPER': 'synthetic-pepper', 'AVARA_PAY_ENABLED': '1',
+                            'AVARA_CODE_PEPPER': 'synthetic-pepper', 'AVARA_PAY_ENABLED': '1', 'AVARA_PAY_CASH': '1',
                             'AVARA_PAY_SECRET': 'synthetic-pay-secret-' + 'z' * 32,
                             'AVARA_PAY_REVIEWERS': f'{REVIEWER},{SECOND}', 'AVARA_PAY_LOCAL_DIR': str(self.files)}.items():
             monkeypatch.setenv(name, value)
@@ -1156,7 +1156,11 @@ def test_switched_off_means_no_orders_and_no_evidence_by_any_route(shop, value):
 
 
 def cash_body(user_id, request_id='cash-request-000001', **changes):
-    return {'user_id': user_id, 'plan_id': 'pro', 'amount_paise': 20000, 'cash_received': True, 'request_id': request_id, **changes}
+    """For the computer this customer used last, on a page that showed no plan."""
+    with server.db() as con:
+        pc = con.execute('SELECT id FROM app_installations WHERE user_id=? ORDER BY last_seen DESC LIMIT 1', (user_id,)).fetchone()
+    return {'user_id': user_id, 'plan_id': 'pro', 'amount_paise': 20000, 'cash_received': True, 'request_id': request_id,
+            'installation_id': pc[0] if pc else 'ins_none', 'seen_version': 'none', **changes}
 
 
 def take_cash(shop, body, web=None, confirm=SIGNED):
@@ -1197,7 +1201,7 @@ def test_cash_activates_once_with_a_cash_receipt_and_counts_as_revenue(shop):
     for page in (web.get('/pay/receipt/' + number), phone.get('/api/owner/pay/receipt/' + number)):
         assert page.status_code == 200 and '<td>Cash</td>' in page.text and 'Bank reference' not in page.text and 'TEST' not in page.text
     shop.monkeypatch.delenv('RENDER')
-    paid_twice = take_cash(shop, cash_body(web.user_id, 'cash-request-000003', again=True))  # they really did pay again
+    paid_twice = take_cash(shop, cash_body(web.user_id, 'cash-request-000003', again=True, seen_version=preview(shop, web.user_id).json()['seen_version']))  # they really did pay again
     assert paid_twice.status_code == 200 and abs(shop.plan()[0][2] - time.time() - 60 * 86400) < 120
     details = phone.get(f'/api/owner/pay/customers/{web.user_id}').json()
     assert [p['method'] for p in details['payments']] == ['cash', 'cash'] and details['plan']['paid']
@@ -1225,14 +1229,109 @@ def test_cash_respects_the_switch_computers_and_a_waiting_upi_payment(shop):
     missing = take_cash(shop, cash_body(nobody))
     assert missing.status_code == 409 and 'signed in' in missing.json()['detail']
     other = shop.customer(2)
-    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '0')
-    assert take_cash(shop, cash_body(other.user_id)).status_code == 503
-    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '1')
+    for value in ('', '0', 'true'):  # online payments are on here: they never open cash
+        shop.monkeypatch.setenv('AVARA_PAY_CASH', value)
+        assert take_cash(shop, cash_body(other.user_id)).status_code == 503
+        assert shop.owner.get('/api/owner/pay/home').json()['cash_enabled'] is False
+    shop.monkeypatch.setenv('AVARA_PAY_CASH', '1')
     unpaid = shop.order(2)  # a plan picked but not paid: cash replaces that order
     assert other.post(f'/api/pay/orders/{unpaid}/start').status_code == 200
     assert take_cash(shop, cash_body(other.user_id)).status_code == 200
     assert shop.rows('SELECT status FROM license_orders WHERE id=?', (unpaid,)) == [('superseded',)]
     assert other.get(f'/api/pay/orders/{unpaid}').json()['state'] == 'cancelled'
+
+
+def test_cash_can_be_recorded_while_online_payments_are_off(shop):
+    """25 December 2026: the live site refused real cash because online payments were off."""
+    web, key = shop.customer(), shop.add_passkey()
+    shop.monkeypatch.setenv('AVARA_PAY_ENABLED', '0')
+    shop.monkeypatch.setenv('RENDER', 'true')
+    body, url = cash_body(web.user_id), '/api/owner/pay/cash'
+    send = lambda sent, who=shop.owner: who.post(url, headers=shop.owner_headers, json=sent)  # noqa: E731
+    home = shop.owner.get('/api/owner/pay/home').json()
+    assert (home['enabled'], home['cash_enabled']) == (False, True)
+    assert send(body, shop.client()).status_code == 401 and web.post(url, json=body).status_code in (401, 403)
+    asked = send(body)
+    assert asked.status_code == 428 and send({**body, 'confirm': SIGNED}).status_code == 403  # a session or password is not enough
+    assert money_rows(shop) == [0, 0, 0, 0, 0]
+    proof = {'challenge_id': asked.json()['confirm']['challenge_id'], 'credential': key.get(asked.json()['confirm']['publicKey'])}
+    done = send({**body, 'confirm': proof})
+    assert done.status_code == 200, done.text
+    assert send({**body, 'confirm': proof}).status_code == 403  # the same passkey answer never works twice
+    assert money_rows(shop) == [1, 1, 1, 1, 1] and abs(shop.plan()[0][2] - time.time() - 30 * 86400) < 120
+    assert shop.rows('SELECT amount_paise,event_type,verification_status FROM owner_payment_events') == [(20000, 'receipt', 'verified')]
+    assert shop.owner.get('/api/owner/pay/home').json()['revenue_paise'] == 20000
+    me = web.get('/api/pay/me').json()  # the customer sees the receipt, but still cannot pay online
+    assert (me['available'], me['orders'][0]['receipt']) == (False, done.json()['receipt'])
+    assert web.get('/api/pay/merchant-qr').status_code == 404
+    waiting = shop.order()
+    assert web.post(f'/api/pay/orders/{waiting}/start').status_code == 404
+    assert web.post(f'/api/pay/orders/{waiting}/pay-by/cash').status_code == 404
+
+
+def preview(shop, user_id, plan_id='pro', **more):
+    return shop.owner.get('/api/owner/pay/cash/preview', params={
+        'user_id': user_id, 'plan_id': plan_id, 'installation_id': cash_body(user_id)['installation_id'], **more})
+
+
+def test_the_page_shows_the_plan_and_the_new_end_before_cash_is_recorded(shop):
+    web, other = shop.customer(), shop.customer(2)
+    assert shop.client().get('/api/owner/pay/cash/preview', params={'user_id': web.user_id, 'plan_id': 'pro'}).status_code == 401
+    first = preview(shop, web.user_id).json()
+    assert (first['current'], first['seen_version']) == (None, 'none') and abs(first['expires'] - time.time() - 30 * 86400) < 120
+    assert preview(shop, web.user_id, 'pro_trial').status_code == 400 and preview(shop, 9999).status_code == 409
+    assert preview(shop, web.user_id, installation_id='ins_somebody_else').status_code == 409
+    order_id = shop.order()
+    with server.db() as con:  # the older button on another device: approved, but without a receipt
+        server.grant_license_order(con, order_id, 'owner', 'manual', 'paid in cash')
+    before, rows = shop.plan(), money_rows(shop)
+    for flag in (False, True):  # the page still shows "no plan": this money may be recorded already
+        refused = take_cash(shop, cash_body(web.user_id, again=flag))
+        assert refused.status_code == 409 and refused.json()['stale'] and 'Nothing was recorded' in refused.json()['detail']
+    assert shop.plan() == before and money_rows(shop) == rows
+    shown = preview(shop, web.user_id).json()
+    assert shown['current']['state'] == 'active' and shown['current']['expires'] == before[0][2] and shown['expires'] == before[0][2] + 30 * 86400
+    done = take_cash(shop, cash_body(web.user_id, seen_version=shown['seen_version']))  # a real renewal
+    assert done.status_code == 200 and done.json()['expires'] == shown['expires'] == shop.plan()[0][2]
+    shop.run("UPDATE entitlements SET state='paused', paused_at=?", (int(time.time()) - 5 * 86400,))
+    paused = preview(shop, web.user_id).json()  # five days of pause are given back
+    assert paused['current']['state'] == 'paused' and abs(paused['expires'] - shown['expires'] - 35 * 86400) < 5
+    assert take_cash(shop, cash_body(other.user_id, 'cash-request-000008', seen_version=shown['seen_version'])).status_code == 409  # shown for somebody else
+    assert abs(take_cash(shop, cash_body(web.user_id, 'cash-request-000009', again=True, seen_version=paused['seen_version'])).json()['expires']
+               - paused['expires']) < 5
+
+
+def test_cancelling_the_passkey_changes_no_record(shop):
+    web, key = shop.customer(), shop.add_passkey()
+    with server.db() as con:
+        names = [r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='avara_store'" if server.DATABASE_URL
+                                          else "SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+    look = lambda: {n: sorted(map(str, shop.rows(f'SELECT * FROM {n}'))) for n in names if n not in ('pay_challenges', 'rate_limits')}  # noqa: E731
+    before, body = look(), cash_body(web.user_id)
+    assert len(before) > 20 and preview(shop, web.user_id).status_code == 200
+    assert take_cash(shop, body, confirm=None).status_code == 428  # the passkey window opens, and Cancel is pressed
+    assert look() == before
+    asked = take_cash(shop, body, confirm=None).json()['confirm']
+    old = {'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'])}
+    shop.run('UPDATE pay_challenges SET expires=1')
+    assert take_cash(shop, body, confirm=old).status_code == 403  # signed too late
+    assert look()['entitlements'] == before['entitlements'] and money_rows(shop) == [0, 0, 0, 0, 0]
+
+
+def test_two_devices_at_once_record_one_payment(shop):
+    """Different requests, both told to go on: only the one that still sees the shown plan wins."""
+    web = shop.customer()
+
+    def go(n):
+        client = shop.client()
+        client.cookies.update(shop.owner.cookies)
+        return client.post('/api/owner/pay/cash', headers=shop.owner_headers,
+                           json={**cash_body(web.user_id, f'cash-request-10000{n}', again=True), 'confirm': SIGNED})
+
+    with ThreadPoolExecutor(6) as pool:
+        answers = sorted(a.status_code for a in pool.map(go, range(6)))
+    assert answers == [200] + [409] * 5
+    assert money_rows(shop) == [1, 1, 1, 1, 1] and abs(shop.plan()[0][2] - time.time() - 30 * 86400) < 120
 
 
 def test_a_customer_can_choose_cash_and_only_the_owner_makes_it_paid(shop):

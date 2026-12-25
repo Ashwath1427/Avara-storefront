@@ -3258,6 +3258,21 @@ def _deliver_customer_email(user_id, to_email, kind, subject, body, ref):
         logger.warning('Email log write failed (%s)', type(exc).__name__)
 
 
+def lock_computer(con, inst_id: str) -> None:
+    """Nobody changes this computer, its owner or its plan until the transaction ends. BEGIN IMMEDIATE is enough on SQLite;
+    on PostgreSQL it only stops writers that ask for the same lock, and the older subscription screens do not."""
+    if not isinstance(con, sqlite3.Connection):
+        con.execute('SELECT 1 FROM app_installations WHERE id=? FOR UPDATE', (inst_id,)).fetchall()
+        con.execute('SELECT 1 FROM entitlements WHERE installation_id=? FOR UPDATE', (inst_id,)).fetchall()
+
+
+def paid_until(current, term_days: int, now: int) -> tuple[int, int]:
+    """(new end, seconds of pause given back) when a paid term is added. current: id, state, expires_at, paused_at, or None."""
+    extension = max(0, now - current[3]) if current and current[1] == 'paused' and current[3] else 0
+    base = max(now, current[2] + extension) if current and current[1] in ('active', 'paused') else now
+    return base + term_days * 86400, extension
+
+
 def grant_license_order(con, order_id: int, actor: str, method: str = 'manual', reference=None, now=None):
     """The single approval path: owner approval today, a payment provider later.
 
@@ -3294,12 +3309,9 @@ def grant_license_order(con, order_id: int, actor: str, method: str = 'manual', 
         "WHERE id=? AND status='pending'", (now, actor[:80], method[:40], reference, order_id),
     )
     current = con.execute('SELECT id, state, expires_at,paused_at FROM entitlements WHERE installation_id=?', (inst_id,)).fetchone()
-    base = max(now, current[2]) if current and current[1] == 'active' else now
+    expires, extension = paid_until(current, plan['term_days'], now)
     if current and current[1] == 'paused':
-        extension = max(0, now - current[3]) if current[3] else 0
-        base = max(now, current[2] + extension)
         _shift_referral_pause(con, current[0], current[3], extension)
-    expires = base + plan['term_days'] * 86400
     if current:
         _archive_entitlement(con, current[0], now, 'paid_order_approved')
         con.execute(
