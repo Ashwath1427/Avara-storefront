@@ -7530,28 +7530,28 @@ def record_new_account(con, user_id: int, ip=None) -> None:
 
 
 def _update_pending(con, version: str) -> list:
-    """(user_id, name, email) of customers still to get the email for this version: not yet sent, not deleted, and
-    not people who signed up on this version (they already have it)."""
-    done = {row[0].lower() for row in con.execute(
-        f"SELECT to_email FROM email_log WHERE kind='update_released' AND ref=? AND {GONE_OUT}", (f'version:{version}',))}
+    """(user_id, name, email) of customers still to get the email for this version: not yet sent (neither to this address nor to
+    this account under an earlier one), not deleted, and not people who signed up on this version (they already have it)."""
+    gone = con.execute(f"SELECT user_id, to_email FROM email_log WHERE kind='update_released' AND ref=? AND {GONE_OUT}", (f'version:{version}',)).fetchall()
+    accounts, addresses = {row[0] for row in gone}, {row[1].lower() for row in gone}
     customers = [tuple(row) for row in con.execute('SELECT id, name, email FROM users WHERE email NOT LIKE ? ORDER BY id',
                                                    ('%@' + DELETED_EMAIL_DOMAIN,))]
     joined_on_this_version = {str(row[0]) for row in con.execute(
         "SELECT target FROM audit_log WHERE action='account_created' AND detail=?",
         (json.dumps({'release': version}, sort_keys=True),))}
-    return [c for c in customers if c[2] and c[2].lower() not in done and f'user:{c[0]}' not in joined_on_this_version
+    return [c for c in customers if c[2] and c[0] not in accounts and c[2].lower() not in addresses and f'user:{c[0]}' not in joined_on_this_version
             and not email_unconfirmed(con, c[0])]
 
 
-def send_update_announcements(now=None, sleep=time.sleep, force=False, only_version: str | None = None) -> dict:
+def send_update_announcements(now=None, sleep=time.sleep, approver: str | None = None, only_version: str | None = None) -> dict:
     """Email every customer once about the current release. Safe to call any number of times.
     Automatic only when the owner page's "New version" switch is on (since 1.2.8 the app's own banner tells users), and
     then only for versions released after the switch went on; AVARA_UPDATE_EMAILS=off always wins. The owner sends it
-    by hand with force=True (owner page "Send update email now", packaging/update_email.py)."""
+    by hand from the owner page: then the switch does not count, but the approver must keep the right until the last email."""
     version = str(UNIVERSAL_RELEASE.get('version') or '')
     if only_version not in (None, version):
         return {'sent': 0, 'reason': 'another version than the approved one', 'version': version}
-    if not force:
+    if not approver:
         switch = switch_state('update_released')
         if master_emails_off() or not switch['on']:
             return {'sent': 0, 'reason': 'switched off'}
@@ -7578,7 +7578,13 @@ def send_update_announcements(now=None, sleep=time.sleep, force=False, only_vers
             today = con.execute(f"SELECT COUNT(*) FROM email_log WHERE kind='update_released' AND at>? AND {GONE_OUT}", (now - 86400,)).fetchone()[0]
             if today >= UPDATE_EMAIL_DAILY_LIMIT or pay.ready(con) and pay.recovery(con) or version != str(UNIVERSAL_RELEASE.get('version') or ''):
                 break
-            if not force and (master_emails_off() or not email_switches(con)['update_released']['on']):
+            if approver:
+                try:
+                    pay.authorise(con, approver)
+                except HTTPException as exc:  # signed out, or the device or the person was removed: whoever is left has to approve again
+                    logger.warning('Update emails for AVARA %s stopped after %s: %s', version, len(results), exc.detail)
+                    break
+            elif master_emails_off() or not email_switches(con)['update_released']['on']:
                 break  # switched off meanwhile
             if (user_id, email) not in {(c[0], c[2]) for c in _update_pending(con, version)}:
                 continue  # deleted, another address, not confirmed any more, or another run was first
@@ -7681,16 +7687,16 @@ def owner_update_email_send(data: UpdateEmailSend, request: Request):
     except BaseException:
         _update_send_lock.release()
         raise
-    threading.Thread(target=_send_update_now, args=(version,), name='avara-update-emails-now', daemon=True).start()
+    threading.Thread(target=_send_update_now, args=(version, reviewer), name='avara-update-emails-now', daemon=True).start()
     return {'ok': True, 'version': version}
 
 
 _update_send_lock = threading.Lock()
 
 
-def _send_update_now(version: str):
+def _send_update_now(version: str, reviewer: str):
     try:
-        send_update_announcements(force=True, only_version=version)
+        send_update_announcements(approver=reviewer, only_version=version)
     except Exception as exc:
         logger.warning('Update emails (sent by the owner) failed (%s)', type(exc).__name__)
     finally:

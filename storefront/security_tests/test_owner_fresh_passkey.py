@@ -11,7 +11,7 @@ import pytest
 from storefront import licensing, pay, server
 from storefront.security_tests.test_owner_boundaries import COMPETING, confirmed_first, open_recovery, while_it_commits
 from storefront.security_tests.test_owner_recovery import trusted  # noqa: F401
-from storefront.security_tests.test_pay import OWNER_KEY, PG_URL, SIGNED, shop, token_of  # noqa: F401
+from storefront.security_tests.test_pay import OWNER_KEY, PG_URL, REVIEWER, SIGNED, shop, token_of  # noqa: F401
 
 INST = licensing.installation_id(token_of(1))
 ACTIONS = [
@@ -121,7 +121,7 @@ def test_deleting_an_account_needs_the_passkey_and_the_typed_word(customer):
 
 def test_update_emails_go_out_only_after_a_passkey(customer):
     sent = []
-    customer.monkeypatch.setattr(server, '_send_update_now', lambda version: (sent.append(version), server._update_send_lock.release()))
+    customer.monkeypatch.setattr(server, '_send_update_now', lambda version, _approver: (sent.append(version), server._update_send_lock.release()))
     customer.monkeypatch.setattr(server, '_update_email_now', lambda: ('9.9.9', 'Subject', 'Body'))
     send = ('POST', '/api/owner/update-emails/send', {'version': '9.9.9', 'preview': server._update_email_confirm('9.9.9', 'Subject', 'Body')})
     for _ in range(2):  # the second question shows that a refused try does not leave the send locked
@@ -399,7 +399,39 @@ def updates(customer):
 
 
 def announce(**more):
-    return server.send_update_announcements(sleep=lambda _: None, force=True, **more)
+    return server.send_update_announcements(**{'sleep': lambda _: None, 'approver': pay.Reviewer(REVIEWER), **more})
+
+
+@pytest.mark.parametrize('what', COMPETING)
+def test_a_batch_ends_when_its_approver_loses_the_right(updates, what):
+    shop, sent, during = updates  # noqa: F811
+
+    def lost(_to):
+        with server.db() as con:
+            COMPETING[what][0](con)
+    during.append(lost)
+    done = announce(approver=confirmed_first(None, None, None, shop)())
+    assert (done['sent'], done['waiting'], len(sent)) == (1, 3, 1)
+
+
+def test_the_confirmed_send_carries_its_approver_into_the_batch(updates):
+    shop, sent, during = updates  # noqa: F811
+    during.append(lambda _to: shop.run('DELETE FROM pay_passkeys'))
+    send = ('POST', '/api/owner/update-emails/send', {'version': '9.9.9', 'preview': server._update_email_confirm(*server._update_email_now())})
+    assert ask(shop, send, confirm=shop.proof(ask(shop, send))).status_code == 200
+    assert server._update_send_lock.acquire(timeout=20)                                          # the batch has ended
+    server._update_send_lock.release()
+    assert len(sent) == 1
+
+
+def test_an_account_gets_one_update_email_even_after_its_address_changed(updates):
+    shop, sent, _during = updates  # noqa: F811
+    assert announce()['sent'] == 4
+    shop.run("UPDATE users SET email='moved@example.test' WHERE email='update0@example.test'")
+    shop.run("DELETE FROM users WHERE email='update1@example.test'")
+    shop.run('INSERT INTO users(name,email,salt,password) VALUES (?,?,?,?)', ('Synthetic', 'UPDATE1@example.test', b'x', b'x'))   # a new account, the same mailbox
+    done = announce()
+    assert (done['sent'], done['waiting'], len(sent)) == (0, 0, 4)
 
 
 def test_update_emails_stop_for_a_recovery_and_for_another_version(updates):
