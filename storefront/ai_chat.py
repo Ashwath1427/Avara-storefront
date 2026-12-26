@@ -51,9 +51,27 @@ def too_big(job: dict) -> bool:
     return (job.get('no_backup') or not keys()['gemini']) and groq_room(job) < 500
 
 
+def gemini_key(switch: str, key: str) -> str:
+    """Google's Gemini is used only while its own switch is exactly 1. A saved key alone changes nothing."""
+    return os.environ.get(key, '').strip() if os.environ.get(switch, '').strip() == '1' else ''
+
+
 def keys() -> dict:
     return {'groq': os.environ.get('AVARA_GROQ_KEY', '').strip(),
-            'gemini': os.environ.get('AVARA_GEMINI_KEY', '').strip()}
+            'gemini': gemini_key('AVARA_AI_GEMINI', 'AVARA_GEMINI_KEY')}
+
+
+def backup_sentence() -> str:
+    """For the privacy page: what is true right now."""
+    if not keys()['gemini']:
+        return "AVARA AI does not send your requests to Google's Gemini."
+    return ("<strong>When Groq is busy, your question may be sent to Google's Gemini, and Google may use it to improve its products.</strong> "
+            'That includes any screen text or picture sent with the question, and people at Google may read it. Requests made after AVARA has '
+            'read your Gmail, Calendar or Drive are not sent to Gemini.')
+
+
+def google_data_sentence() -> str:
+    return 'which uses only Groq' + (' for these requests, never its Gemini backup' if keys()['gemini'] else '')
 
 
 def free_daily() -> int:

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from storefront import pay
+from storefront import pay, server
 from storefront.owner_recovery_codes import make
 from storefront.security_tests.test_cash_state import seen, with_plan
 from storefront.security_tests.test_pay import APPROVAL, OWNER_KEY, PASSWORD, REVIEWER, SECOND, SIGNED, Passkey, shop, waiting_orders  # noqa: F401
@@ -352,3 +352,97 @@ def test_written_codes_are_long_random_and_only_hashes_are_configured():
     assert value.split(',') == [pay.recovery_hash(c) for c in codes] and not any(c[:5] in value for c in codes)
     assert pay.recovery_hash(codes[0].lower().replace('-', ' ')) == value.split(',')[0]
     assert hashlib.sha256(codes[0].encode()).hexdigest() not in value
+
+
+# ------------------------------------------------------------------ corrections after the third audit
+
+def supervise(shop, written):  # noqa: F811
+    """The hosting account's holder agrees to the open recovery, a day after it started."""
+    with server.db() as con:
+        number = pay.recovery(con)['request']
+    shop.monkeypatch.setenv('AVARA_OWNER_RECOVERY_SUPERVISOR', pay.supervisor_hash(number, written))
+    later(shop, pay.RECOVERY_WAIT + 60)
+    sign_in_again(shop)
+
+
+def test_supervised_recovery_ends_for_somebody_taken_off_the_allow_list(trusted):
+    assert post(trusted, 'recovery/start', email=REVIEWER, recovery_code=CODES[0]).status_code == 200
+    supervise(trusted, CODES[0])
+    trusted.monkeypatch.setenv('AVARA_PAY_REVIEWERS', SECOND)
+    assert finish(trusted, CODES[0])[0].status_code == 403
+    assert trusted.rows(KEYS) == [(Passkey.b64(trusted.computer.id),)]                                # nothing was removed
+
+
+def test_supervised_recovery_makes_a_person_without_an_entry_an_approver(trusted):
+    """Every passkey belongs to somebody off the allow list, and the next person never asked for an emailed code."""
+    new = 'reviewer.new@example.test'
+    trusted.monkeypatch.setenv('AVARA_PAY_REVIEWERS', new)
+    assert post(trusted, 'recovery/start', email=new, recovery_code=CODES[1]).status_code == 200
+    supervise(trusted, CODES[1])
+    assert trusted.rows('SELECT 1 FROM pay_reviewers WHERE email=?', (new,)) == []
+    done, key = finish(trusted, CODES[1], email=new)
+    assert done.status_code == 200, done.text
+    with server.db() as con:
+        assert [p['email'] for p in pay.approvers(con) if p['passkeys']] == [new]
+    assert signs_in(trusted, key) == 200
+
+
+@pytest.mark.parametrize('step', ['recovery/start', 'setup/code', 'setup/finish'])
+def test_a_sign_in_that_ends_on_the_way_starts_and_saves_nothing(shop, step):  # noqa: F811
+    """The page was signed in when the request arrived; the sign-in is gone when the lock is taken."""
+    shop.monkeypatch.setenv('AVARA_OWNER_RECOVERY_HASHES', HASHES)
+    shop.monkeypatch.setenv('AVARA_STORE_PUBLIC_URL', 'https://testserver')
+    body = {'email': REVIEWER}
+    if step == 'recovery/start':
+        shop.add_passkey()
+        body['recovery_code'] = CODES[2]
+    if step == 'setup/finish':
+        assert post(shop, 'setup/code', email=REVIEWER).status_code == 200
+        code, key = shop.emailed_code(), Passkey()
+        start = post(shop, 'setup/start', email=REVIEWER, code=code).json()
+        body.update(code=code, challenge_id=start['challenge_id'], credential=key.create(start['publicKey']))
+    before, real = shop.rows(KEYS), pay._signed_in_owner
+
+    def then_signed_out(*args, **kwargs):
+        actor = real(*args, **kwargs)
+        shop.run('DELETE FROM owner_sessions')
+        return actor
+    shop.monkeypatch.setattr(pay, '_signed_in_owner', then_signed_out)
+    # action_start() reads the sign-in as well: only the check under the lock is under test here
+    shop.monkeypatch.setattr(pay, 'confirmed', lambda *_: None)
+    shop.monkeypatch.setattr(pay, '_owner', lambda *_args, **_kwargs: 'owner:test')
+    assert post(shop, step, **body).status_code == 401
+    assert shop.rows(KEYS) == before and shop.rows("SELECT 1 FROM pay_challenges WHERE id='recovery'") == []
+
+
+@pytest.mark.parametrize('meanwhile', ['dispute', 'removed', 'recovery', 'signed out'])
+def test_cleanup_stops_at_whatever_happened_after_it_was_confirmed(trusted, meanwhile):
+    """Two pictures are due. Something happens while the first is being deleted: the second stays."""
+    for n in (1, 2):
+        trusted.submitted(n, utr=f'41234567890{n}')
+    trusted.run("UPDATE pay_evidence SET state='approved', delete_after=1")
+    path, db, stored, waiting = 'cleanup?apply=true', server.db, pay.storage, []
+    proof = trusted.proof(post(trusted, path))
+    event = {'dispute': 'UPDATE pay_evidence SET disputed=1 WHERE deleted_at IS NULL', 'removed': 'DELETE FROM pay_passkeys',
+             'signed out': 'DELETE FROM owner_sessions',
+             'recovery': "INSERT INTO pay_challenges(id,session_hash,action_hash,challenge,expires) VALUES ('recovery','x','recovery',"
+                         f"""'{json.dumps({'email': REVIEWER, 'started': 1})}',{int(time.time()) + 999})"""}[meanwhile]
+
+    def deletes(method, *args):
+        if method == 'DELETE' and not inside:
+            waiting.append(event)
+        return stored(method, *args)
+
+    def next_transaction():                                                                          # the lock of the first picture is free again
+        if waiting and not inside:
+            inside.append(1)
+            trusted.run(waiting.pop())
+        return db()
+    inside = []
+    trusted.monkeypatch.setattr(pay, 'storage', deletes)
+    trusted.monkeypatch.setattr(server, 'db', next_transaction)
+    answer = post(trusted, path, confirm=proof)
+    trusted.monkeypatch.setattr(server, 'db', db)
+    assert answer.status_code == {'dispute': 200, 'removed': 403, 'recovery': 409, 'signed out': 401}[meanwhile], answer.text
+    assert len(trusted.rows('SELECT 1 FROM pay_evidence WHERE deleted_at IS NULL')) == 1
+    assert len(trusted.rows("SELECT 1 FROM audit_log WHERE action='pay_screenshot_deleted'")) == 1    # what was deleted is on record even so

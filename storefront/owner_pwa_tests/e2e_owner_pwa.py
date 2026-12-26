@@ -60,6 +60,8 @@ def passkey(page):
 
 def set_up(page, opener, trusted=None):
     """trusted: a page on a device that is already set up. It must let every later device in."""
+    codes = lambda: log().count('Setup code: ')  # noqa: E731
+    seen = codes()
     if trusted:
         trusted.get_by_role('button', name='Add another device').click()
         box = trusted.get_by_role('dialog', name='Add another device')
@@ -73,8 +75,13 @@ def set_up(page, opener, trusted=None):
         check('a new device cannot ask for its own code', page.get_by_role('button', name='Email me a code').count() == 0)
     else:
         page.get_by_role('button', name='Email me a code').click()
-    page.get_by_label('Code from the email').wait_for()
-    page.get_by_label('Code from the email').fill(re.findall(r'Setup code: (\w+)', log())[-1])
+    field = page.get_by_label('Code from the email')
+    field.wait_for()
+    for _ in range(100):  # the email leaves in the background
+        if codes() > seen:
+            break
+        page.wait_for_timeout(100)
+    field.fill(re.findall(r'Setup code: (\w+)', log())[-1])
     page.get_by_role('button', name='Continue', exact=True).click()
     page.get_by_role('button', name=re.compile('^Turn on')).click()
     page.locator('dialog .ap-good', has_text='can now approve').wait_for()

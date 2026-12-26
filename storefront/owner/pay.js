@@ -22,11 +22,11 @@
     path.setAttribute('d', ICONS[name]); svg.append(path); return svg;
   }
 
-  async function call(path, body) {
+  async function call(path, body, method = body === undefined ? 'GET' : 'POST') {
     const headers = {Accept: 'application/json'};
     if (body !== undefined) Object.assign(headers, {'Content-Type': 'application/json', 'X-CSRF-Token': csrf});
     let r;
-    try { r = await fetch(path, {method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', headers, body: body === undefined ? undefined : JSON.stringify(body)}); }
+    try { r = await fetch(path, {method, credentials: 'same-origin', cache: 'no-store', headers, body: body === undefined ? undefined : JSON.stringify(body)}); }
     catch { throw new Error('No connection. Check your internet and try again.'); }
     if (r.ok && r.headers.get('content-type')?.startsWith('text/html')) return r.text();
     let d = {}; try { d = await r.json(); } catch { /* not JSON */ }
@@ -147,13 +147,13 @@
   }
 
   /* Sends a decision. The server checks it first, then asks who is confirming: the same request goes again with the proof. */
-  async function decide(path, body, what) {
+  async function decide(path, body, what, method) {
     let need;
-    try { return await call(path, body); } catch (e) { if (e.status !== 428) throw e; need = e.confirm; }
+    try { return await call(path, body, method); } catch (e) { if (e.status !== 428) throw e; need = e.confirm; }
     if (!need.people.length) { setupDevice().catch(() => {}); throw new Error('Set up this device first, then try again.'); }
     const passkey = need.publicKey && canPasskey(need.origin), typed = need.people.filter(p => !p.passkeys);
     if (!passkey && !typed.length) throw new Error(need.origin && need.origin !== location.origin ? `Open ${need.origin} to confirm with your passkey.` : 'This browser cannot use your passkey.');
-    const prove = async options => call(path, {...body, confirm: {challenge_id: need.challenge_id, credential: await askPasskey(options)}});
+    const prove = async options => call(path, {...body, confirm: {challenge_id: need.challenge_id, credential: await askPasskey(options)}}, method);
     if (passkey && !typed.length) { // straight to Face ID; some browsers insist on a fresh tap, then the box below appears
       const options = need.publicKey; need.publicKey = null;
       try { return await prove(options); } catch (e) { if (!e.cancelled) throw e; }
@@ -165,7 +165,7 @@
       const send = async run => { finished = await run(); dialog.close(); };
       if (passkey) form.append(button('Use ' + unlock, 'primary', () => send(async () => {
         if (!need.publicKey) { // a challenge works once, so another try needs a new one
-          try { return await call(path, body); } catch (e) { if (e.status !== 428) throw e; need = e.confirm; }
+          try { return await call(path, body, method); } catch (e) { if (e.status !== 428) throw e; need = e.confirm; }
         }
         const options = need.publicKey; need.publicKey = null;
         return prove(options);
@@ -174,7 +174,7 @@
         let who = {value: typed[0].email};
         if (typed.length > 1) { who = el('select'); typed.forEach(p => { const o = el('option', '', p.email); o.value = p.email; who.append(o); }); who.setAttribute('aria-label', 'You are'); form.append(box('ap-field', who)); }
         const password = field('Approval password', {type: 'password', autocomplete: 'current-password'});
-        const go = button('Confirm', passkey ? '' : 'primary', () => send(() => call(path, {...body, confirm: {email: who.value, password: password.input.value}})), note);
+        const go = button('Confirm', passkey ? '' : 'primary', () => send(() => call(path, {...body, confirm: {email: who.value, password: password.input.value}}, method)), note);
         form.addEventListener('submit', e => { e.preventDefault(); if (!go.disabled) go.click(); });
         form.append(password, go); if (!passkey) password.input.focus();
       }

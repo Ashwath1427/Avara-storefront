@@ -403,7 +403,7 @@ async function api(path, method = 'GET', body) {
   const response = await fetch(path, {method, cache: 'no-store', credentials: 'same-origin', headers, body: body ? JSON.stringify(body) : undefined});
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) { showLogin(); }
-  if (response.status === 428) return AvaraPay.decide(path, body || {}, 'This gives access to a paid plan, so it needs your passkey.');
+  if (response.status === 428) return AvaraPay.decide(path, body || {}, 'This changes plans, money, accounts or what customers receive, so it needs your passkey.', method);
   if (!response.ok) { const error = new Error(typeof data.detail === 'string' ? data.detail : (data.detail?.message || 'Request failed.')); error.detail = data.detail; error.status = response.status; throw error; }
   return data;
 }
@@ -698,7 +698,7 @@ $('delete-cancel').onclick = () => $('delete-dialog').close();
 $('delete-go').onclick = async () => {
   $('delete-go').disabled = true;
   try {
-    const result = await api('/api/owner/accounts/delete', 'POST', {ids: deleteIds, confirm: $('delete-typed').value.trim(), paid_confirmed: $('delete-paid').checked});
+    const result = await api('/api/owner/accounts/delete', 'POST', {ids: deleteIds, typed: $('delete-typed').value.trim(), paid_confirmed: $('delete-paid').checked});
     $('delete-dialog').close();
     deleteIds.forEach(id => selectedAccounts.delete(id));
     const parts = [];
@@ -846,7 +846,7 @@ async function loadAi() {
     const result = await api('/api/owner/ai');
     $('ai-state').textContent = 'AVARA AI is ' + (result.enabled ? 'ON' : 'OFF (set AVARA_AI_ENABLED=1 on Render)')
       + (result.beta_only ? ' (beta list only)' : ' (everyone with a plan)')
-      + ' · Groq key ' + (result.keys.groq ? 'set' : 'MISSING') + ' · Gemini backup ' + (result.keys.gemini ? 'on' : 'off')
+      + ' · Groq key ' + (result.keys.groq ? 'set' : 'MISSING') + ' · Gemini backup ' + (result.keys.gemini ? 'ON' : 'off' + (result.gemini_saved ? ' (a key is saved; it needs AVARA_AI_GEMINI=1)' : ''))
       + (result.ready ? '' : ' · database tables not added yet')
       + ' · this week: ' + result.messages + ' messages, ' + result.calls + ' model calls · limits: free week '
       + result.limits.free_week + ', Plus ' + result.limits.basic + ', Pro ' + result.limits.pro;
@@ -883,7 +883,7 @@ async function loadCalls() {
     const r = await api('/api/owner/calls');
     const set = ok => ok ? 'set' : 'MISSING';
     $('calls-state').textContent = 'Calls are ' + (r.enabled ? 'ON' : 'OFF') + ' · switch ' + (r.switch ? 'on' : 'off (AVARA_CALLS_ENABLED=1)')
-      + ' · calls Groq key ' + set(r.groq) + ' · Gemini backup ' + (r.gemini ? 'on' : 'off') + ' · push keys ' + set(r.push)
+      + ' · calls Groq key ' + set(r.groq) + ' · Gemini backup ' + (r.gemini ? 'ON' : 'off' + (r.gemini_saved ? ' (a key is saved; it needs AVARA_CALLS_GEMINI=1)' : '')) + ' · push keys ' + set(r.push)
       + ' · Android app ' + (r.android ? 'on' : 'off (AVARA_FCM_SERVICE_ACCOUNT)') + ' · scheduler secret ' + set(r.scheduler) + (r.ready ? '' : ' · database tables not added yet')
       + ' · ' + r.phones + ' phones connected, ' + r.waiting + ' calls waiting · a month: free week ' + r.limits.free_week
       + ', Plus ' + r.limits.basic + ', Pro ' + r.limits.pro;
@@ -993,7 +993,7 @@ $('email-form').addEventListener('submit', async event => {
   event.preventDefault();
   $('email-send').disabled = true;
   try {
-    const target = emailTarget || {email: $('email-address').value.trim(), name: $('email-name').value.trim() || null};
+    const target = emailTarget ? {...emailTarget, email: $('email-address').value} : {email: $('email-address').value.trim(), name: $('email-name').value.trim() || null};
     const result = await api('/api/owner/email', 'POST', {...target, subject: $('email-subject').value, message: $('email-message').value});
     $('email-dialog').close();
     notice(result.message);
@@ -1141,7 +1141,7 @@ $('send-open').onclick = async () => {
   if (!ok) return;
   $('send-open').disabled = true;
   try {
-    await api('/api/owner/update-emails/send', 'POST', {version: p.version, confirm: p.confirm});
+    await api('/api/owner/update-emails/send', 'POST', {version: p.version, preview: p.confirm});
     notice('Sending the update email to ' + people(p.would_send) + '. The Email log shows it as it goes.');
   } catch (error) { notice(error.message); }
   setTimeout(() => loadSend().catch(() => {}), 2500);

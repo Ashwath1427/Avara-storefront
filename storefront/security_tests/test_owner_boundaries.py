@@ -202,7 +202,7 @@ def test_a_payment_decision_waits_and_then_checks_again(trusted, n, what):  # no
 
 
 def owner_changes(shop):  # noqa: F811
-    """Every route that can give, move, change or take away paid access, an account or a commission without a passkey."""
+    """Every route that can give, move, change or take away paid access, an account or a commission."""
     orders, _state = waiting_orders(shop)
     with_plan(shop, n=2)
     ent = shop.rows('SELECT id FROM entitlements ORDER BY id DESC LIMIT 1')[0][0]
@@ -214,7 +214,7 @@ def owner_changes(shop):  # noqa: F811
             ('POST', f'/api/admin/order/{web}/delete', {}), ('POST', f'/api/admin/order/{active}/restore', {}),
             ('POST', '/api/owner/accounts/link-plan', {'entitlement_id': ent}),
             ('POST', f'/api/owner/license-orders/{app}/reject', {'reason': 'Synthetic'}), ('POST', f'/api/owner/license-orders/{app}/hold', {'reason': 'Synthetic'}),
-            ('POST', '/api/owner/accounts/delete', {'ids': [user], 'confirm': 'DELETE'}), ('POST', '/api/owner/free-computers/release', {'user_id': user, 'reason': 'Synthetic'}),
+            ('POST', '/api/owner/accounts/delete', {'ids': [user], 'typed': 'DELETE'}), ('POST', '/api/owner/free-computers/release', {'user_id': user, 'reason': 'Synthetic'}),
             ('POST', '/api/owner/reward-lock/reset', {}), ('POST', '/api/owner/archives', {'source_type': 'app_order', 'record_id': str(app), 'reason': 'Synthetic'}),
             ('POST', '/api/owner/archives/none/restore', {}), ('POST', '/api/owner/ai/list', {'list': 'unlimited', 'email': 'customer1@example.test', 'add': True}),
             ('POST', '/api/owner/ai/computer', {'installation_id': 'ins_' + 'a' * 24, 'add': True}),
@@ -226,8 +226,9 @@ def test_no_owner_change_slips_in_beside_a_starting_recovery(trusted):  # noqa: 
     changes, checked = owner_changes(trusted), 0
     trusted.run('DELETE FROM pay_challenges')
     before = everything(trusted)
+    trusted.monkeypatch.setattr(pay, 'confirmed', confirmed_first(None, None, None, trusted))        # the passkey came first; the step under the lock is left
     for method, path, body in changes:
-        answer = while_it_commits(open_recovery, lambda: trusted.owner.request(method, path, headers=trusted.owner_headers, json=body))
+        answer = while_it_commits(open_recovery, lambda: trusted.owner.request(method, path, headers=trusted.owner_headers, json={**body, 'confirm': SIGNED}))
         assert everything(trusted) == before, path
         if answer.status_code == 503 and 'recovery' not in answer.text:                              # a table this small test database does not have
             continue

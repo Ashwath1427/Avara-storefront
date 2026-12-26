@@ -761,8 +761,8 @@ def test_old_buttons_and_plan_changes_are_refused_while_under_review(shop):
     _web, order_id = shop.submitted()
     old = shop.owner.post('/api/owner/license-orders/approve', headers=shop.owner_headers, json={'order_id': order_id, 'confirm': SIGNED})
     assert old.status_code == 409 and 'AVARA Pay' in old.json()['detail'], old.text
-    rejected = shop.owner.post(f'/api/owner/license-orders/{order_id}/reject', headers=shop.owner_headers, json={'reason': 'synthetic'})
-    assert rejected.status_code == 409, rejected.text
+    rejected = shop.owner.post(f'/api/owner/license-orders/{order_id}/reject', headers=shop.owner_headers, json={'reason': 'synthetic', 'confirm': SIGNED})
+    assert rejected.status_code == 409 and 'AVARA Pay' in rejected.json()['detail'], rejected.text
     assert shop.choose_plan(plan='basic').status_code == 409
     assert shop.choose_plan(plan='pro').status_code == 200  # the same plan keeps the same order
     assert shop.plan() == []
@@ -1527,7 +1527,7 @@ def test_financial_records_cannot_be_deleted(shop):
 
 def test_deleting_an_account_keeps_the_money_records(shop):
     web, order_id = shop.submitted()
-    body = {'ids': [web.user_id], 'confirm': 'DELETE', 'paid_confirmed': True}
+    body = {'ids': [web.user_id], 'typed': 'DELETE', 'paid_confirmed': True, 'confirm': SIGNED}
     refused = shop.owner.post('/api/owner/accounts/delete', headers=shop.owner_headers, json=body)
     assert refused.status_code == 409, refused.text
     assert shop.approve(order_id).status_code == 200

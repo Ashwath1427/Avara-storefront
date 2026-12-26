@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from storefront import licensing, server
-from storefront.security_tests.test_pay import MOBILE_KEY, shop, token_of  # noqa: F401  (shop is the fixture)
+from storefront.security_tests.test_pay import MOBILE_KEY, SIGNED, shop, token_of  # noqa: F401  (shop is the fixture)
 
 DAY = 86400
 
@@ -41,7 +41,7 @@ def preview(shop, entitlement_id, plan):
 
 
 def post(shop, entitlement_id, **body):
-    return shop.owner.post(f'/api/owner/entitlements/{entitlement_id}', headers=shop.owner_headers, json=body)
+    return shop.owner.post(f'/api/owner/entitlements/{entitlement_id}', headers=shop.owner_headers, json={'confirm': SIGNED, **body})
 
 
 def ledger(shop):

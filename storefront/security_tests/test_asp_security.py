@@ -8,7 +8,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from storefront import asp_security, server
+from storefront import asp_security, pay, server
 
 
 @pytest.fixture
@@ -60,8 +60,12 @@ def test_partner_isolation_and_owner_boundaries(isolated, monkeypatch):
     assert owner.get('/api/owner/asp/dashboard?partner_id=bravo').json()['referrals'][0]['id'] == bid
     assert a.get('/api/owner/asp/dashboard?partner_id=bravo').status_code == 401
     csrf = owner.get('/api/owner/session').json()['csrf']
-    assert owner.patch(f'/api/owner/asp/referrals/{bid}', headers={'X-CSRF-Token': csrf},
-                       json={'status': 'joined'}).status_code == 200
+    mark = lambda: owner.patch(f'/api/owner/asp/referrals/{bid}', headers={'X-CSRF-Token': csrf}, json={'status': 'joined'}).status_code  # noqa: E731
+    assert mark() in (428, 503) and b.get('/api/asp/dashboard').json()['joined'] == 0   # the sign-in alone is not enough
+    # only for what the change does; the passkey itself is tested in test_owner_fresh_passkey.py
+    monkeypatch.setattr(pay, 'owner_change', lambda *_: (None, 'owner:synthetic'))
+    monkeypatch.setattr(pay, 'begin_change', lambda *_: None)
+    assert mark() == 200
     assert a.get('/api/asp/dashboard').json()['joined'] == 0
     assert b.get('/api/asp/dashboard').json()['joined'] == 1
 

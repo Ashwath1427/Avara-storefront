@@ -394,25 +394,37 @@ def send_outbox(limit: int = 20) -> int:
 
 # ------------------------------------------------------------------ retention
 
-def cleanup(apply: bool, now: int | None = None) -> dict:
-    """Delete screenshots past their date (never disputed ones) and uploads that were never finished."""
+CLEANUP_DUE = ("SELECT id,object_path,state FROM pay_evidence WHERE deleted_at IS NULL AND disputed=0 AND "
+               "((delete_after IS NOT NULL AND delete_after<=?) OR (state IN ('uploading','replaced') AND submitted_at<=?))")
+
+
+def cleanup(apply: bool, now: int | None = None, reviewer: str | None = None) -> dict:
+    """Delete screenshots past their date (never disputed ones) and uploads that were never finished.
+    A person who asked for it must still be allowed to at every single deletion."""
     now = int(now or time.time())
     with _store.db() as con:
         if not ready(con):
             return {'expired_screenshots': 0, 'unfinished_uploads': 0}
-        due = con.execute("SELECT id,object_path,state FROM pay_evidence WHERE deleted_at IS NULL AND disputed=0 AND "
-                          "((delete_after IS NOT NULL AND delete_after<=?) OR (state IN ('uploading','replaced') AND submitted_at<=?))",
-                          (now, now - ORPHAN_SECONDS)).fetchall()
-    result = {'expired_screenshots': sum(r[2] in ('approved', 'rejected') for r in due),
-              'unfinished_uploads': sum(r[2] not in ('approved', 'rejected') for r in due)}
-    if apply:
-        for evidence_id, path, _state in due:
-            try:
-                storage('DELETE', path)
-            except HTTPException:
-                continue  # tried again tomorrow
+        due = con.execute(CLEANUP_DUE, (now, now - ORPHAN_SECONDS)).fetchall()
+    result = {'expired_screenshots': 0, 'unfinished_uploads': 0}
+    for evidence_id, path, state in due:
+        if apply:
+            # Under the lock, so a dispute, a recovery or a removed passkey that came first still saves the picture.
+            # shortcut: the lock is held for one storage call, at most 20 seconds; claim rows in a column of their own if hundreds are ever due.
             with _store.db() as con:
+                con.execute('BEGIN IMMEDIATE')
+                if reviewer:
+                    authorise(con, reviewer)
+                if not con.execute(CLEANUP_DUE + ' AND id=?', (now, now - ORPHAN_SECONDS, evidence_id)).fetchone():
+                    continue
+                try:
+                    storage('DELETE', path)
+                except HTTPException:
+                    continue  # tried again tomorrow
                 con.execute('UPDATE pay_evidence SET deleted_at=? WHERE id=?', (now, evidence_id))
+                if reviewer:
+                    _store.audit(con, f'reviewer:{reviewer}', 'pay_screenshot_deleted', f'evidence:{evidence_id}', None, None)
+        result['expired_screenshots' if state in ('approved', 'rejected') else 'unfinished_uploads'] += 1
     return result
 
 
@@ -677,10 +689,17 @@ def paused_by_recovery(con) -> None:
         raise HTTPException(409, PAUSED)
 
 
-def begin_change(con) -> None:
-    """How every Owner change to plans, orders, accounts or commissions begins: under the lock that a recovery and an approval also take."""
+def owner_change(request: Request, data: Signed | None = None) -> tuple[str | None, str]:
+    """How every Owner change to plans, orders, accounts, commissions or what customers receive starts: who confirmed it, and the name for
+    the audit log. A stolen Owner sign-in or key alone gets only as far as the question for a passkey."""
+    reviewer = start_decision(request, data or Signed())
+    return reviewer, f'reviewer:{reviewer}'
+
+
+def begin_change(con, reviewer: str | None) -> None:
+    """The second half of owner_change(): under the lock that a recovery and an approval also take, and before anything is read or written."""
     con.execute('BEGIN IMMEDIATE')
-    paused_by_recovery(con)
+    authorise(con, reviewer)
 
 
 def pause_owner_changes(request) -> None:
@@ -824,6 +843,12 @@ def _password_confirmed(proof: Confirm) -> Reviewer:
     return Reviewer(email)
 
 
+def still_signed_in(con, session: str) -> None:
+    """Under the lock: a sign-in that ended while the request was on its way changes nothing any more."""
+    if not con.execute('SELECT 1 FROM owner_sessions WHERE token_hash=? AND expires>?', (session, int(time.time()))).fetchone():
+        raise HTTPException(401, 'You were signed out meanwhile. Nothing was changed. Sign in and try again.')
+
+
 def authorise(con, email: str | None, recovering: bool = False) -> None:
     """Last step before the first write, inside the money transaction and after its BEGIN IMMEDIATE: somebody confirmed and is still authorised.
     An open recovery stops everything except signing in and cancelling it."""
@@ -837,9 +862,8 @@ def authorise(con, email: str | None, recovering: bool = False) -> None:
     used = getattr(email, 'credential', None)
     if used and not con.execute('SELECT 1 FROM pay_passkeys WHERE credential_id=? AND email=?', (used, str(email))).fetchone():
         raise HTTPException(403, 'This passkey was removed. Nothing was changed.')
-    signed_in = getattr(email, 'session', None)
-    if signed_in and not con.execute('SELECT 1 FROM owner_sessions WHERE token_hash=? AND expires>?', (signed_in, int(time.time()))).fetchone():
-        raise HTTPException(401, 'You were signed out meanwhile. Nothing was changed. Sign in and try again.')
+    if getattr(email, 'session', None):
+        still_signed_in(con, email.session)
 
 
 class PasskeySignIn(BaseModel):
@@ -1308,8 +1332,8 @@ def install(app, store) -> None:
         """Proves the mailbox of somebody on the hosting allow list. Wrong tries are counted. Returns what allowed the code:
         'first', 'recovery', 'supervised' or the trusted device, and only while that still stands."""
         open_recovery, agreed = recovery(con), os.getenv('AVARA_OWNER_RECOVERY_SUPERVISOR', '').strip().lower()
-        if open_recovery and email == open_recovery['email'] and re.fullmatch('[0-9a-f]{64}', agreed) and hmac.compare_digest(
-                agreed, supervisor_hash(open_recovery['request'], code)):  # 130 random bits, for this one recovery: needs no mailbox
+        if (open_recovery and email == open_recovery['email'] and email in reviewer_emails() and re.fullmatch('[0-9a-f]{64}', agreed)
+                and hmac.compare_digest(agreed, supervisor_hash(open_recovery['request'], code))):  # 130 random bits, for this one recovery: needs no mailbox
             if open_recovery['supervised_at'] > time.time():
                 raise HTTPException(409, f"This recovery can be finished from {when(open_recovery['supervised_at'])}.")
             return 'supervised'
@@ -1343,6 +1367,7 @@ def install(app, store) -> None:
         with store.db() as con:
             require_ready(con)
             con.execute('BEGIN IMMEDIATE')
+            still_signed_in(con, _session_hash(request))
             if data.recovery_code:
                 found = recovery(con)
                 if not found or found['email'] != email or not hmac.compare_digest(found['code'], recovery_hash(data.recovery_code)):
@@ -1427,9 +1452,12 @@ def install(app, store) -> None:
         with store.db() as con:
             require_ready(con)
             con.execute('BEGIN IMMEDIATE')
+            still_signed_in(con, _session_hash(request))
             by = setup_code(con, email, data.code)
             if by in RECOVERING and not checked:
                 raise HTTPException(400, 'Finish the recovery with a passkey.')
+            if by == 'supervised':  # needs no emailed code, so there may be no entry for this person yet
+                con.execute("INSERT INTO pay_reviewers(email,state,updated) VALUES (?,'invited',?) ON CONFLICT(email) DO NOTHING", (email, now))
             if checked:
                 credential_id = base64.urlsafe_b64encode(checked.credential_id).rstrip(b'=').decode()
                 if con.execute('SELECT 1 FROM pay_passkeys WHERE credential_id=?', (credential_id,)).fetchone():
@@ -1520,6 +1548,7 @@ def install(app, store) -> None:
         with store.db() as con:
             require_ready(con)
             con.execute('BEGIN IMMEDIATE')
+            still_signed_in(con, _session_hash(request))
             if recovery(con):
                 raise HTTPException(409, 'A recovery is already open.')
             usable = {p['email'] for p in approvers(con) if p['passkeys']}
@@ -2126,7 +2155,7 @@ def install(app, store) -> None:
     @app.post('/api/owner/pay/cleanup')
     def run_cleanup(request: Request, data: Signed | None = None, apply: bool = False):
         """Dry run unless apply=true."""
-        actor = store.owner_session(request)
+        actor, email = store.owner_session(request), None
         if apply:
             email = action_start(request, data or Signed())
             with store.db() as con:
@@ -2134,7 +2163,7 @@ def install(app, store) -> None:
                 con.execute('BEGIN IMMEDIATE')
                 authorise(con, email)
             actor = f'reviewer:{email}'
-        result = cleanup(apply)
+        result = cleanup(apply, reviewer=email)
         if apply:
             store.record(actor, 'pay_cleanup', None, result, store.client_ip(request))
         return no_store({'applied': apply, **result})

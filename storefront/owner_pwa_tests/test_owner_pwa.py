@@ -11,7 +11,7 @@ import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from storefront import server
+from storefront import pay, server
 
 OWNER_KEY = 'synthetic-owner-key-' + 'x' * 40
 MOBILE_KEY = 'synthetic-mobile-read-only-key-' + 'y' * 32
@@ -38,6 +38,15 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(socket.socket, 'connect', local_only)
     with TestClient(server.app, base_url='https://testserver') as c:
         yield c
+
+
+def with_passkey(client, path, body, headers):
+    """The full Owner sign-in alone is refused. Then only the passkey step is replaced: it has its own tests in security_tests/test_owner_fresh_passkey.py."""
+    assert client.post(path, json=body, headers=headers).status_code == 428
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pay, 'owner_change', lambda *_: (None, 'owner:synthetic'))
+        patch.setattr(pay, 'begin_change', lambda *_: None)
+        return client.post(path, json=body, headers=headers)
 
 
 def private_routes():
@@ -156,14 +165,14 @@ def test_archives_preserve_orders_and_restore_without_side_effects(client):
                     ('hash-a', 'ins_' + 'a' * 24, 'nonce-a', 'AVR-TEST-A', 'rejected', 1, 2))
         con.execute("INSERT INTO license_orders(id,installation_id,plan_id,price_inr,status,code_hash,created) VALUES (?,?,?,?,?,?,?)",
                     (901, 'ins_' + 'a' * 24, 'basic', 15000, 'rejected', 'hash-a', 1))
-    archived = client.post('/api/owner/archives', json={'source_type': 'app_order', 'record_id': '901', 'reason': 'Synthetic test archive'}, headers=headers)
+    archived = with_passkey(client, '/api/owner/archives', {'source_type': 'app_order', 'record_id': '901', 'reason': 'Synthetic test archive'}, headers)
     assert archived.status_code == 200, archived.text
     with server.db() as con:
         assert con.execute('SELECT status,price_inr FROM license_orders WHERE id=901').fetchone() == ('rejected', 15000)
         assert con.execute("SELECT COUNT(*) FROM owner_archives WHERE source_type='app_order' AND record_id='901' AND restored_at IS NULL").fetchone()[0] == 1
     listed = client.get('/api/owner/archives?q=901')
     assert listed.status_code == 200 and listed.json()['archives'][0]['record_id'] == '901'
-    restored = client.post('/api/owner/archives/' + archived.json()['id'] + '/restore', json={}, headers=headers)
+    restored = with_passkey(client, '/api/owner/archives/' + archived.json()['id'] + '/restore', {}, headers)
     assert restored.status_code == 200
     with server.db() as con:
         assert con.execute("SELECT restored_at FROM owner_archives WHERE id=?", (archived.json()['id'],)).fetchone()[0] is not None
@@ -178,7 +187,7 @@ def test_archive_refuses_active_entitlement_and_mobile_cannot_archive(client):
                     ('ins_' + 'b' * 24, 'token-hash-b', 'AVR-TEST-B', 'windows', 1, 1))
         con.execute("INSERT INTO entitlements(id,installation_id,plan_id,tier,six_month,state,starts_at,expires_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
                     (902, 'ins_' + 'b' * 24, 'basic', 'basic', 0, 'active', 1, int(server.time.time()) + 86400, 1))
-    refused = client.post('/api/owner/archives', json={'source_type': 'entitlement', 'record_id': '902', 'reason': 'Synthetic active plan'}, headers=headers)
+    refused = with_passkey(client, '/api/owner/archives', {'source_type': 'entitlement', 'record_id': '902', 'reason': 'Synthetic active plan'}, headers)
     assert refused.status_code == 409
     client.post('/api/owner/logout', headers={'X-CSRF-Token': client.get('/api/owner/session').json()['csrf']})
     client.post('/api/owner/mobile/login', json={'key': MOBILE_KEY})
@@ -350,9 +359,8 @@ def test_command_centre_is_private_and_legacy_operations_remain_available(client
 def test_mobile_archive_is_server_read_only_and_redacted(client):
     full = client.post(LOGIN, json={'key': OWNER_KEY})
     full_csrf = {'X-CSRF-Token': full.json()['csrf']}
-    archived = client.post('/api/owner/archives', json={'source_type': 'app_order', 'record_id': '819',
-                                                        'reason': 'Synthetic archive reason containing private text'},
-                           headers=full_csrf)
+    archived = with_passkey(client, '/api/owner/archives', {'source_type': 'app_order', 'record_id': '819',
+                                                            'reason': 'Synthetic archive reason containing private text'}, full_csrf)
     # Missing source record is refused; seed metadata directly to cover the mobile projection only.
     assert archived.status_code == 404
     with server.db() as con:

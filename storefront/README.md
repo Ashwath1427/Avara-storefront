@@ -44,7 +44,7 @@ email only reaches them for later releases.
 
 The website schedules a call, sends a web push to the paired phone and runs the conversation on `/phone`. Plan limits a month: free week 3, Basic 20, Pro 60; the owner's computers are unlimited. Calls use **their own** AI keys and never the chat keys; without them calls stay off with a clear message.
 
-Needs migrations `20261208000013_calls.sql` and `20261208000014_calls_schedule.sql` (the every-minute scheduler). Render settings (values only in Render): `AVARA_CALLS_GROQ_KEY` (main), `AVARA_CALLS_GEMINI_KEY` (backup), `AVARA_CALLS_ENABLED` (off switch), `AVARA_CALLS_CRON_SECRET`, `AVARA_VAPID_PUBLIC_KEY`, `AVARA_VAPID_PRIVATE_KEY`; optional `AVARA_CALLS_STT_MODEL`.
+Needs migrations `20261208000013_calls.sql` and `20261208000014_calls_schedule.sql` (the every-minute scheduler). Render settings (values only in Render): `AVARA_CALLS_GROQ_KEY` (main), `AVARA_CALLS_GEMINI_KEY` (backup, used only with `AVARA_CALLS_GEMINI=1`; AVARA AI has `AVARA_GEMINI_KEY` with `AVARA_AI_GEMINI=1`), `AVARA_CALLS_ENABLED` (off switch), `AVARA_CALLS_CRON_SECRET`, `AVARA_VAPID_PUBLIC_KEY`, `AVARA_VAPID_PRIVATE_KEY`; optional `AVARA_CALLS_STT_MODEL`.
 
 ## Older order workflow (history)
 

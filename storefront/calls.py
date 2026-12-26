@@ -70,7 +70,7 @@ def pc_tasks_on() -> bool:
 
 def keys() -> dict:
     return {'groq': os.environ.get('AVARA_CALLS_GROQ_KEY', '').strip(),
-            'gemini': os.environ.get('AVARA_CALLS_GEMINI_KEY', '').strip()}
+            'gemini': ai_chat.gemini_key('AVARA_CALLS_GEMINI', 'AVARA_CALLS_GEMINI_KEY')}
 
 
 def vapid() -> tuple[str, str]:
@@ -103,11 +103,11 @@ def can_ring(subscription: str) -> bool:
 
 
 def backup_sentence() -> str:
-    """For the privacy page: only mention Google when the calls Gemini key is actually set."""
+    """For the privacy page: only mention Google while calls may really use it."""
     if not keys()['gemini']:
         return ''
-    return (' When Groq is busy, the words of your call may be sent to Google\'s Gemini, and Google may use them to '
-            'improve its products.')
+    return (' <strong>When Groq is busy, the recording of what you say and the words of your call may be sent to Google\'s Gemini, and '
+            'Google may use them to improve its products.</strong> People at Google may hear or read them. Today\'s plan is not sent to Gemini.')
 
 
 _fcm_token: dict = {}
@@ -261,9 +261,10 @@ def transcribe(key: str, audio: bytes, mime: str, hint: str = '') -> str:
     raise failure or OSError('no speech-to-text key')
 
 
-def reply(system: str, prompt: str) -> str:
+def reply(system: str, prompt: str, private: bool = False) -> str:
+    """private: today's plan is in it, which can hold calendar entries, so only Groq may see it."""
     job = {'prompt': prompt, 'system': system, 'max_tokens': 220, 'json': False, 'image': '', 'mime': '',
-           'no_backup': False}
+           'no_backup': private}
     answer = ai_chat.start(job, keys())
     if not answer:
         return ''
@@ -336,7 +337,7 @@ def answer_turn(kind: str, note: str, tz: int, now: int, plan: str, history: lis
               + plan_line + (' Computer tasks require a connected AVARA PC and explicit approval in the phone remote interface.'
                              if pc_tasks_on() else ' You cannot control their computer or phone from this call yet.'))
     lines = [line[:300] for line in history[-6:] if line.startswith(('User: ', 'AVARA: '))]
-    return reply(system, '\n'.join([*lines, 'User: ' + heard]))
+    return reply(system, '\n'.join([*lines, 'User: ' + heard]), private=bool(plan))
 
 
 def local_clock(epoch: int, tz: int) -> str:
@@ -817,7 +818,7 @@ def install(app, store):
         store.owner_session(request)
         response.headers['Cache-Control'] = 'no-store'
         now = int(time.time())
-        result = {'enabled': enabled(), 'switch': switch_on(), 'groq': bool(keys()['groq']), 'gemini': bool(keys()['gemini']),
+        result = {'enabled': enabled(), 'switch': switch_on(), 'groq': bool(keys()['groq']), 'gemini': bool(keys()['gemini']), 'gemini_saved': bool(os.environ.get('AVARA_CALLS_GEMINI_KEY', '').strip()),
                   'push': all(vapid()), 'android': bool(fcm_account()), 'scheduler': bool(os.environ.get('AVARA_CALLS_CRON_SECRET')), 'limits': MONTHLY,
                   'ready': False, 'phones': 0, 'waiting': 0, 'days': []}
         with database() as con:

@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import smtplib
+import socket
 import sqlite3
 import ssl
 import sys
@@ -17,6 +18,7 @@ import threading
 import time
 import uuid
 from datetime import datetime, timezone, timedelta
+import urllib.error
 import urllib.parse
 import urllib.request
 from urllib.error import HTTPError
@@ -777,7 +779,7 @@ class ActivationApproval(pay.Signed):
     replace_existing: bool = False
 
 
-class SubscriptionChange(BaseModel):
+class SubscriptionChange(pay.Signed):
     action: str = Field(pattern=r'^(pause|resume|cancel|change_plan|renew)$')
     plan: str | None = Field(default=None, pattern=r'^(basic|pro|six_month_basic|six_month_pro|six_month_plus)$')
 
@@ -912,11 +914,11 @@ def check_installation(data: InstallationCheck, response: Response, request: Req
 
 @app.post('/api/admin/order/{order_id}/subscription')
 def change_subscription(order_id: int, data: SubscriptionChange, request: Request):
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     now = int(time.time())
     with db() as con:
         activation_table(con)
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         if not con.execute('SELECT 1 FROM orders WHERE id=? AND deleted_at IS NULL', (order_id,)).fetchone():
             raise HTTPException(404, 'Order not found. Restore deleted orders before changing them.')
         row = con.execute(
@@ -1021,8 +1023,8 @@ def release_catalog():
 
 
 @app.post('/api/admin/releases/publish-catalog')
-def publish_release_catalog(request: Request):
-    actor = owner_session(request)
+def publish_release_catalog(request: Request, data: pay.Signed | None = None):
+    reviewer, actor = pay.owner_change(request, data)
     if not installer_downloads() or not PART_RELEASE.get('enabled'):
         raise HTTPException(409, 'Native installer delivery must be enabled first.')
     for platform in INSTALLER_FILES:
@@ -1033,16 +1035,21 @@ def publish_release_catalog(request: Request):
     upload = storage_request('Basic', method='POST', object_name='release-catalog.json')
     if not upload:
         raise HTTPException(503, 'Private release storage is not configured.')
-    upload.data = json.dumps(release_catalog(), indent=2).encode('utf-8')
+    catalog = release_catalog()
+    count = len(catalog['downloads'])
+    upload.data = json.dumps(catalog, indent=2).encode('utf-8')
     upload.add_header('Content-Type', 'application/json')
     upload.add_header('x-upsert', 'true')
-    try:
-        with urllib.request.urlopen(upload, timeout=30) as result:
-            result.read(4096)
-    except (HTTPError, OSError, ValueError):
-        raise HTTPException(503, 'Could not sync the private release catalog. Try again.')
-    count = len(release_catalog()['downloads'])
-    record(actor, 'release_catalog_published', 'release-catalog.json', {'downloads': count}, client_ip(request))
+    # Under the lock, so a recovery, a removed passkey or a sign-out that came first still stops it.
+    # shortcut: the lock is held for this one upload, at most 20 seconds; upload under a new name and switch over if it ever takes long.
+    with db() as con:
+        pay.begin_change(con, reviewer)
+        audit(con, actor, 'release_catalog_published', 'release-catalog.json', {'downloads': count}, client_ip(request))
+        try:
+            with urllib.request.urlopen(upload, timeout=20) as result:
+                result.read(4096)
+        except (HTTPError, OSError, ValueError):
+            raise HTTPException(503, 'Could not sync the private release catalog. Try again.')
     return {'message': f'Release catalog synced to Supabase: {count} available plan downloads using shared installer parts.'}
 
 
@@ -1303,7 +1310,8 @@ def contact_page(name: str, media_type: str = 'text/html', **kwargs) -> Response
     link = f'<a href="mailto:{address}">{address}</a>' if address else 'the address in your AVARA emails'
     text = (ROOT / name).read_text(encoding='utf-8')
     text = text.replace('{{CONTACT_LINK}}', link).replace('{{CONTACT}}', address or 'the address in your AVARA emails')
-    text = text.replace('{{CALLS_BACKUP}}', calls.backup_sentence())
+    text = (text.replace('{{CALLS_BACKUP}}', calls.backup_sentence()).replace('{{AI_BACKUP}}', ai_chat.backup_sentence())
+            .replace('{{AI_GOOGLE_DATA}}', ai_chat.google_data_sentence()))
     return Response(text, media_type=media_type, **kwargs)
 
 
@@ -1905,28 +1913,66 @@ def _post_early_access_sheet(webhook: str, payload: dict):
             raise RuntimeError('webhook_acknowledgement_failed')
 
 
-def _deliver_early_access_part(registration: dict, part: str, action):
-    status_column = {'sheets':'sheets_status', 'owner_email':'owner_email_status',
-                     'customer_email':'customer_email_status'}[part]
+EARLY_ACCESS_PARTS = {'sheets': 'sheets_status', 'owner_email': 'owner_email_status', 'customer_email': 'customer_email_status'}
+DELIVERY_SECONDS = 600  # far longer than any sender waits: a claim older than this was interrupted
+
+
+def _set_delivery(con, registration_id: int, part: str, old: str, new: str, error: str = '') -> bool:
+    """Changes one delivery state, but only from exactly `old`. Of two at the same moment one gets True, on SQLite and PostgreSQL."""
+    column = EARLY_ACCESS_PARTS[part]
+    now = '?' if isinstance(con, sqlite3.Connection) else 'to_timestamp(?)'  # an INTEGER there, TIMESTAMPTZ on Supabase
+    return con.execute(f"UPDATE early_access_registrations SET {column}=?, delivery_updated_at={now}, "
+                       f"delivery_error=CASE WHEN ?='' THEN delivery_error ELSE ? END WHERE id=? AND {column}=?",
+                       (new, int(time.time()), error, error and f'{part}:{error}', registration_id, old)).rowcount == 1
+
+
+def claim_delivery(con, registration_id: int, part: str, repeat_unclear: bool = False) -> str:
+    """Reserves one delivery before anything goes out, and returns the claim that may write its result. The claim is saved first, so it
+    survives a restart, and only waiting or refused deliveries can be claimed. Whether an interrupted or unanswered one arrived cannot
+    be known; it goes out again only when a person asked for exactly that."""
+    row = con.execute(f'SELECT {EARLY_ACCESS_PARTS[part]} FROM early_access_registrations WHERE id=?', (registration_id,)).fetchone()
+    state = row[0] if row else ''
+    if not row or state == 'sent':
+        raise HTTPException(409, f'{part} was already recorded as sent; retry refused to prevent duplicates.' if row else 'Registration not found.')
+    if state.startswith('sending:') and time.time() - int(state.split(':')[1]) < DELIVERY_SECONDS:
+        raise HTTPException(409, f'{part} is being sent right now. Nothing was sent twice.')
+    if state not in ('pending', 'failed') and not repeat_unclear:
+        raise HTTPException(409, f'It is not known whether {part} arrived. Look in the mailbox or the sheet first; then repeat it on purpose.')
+    claim = f'sending:{int(time.time())}:{secrets.token_hex(8)}'
+    if not _set_delivery(con, registration_id, part, state, claim):
+        raise HTTPException(409, f'{part} is being sent right now. Nothing was sent twice.')
+    return claim
+
+
+def _surely_not_sent(exc: Exception) -> bool:
+    """True only when the other side refused it or was never reached. A timeout, a lost connection or a 5xx may still have delivered it, and so
+    may any other SMTP answer: saying goodbye (QUIT) can fail with an SMTPResponseException after the message was already accepted."""
+    if isinstance(exc, HTTPError):
+        return 400 <= exc.code < 500 and exc.code != 408
+    if isinstance(exc, urllib.error.URLError):
+        return isinstance(exc.reason, (socket.gaierror, ConnectionRefusedError, ssl.SSLCertVerificationError))
+    if isinstance(exc, smtplib.SMTPDataError):
+        return 500 <= exc.smtp_code < 600  # the message itself was refused for good; a 4xx there is not clear enough
+    return isinstance(exc, (KeyError, smtplib.SMTPConnectError, smtplib.SMTPHeloError, smtplib.SMTPAuthenticationError, smtplib.SMTPNotSupportedError,
+                            smtplib.SMTPSenderRefused, smtplib.SMTPRecipientsRefused))  # all of these come before the message is handed over
+
+
+def _deliver_early_access_part(registration: dict, part: str, action, claim: str | None = None):
+    """One delivery, for a claim that is already saved; the automatic delivery after signing up makes its own and leaves it when a retry was first."""
+    if claim is None:
+        try:
+            with db() as con:
+                claim = claim_delivery(con, registration['id'], part)
+        except HTTPException:
+            return
     try:
         action()
         state, safe_error = 'sent', ''
     except Exception as exc:
-        state, safe_error = 'failed', type(exc).__name__[:60]
-        logger.warning('Early-access %s delivery failed (registration_id=%s, error=%s)',
-                       part, registration.get('id'), safe_error)
+        state, safe_error = 'failed' if _surely_not_sent(exc) else 'unclear', type(exc).__name__[:60]
+        logger.warning('Early-access %s delivery %s (registration_id=%s, error=%s)', part, state, registration.get('id'), safe_error)
     with db() as con:
-        # Supabase stores this column as TIMESTAMPTZ; SQLite stores it as an
-        # epoch INTEGER. Keep the SQL type aligned with each backend.
-        if isinstance(con, sqlite3.Connection):
-            con.execute(f'UPDATE early_access_registrations SET {status_column}=?, delivery_updated_at=?, '
-                        'delivery_error=CASE WHEN ?=\'\' THEN delivery_error ELSE ? END WHERE id=?',
-                        (state, int(time.time()), safe_error,
-                         part + ':' + safe_error if safe_error else '', registration['id']))
-        else:
-            con.execute(f'UPDATE early_access_registrations SET {status_column}=?, delivery_updated_at=NOW(), '
-                        'delivery_error=CASE WHEN ?=\'\' THEN delivery_error ELSE ? END WHERE id=?',
-                        (state, safe_error, part + ':' + safe_error if safe_error else '', registration['id']))
+        _set_delivery(con, registration['id'], part, claim, state, safe_error)
 
 
 @app.get('/api/early-access/status')
@@ -1984,27 +2030,24 @@ def _create_early_access_registration(data: EarlyAccessRegistration, background_
     return {'message': f'Thanks — you are on the AVARA {EARLY_ACCESS_PROGRAM_VERSION} early-access list.'}
 
 
-class EarlyAccessRetry(BaseModel):
+class EarlyAccessRetry(pay.Signed):
     targets: list[str] = Field(min_length=1, max_length=3)
+    repeat_unclear: bool = False  # "I looked, it did not arrive"; part of what the passkey confirms
 
 
 @app.post('/api/owner/early-access/{registration_id}/retry')
 def owner_retry_early_access(registration_id: int, data: EarlyAccessRetry, request: Request):
-    owner_session(request)
-    allowed = {'sheets', 'owner_email', 'customer_email'}
-    if not set(data.targets) <= allowed:
+    reviewer, actor = pay.owner_change(request, data)
+    if not set(data.targets) <= set(EARLY_ACCESS_PARTS):
         raise HTTPException(400, 'Unknown delivery target.')
     with db() as con:
-        row = con.execute('SELECT id,created_at,name,email,program_version,preferred_plan,operating_system,feedback,email_consent,ip_hash,'
-                          'sheets_status,owner_email_status,customer_email_status FROM early_access_registrations WHERE id=?',
+        pay.begin_change(con, reviewer)
+        row = con.execute('SELECT id,created_at,name,email,program_version,preferred_plan,operating_system,feedback,email_consent,ip_hash '
+                          'FROM early_access_registrations WHERE id=?',
                           (registration_id,)).fetchone()
     if not row:
         raise HTTPException(404, 'Registration not found.')
-    statuses = dict(zip(('sheets','owner_email','customer_email'), row[10:13]))
-    for target in data.targets:
-        if statuses[target] == 'sent':
-            raise HTTPException(409, f'{target} was already recorded as sent; retry refused to prevent duplicates.')
-    registration = dict(zip(('id','created_at','name','email','program_version','preferred_plan','operating_system','feedback','email_consent','ip_hash'), row[:10]))
+    registration = dict(zip(('id','created_at','name','email','program_version','preferred_plan','operating_system','feedback','email_consent','ip_hash'), row))
     webhook, transport, owner = (os.getenv('AVARA_EARLY_ACCESS_SHEETS_WEBHOOK','').strip(), email_transport(), early_access_owner_email())
     if not early_access_integrations_configured():
         raise HTTPException(503, 'Early-access integrations are not configured.')
@@ -2017,8 +2060,12 @@ def owner_retry_early_access(registration_id: int, data: EarlyAccessRetry, reque
             f'Thanks for your interest in AVARA {registration["program_version"]}. We will email you when early access opens.\n\n'
             f"Selected plan: {EARLY_ACCESS_PLAN_LABELS[registration['preferred_plan']]}\nThere is no payment or activation required today.", transport),
     }
-    for target in data.targets:
-        _deliver_early_access_part(registration, target, actions[target])
+    for target in dict.fromkeys(data.targets):
+        with db() as con:  # again before every single delivery: the right to do it and the claim are one step
+            pay.begin_change(con, reviewer)
+            claim = claim_delivery(con, registration_id, target, data.repeat_unclear)
+            audit(con, actor, 'early_access_retry', f'early-access:{registration_id}', {'target': target, 'repeat_unclear': data.repeat_unclear}, client_ip(request))
+        _deliver_early_access_part(registration, target, actions[target], claim)
     with db() as con:
         result = con.execute('SELECT sheets_status,owner_email_status,customer_email_status FROM early_access_registrations WHERE id=?',
                              (registration_id,)).fetchone()
@@ -2349,11 +2396,11 @@ def admin_orders(request: Request, include_deleted: bool = False):
 
 
 @app.post('/api/admin/order/{order_id}/delete')
-def delete_order(order_id: int, request: Request):
+def delete_order(order_id: int, request: Request, data: pay.Signed | None = None):
     """Cancel and hide an old website order. Nothing is removed: it sets deleted_at, and restore_order undoes it."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     with db() as con:
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         if not con.execute('SELECT 1 FROM orders WHERE id=?', (order_id,)).fetchone():
             raise HTTPException(404, 'Order not found.')
         con.execute('UPDATE orders SET deleted_at=? WHERE id=? AND deleted_at IS NULL', (int(time.time()), order_id))
@@ -2364,10 +2411,10 @@ def delete_order(order_id: int, request: Request):
 
 
 @app.post('/api/admin/order/{order_id}/restore')
-def restore_order(order_id: int, request: Request):
-    actor = owner_session(request)
+def restore_order(order_id: int, request: Request, data: pay.Signed | None = None):
+    reviewer, actor = pay.owner_change(request, data)
     with db() as con:
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         if not con.execute('SELECT 1 FROM orders WHERE id=?', (order_id,)).fetchone():
             raise HTTPException(404, 'Order not found.')
         con.execute('UPDATE orders SET deleted_at=NULL WHERE id=?', (order_id,))
@@ -2579,11 +2626,11 @@ def owner_reward_lock(request: Request, response: Response):
 
 
 @app.post('/api/owner/reward-lock/reset')
-def owner_reset_reward_lock(request: Request):
+def owner_reset_reward_lock(request: Request, data: pay.Signed | None = None):
     """Start the game over: forget every past winner and guess, and set a brand-new code."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     with reward_db() as con:
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         winners = con.execute('SELECT COUNT(*) FROM reward_claims').fetchone()[0]
         con.execute('DELETE FROM reward_attempts')
         con.execute('DELETE FROM reward_claims')
@@ -3338,7 +3385,13 @@ def provider_error(exc: HTTPError) -> str:
     return f'Email provider HTTP {exc.code}' + (f': {reason}' if reason else '')
 
 
-def _deliver_customer_email(user_id, to_email, kind, subject, body, ref):
+# An email that must never go out twice is recorded before it is sent, with one of these as its error until the result is known. The live
+# table allows no new status, so it counts as failed; an interrupted or unanswered one keeps its mark and is not repeated by itself.
+SENDING, UNCLEAR = 'Being sent, or interrupted.', 'Not known whether it arrived.'
+GONE_OUT = f"(status='sent' OR error='{SENDING}' OR substr(error,1,{len(UNCLEAR)})='{UNCLEAR}')"  # no LIKE: PostgreSQL's driver reads a % as a parameter
+
+
+def _deliver_customer_email(user_id, to_email, kind, subject, body, ref, claimed: int | None = None):
     transport, status, error = email_transport(), 'sent', None
     if kind in EMAIL_SWITCHES and kind != 'update_released' and not switch_state(kind)['on']:
         status, error = 'off', 'Switched off on the owner page (Emails).'  # update emails check their switch themselves
@@ -3351,17 +3404,24 @@ def _deliver_customer_email(user_id, to_email, kind, subject, body, ref):
             _send_text_email(to_email, subject, body, transport)
         except HTTPError as exc:
             status, error = 'failed', provider_error(exc)
+            if claimed and not _surely_not_sent(exc):
+                error = f'{UNCLEAR} {error}'
         except (OSError, ValueError, KeyError) as exc:
             status, error = 'failed', type(exc).__name__
+            if claimed and not _surely_not_sent(exc):
+                error = f'{UNCLEAR} {error}'
     if status != 'sent':
         logger.warning('Customer email %s to user %s: %s', kind, user_id, error)
     try:
         with db() as con:
-            if licensing_ready(con):
+            if claimed:
+                con.execute('UPDATE email_log SET status=?, error=? WHERE id=?', (status, error and hide_codes(error), claimed))
+            elif licensing_ready(con):
                 con.execute('INSERT INTO email_log(at,user_id,to_email,kind,subject,status,error,ref,body) VALUES (?,?,?,?,?,?,?,?,?)',
                             (int(time.time()), user_id, to_email, kind, hide_codes(subject)[:200], status, error and hide_codes(error), ref, hide_codes(body)[:20000]))
     except Exception as exc:  # Logging must never break the request that triggered the email.
         logger.warning('Email log write failed (%s)', type(exc).__name__)
+    return 'unclear' if (error or '').startswith(UNCLEAR) else status
 
 
 def lock_computer(con, inst_id: str) -> None:
@@ -5389,7 +5449,7 @@ def asp_sent_emails(request: Request, response: Response):
     return {'emails': emails[::-1][:200]}
 
 
-class AspTargetSettings(BaseModel):
+class AspTargetSettings(pay.Signed):
     partner_id: str = Field(default='lavith', pattern=r'^[a-z][a-z0-9_-]{2,39}$')
     join_target: int = Field(ge=0, le=100000)
     income_target_paise: int = Field(ge=0, le=10000000000)
@@ -5412,10 +5472,10 @@ def owner_asp_dashboard(request: Request, response: Response, partner_id: str = 
 
 @app.put('/api/owner/asp/settings')
 def owner_asp_settings(data: AspTargetSettings, request: Request):
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     month, now = _asp_month(), int(time.time())
     with db() as con:
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         if not con.execute('SELECT 1 FROM asp_partners WHERE id=?', (data.partner_id,)).fetchone():
             raise HTTPException(404, 'Partner not found.')
         con.execute('INSERT INTO asp_partner_settings(partner_id,month,join_target,income_target_paise,basic_commission_paise,pro_commission_paise,updated_at,updated_by) '
@@ -5429,16 +5489,17 @@ def owner_asp_settings(data: AspTargetSettings, request: Request):
     return {'message': 'Monthly targets and commission settings saved.'}
 
 
-class AspReferralReview(BaseModel):
+class AspReferralReview(pay.Signed):
     status: str = Field(pattern=r'^(joined|paid|not_qualified)$')
     commission_paise: int | None = Field(default=None, ge=0, le=1000000000)
 
 
 @app.patch('/api/owner/asp/referrals/{referral_id}')
 def owner_asp_review(referral_id: int, data: AspReferralReview, request: Request):
-    actor, now = owner_session(request), int(time.time())
+    reviewer, actor = pay.owner_change(request, data)
+    now = int(time.time())
     with db() as con:
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         row = con.execute('SELECT r.status,r.plan FROM asp_referrals r JOIN asp_referral_owners o ON o.referral_id=r.id '
                           'WHERE r.id=?', (referral_id,)).fetchone()
         if not row:
@@ -5466,19 +5527,19 @@ class CodeApprovalRequest(pay.Signed):
     payment_reference: str | None = Field(default=None, max_length=120)
 
 
-class OrderRejection(BaseModel):
+class OrderRejection(pay.Signed):
     reason: str | None = Field(default=None, max_length=300)
     refund_amount: str | None = Field(default=None, max_length=40)   # e.g. "₹200"; empty = no refund line
     refund_to: str | None = Field(default=None, max_length=120)      # e.g. "your UPI ID" / "in cash"
     refund_by: str | None = Field(default=None, max_length=60)       # e.g. "25 Nov"
 
 
-class OrderHold(BaseModel):
+class OrderHold(pay.Signed):
     reason: str = Field(min_length=1, max_length=300)
     need: str | None = Field(default=None, max_length=300)
 
 
-class EntitlementChange(BaseModel):
+class EntitlementChange(pay.Signed):
     action: str = Field(pattern=r'^(pause|resume|cancel|change_plan|extend)$')
     plan_id: str | None = Field(default=None, pattern=r'^[a-z_]{2,40}$')
     days: int = Field(default=30, ge=1, le=400)
@@ -5585,7 +5646,7 @@ def owner_delete_order(source: str, order_id: int, request: Request):
     raise HTTPException(410, 'Permanent order deletion is disabled to preserve payment and entitlement history. Use Archive.')
 
 
-class OwnerArchiveRequest(BaseModel):
+class OwnerArchiveRequest(pay.Signed):
     source_type: str = Field(pattern=r'^(app_order|website_order|entitlement)$')
     record_id: str = Field(min_length=1, max_length=80)
     reason: str = Field(min_length=5, max_length=500)
@@ -5593,7 +5654,8 @@ class OwnerArchiveRequest(BaseModel):
 
 @app.post('/api/owner/archives')
 def owner_archive_record(data: OwnerArchiveRequest, request: Request):
-    actor, now = owner_session(request), int(time.time())
+    reviewer, actor = pay.owner_change(request, data)
+    now = int(time.time())
     reason = data.reason.strip()
     if len(reason) < 5:
         raise HTTPException(400, 'Give a reason with at least five non-space characters.')
@@ -5606,7 +5668,7 @@ def owner_archive_record(data: OwnerArchiveRequest, request: Request):
         _role_ready, archive_ready = owner_extension_schema(con)
         if not archive_ready:
             raise HTTPException(503, 'Owner archival schema is unavailable. Apply the reviewed Owner migration before using Archive.')
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         if data.source_type == 'app_order':
             row = con.execute("SELECT o.status,c.expires_at FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash WHERE o.id=?", (record_id,)).fetchone()
             active = con.execute("SELECT 1 FROM entitlements WHERE source_order_id=? AND state IN ('active','paused') AND expires_at>?", (record_id, now)).fetchone()
@@ -5660,13 +5722,14 @@ def owner_archives(request: Request, response: Response, q: str = '', limit: int
 
 
 @app.post('/api/owner/archives/{archive_id}/restore')
-def owner_restore_archive(archive_id: str, request: Request):
-    actor, now = owner_session(request), int(time.time())
+def owner_restore_archive(archive_id: str, request: Request, data: pay.Signed | None = None):
+    reviewer, actor = pay.owner_change(request, data)
+    now = int(time.time())
     with db() as con:
         _role_ready, archive_ready = owner_extension_schema(con)
         if not archive_ready:
             raise HTTPException(503, 'Owner archival schema is unavailable. Apply the reviewed Owner migration before using Archive.')
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         row = con.execute('SELECT source_type,record_id FROM owner_archives WHERE id=? AND restored_at IS NULL',
                           (archive_id,)).fetchone()
         if not row:
@@ -5769,11 +5832,11 @@ def owner_approve_code(data: CodeApprovalRequest, request: Request, background_t
 
 @app.post('/api/owner/license-orders/{order_id}/reject')
 def owner_reject_order(order_id: int, data: OrderRejection, request: Request, background_tasks: BackgroundTasks):
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     now = int(time.time())
     with db() as con:
         require_licensing(con)
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         row = con.execute('SELECT o.code_hash, o.installation_id, c.hint, p.name, o.price_inr FROM license_orders o '
                           'JOIN activation_codes c ON c.code_hash=o.code_hash JOIN plans p ON p.id=o.plan_id '
                           'WHERE o.id=? AND o.status=?', (order_id, 'pending')).fetchone()
@@ -5797,10 +5860,10 @@ def owner_reject_order(order_id: int, data: OrderRejection, request: Request, ba
 @app.post('/api/owner/license-orders/{order_id}/hold')
 def owner_hold_order(order_id: int, data: OrderHold, request: Request, background_tasks: BackgroundTasks):
     """Keep a pending order waiting and tell the customer why (it can still be approved later)."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     with db() as con:
         require_licensing(con)
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         row = con.execute('SELECT o.installation_id, c.hint, p.name FROM license_orders o '
                           'JOIN activation_codes c ON c.code_hash=o.code_hash JOIN plans p ON p.id=o.plan_id '
                           'WHERE o.id=? AND o.status=?', (order_id, 'pending')).fetchone()
@@ -5997,7 +6060,7 @@ def owner_entitlements(request: Request, response: Response, q: str = ''):
                         'scope': 'global_unarchived'}, 'server_time': now}
 
 
-class LinkPlanPayload(BaseModel):
+class LinkPlanPayload(pay.Signed):
     entitlement_id: int = Field(ge=1)
 
 
@@ -6005,10 +6068,10 @@ class LinkPlanPayload(BaseModel):
 def owner_link_plan(data: LinkPlanPayload, request: Request):
     """Link the PC a plan runs on to the account whose website order bought it. Never moves a PC that already belongs
     to another account. The app then shows that account as signed in; the plan itself doesn't change."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     with db() as con:
         require_licensing(con)
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         row = con.execute('SELECT e.installation_id, o.user_id, i.user_id, u.name FROM entitlements e '
                           'JOIN orders o ON o.id=e.legacy_order_id JOIN app_installations i ON i.id=e.installation_id '
                           'LEFT JOIN users u ON u.id=i.user_id WHERE e.id=?', (data.entitlement_id,)).fetchone()
@@ -6162,9 +6225,9 @@ def deleted_placeholder(email) -> bool:
     return str(email or '').strip().lower().endswith('@' + DELETED_EMAIL_DOMAIN)
 
 
-class AccountDeletion(BaseModel):
+class AccountDeletion(pay.Signed):
     ids: list[int] = Field(min_length=1, max_length=MAX_DELETE_AT_ONCE)
-    confirm: str = ''
+    typed: str = ''  # DELETE
     paid_confirmed: bool = False
 
 
@@ -6252,15 +6315,15 @@ def owner_account_delete_preview(data: AccountDeletion, request: Request, respon
 @app.post('/api/owner/accounts/delete')
 def owner_account_delete(data: AccountDeletion, request: Request):
     """No undo. Re-checks everything the dialog showed: the typed DELETE, and the extra confirmation for money."""
-    actor = owner_session(request)
-    if data.confirm.strip() != 'DELETE':
+    reviewer, actor = pay.owner_change(request, data)
+    if data.typed.strip() != 'DELETE':
         raise HTTPException(400, 'Type DELETE to confirm.')
     now, ip = int(time.time()), client_ip(request)
     done = []
     with db() as con:
         require_licensing(con)
         _reward_tables_ready(con)
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         for user_id in dict.fromkeys(data.ids):
             found = account_footprint(con, user_id, now)
             if not found:
@@ -6307,11 +6370,11 @@ def owner_account_delete(data: AccountDeletion, request: Request):
 
 @app.post('/api/owner/entitlements/{entitlement_id}')
 def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, request: Request, background_tasks: BackgroundTasks):
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     now = int(time.time())
     with db() as con:
         require_licensing(con)
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         row = con.execute('SELECT plan_id, state, expires_at, paused_at, installation_id, source_order_id, legacy_order_id, updated_at FROM entitlements WHERE id=?', (entitlement_id,)).fetchone()
         if not row:
             raise HTTPException(404, 'Installation plan not found.')
@@ -6376,7 +6439,7 @@ def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, reque
     return {'message': message, 'emailed': emailed}
 
 
-class OwnerEmail(BaseModel):
+class OwnerEmail(pay.Signed):
     installation_id: str | None = Field(default=None, pattern=r'^ins_[0-9a-f]{24}$')
     email: str | None = Field(default=None, max_length=254)
     name: str | None = Field(default=None, max_length=120)
@@ -6387,11 +6450,14 @@ class OwnerEmail(BaseModel):
 @app.post('/api/owner/email')
 def owner_email_customer(data: OwnerEmail, request: Request, background_tasks: BackgroundTasks):
     """Send your own message to a customer (by installation or account email)."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     with db() as con:
         require_licensing(con)
+        pay.begin_change(con, reviewer)
         if data.installation_id:
             contact = customer_contact(con, data.installation_id)
+            if contact and (data.email or '').strip().lower() != contact[2].lower():
+                raise HTTPException(409, f'This computer now belongs to {contact[2]}. Close this window, reload and write the email again.')
         elif data.email:
             address = data.email.strip()
             if not re.fullmatch(r'[^@\s<>,;]+@[^@\s<>,;]+\.[A-Za-z]{2,}', address):
@@ -6442,8 +6508,8 @@ def owner_email_log(request: Request, response: Response, limit: int = 200, bin:
                            (max(1, min(int(limit), 500)) + len(binned),)).fetchall()
     rows = [r for r in rows if (r[0] in binned) == bin][:max(1, min(int(limit), 500))]
     return {'configured': bool(email_transport()), 'in_bin': len(binned),
-            'emails': [{'id': r[0], 'at': r[1], 'to': r[2], 'kind': r[3], 'subject': r[4], 'status': r[5], 'error': r[6]}
-                       for r in rows]}
+            'emails': [{'id': r[0], 'at': r[1], 'to': r[2], 'kind': r[3], 'subject': hide_codes(r[4]), 'status': r[5], 'error': r[6] and hide_codes(r[6])}
+                       for r in rows]}  # old records may still hold a code
 
 
 @app.post('/api/owner/emails/bin')
@@ -6475,14 +6541,15 @@ def owner_restore_emails(data: EmailIds, request: Request):
 
 
 @app.post('/api/owner/emails/bin/empty')
-def owner_empty_email_bin(request: Request):
+def owner_empty_email_bin(request: Request, data: pay.Signed | None = None):
     """Delete binned emails for good, except ones that were SENT: those stay (hidden in the bin) because the update and
     free-week emails check them so nobody gets the same email twice."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     with db() as con:
         require_licensing(con)
+        pay.begin_change(con, reviewer)
         ids = sorted(binned_email_ids(con))
-        gone = [r[0] for r in con.execute(f"SELECT id FROM email_log WHERE status <> 'sent' AND id IN ({','.join('?' * len(ids))})",
+        gone = [r[0] for r in con.execute(f"SELECT id FROM email_log WHERE NOT ({GONE_OUT} AND kind='update_released') AND status <> 'sent' AND id IN ({','.join('?' * len(ids))})",
                                           tuple(ids)).fetchall()] if ids else []
         if gone:
             con.execute(f"DELETE FROM email_log WHERE id IN ({','.join('?' * len(gone))})", tuple(gone))
@@ -6716,7 +6783,7 @@ def account_free_computer_remove(request: Request, response: Response):
     return {'ok': True}
 
 
-class FreePlaceRelease(BaseModel):
+class FreePlaceRelease(pay.Signed):
     user_id: int
     reason: str = Field(min_length=3, max_length=300)
 
@@ -6746,11 +6813,11 @@ def owner_free_computers(request: Request, response: Response):
 @app.post('/api/owner/free-computers/release')
 def owner_free_computer_release(data: FreePlaceRelease, request: Request):
     """A genuine computer replacement: open the place now. Used allowance and the Pro trial record never reset."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     now, ip = int(time.time()), client_ip(request)
     with db() as con:
         require_licensing(con)
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         if not shared_free.enabled(con):
             raise HTTPException(503, 'Shared AVARA Free is not set up yet.')
         held = con.execute('UPDATE free_device_accounts SET released=? WHERE user_id=? AND released>?',
@@ -7094,7 +7161,7 @@ def update_release(edition: str, platform: str, app_version: str = ''):
         return None, []
     # Windows Customer in-app upgrades are offered only from the version each was verified on (release: from).
     # Other installs must use the official website's manual download.
-    only_from = {'1.3.3': '1.2.9', '1.3.4': '1.3.3'}.get(str(entry.get('version') or UNIVERSAL_RELEASE.get('version') or ''))
+    only_from = {'1.3.3': '1.2.9', '1.3.4': '1.3.3', '1.3.5': '1.3.4'}.get(str(entry.get('version') or UNIVERSAL_RELEASE.get('version') or ''))
     if edition == 'customer' and platform == 'windows' and only_from and app_version != only_from:
         return None, []
     notes = entry.get('notes') or feed.get('notes') or []
@@ -7466,7 +7533,7 @@ def _update_pending(con, version: str) -> list:
     """(user_id, name, email) of customers still to get the email for this version: not yet sent, not deleted, and
     not people who signed up on this version (they already have it)."""
     done = {row[0].lower() for row in con.execute(
-        "SELECT to_email FROM email_log WHERE kind='update_released' AND ref=? AND status='sent'", (f'version:{version}',))}
+        f"SELECT to_email FROM email_log WHERE kind='update_released' AND ref=? AND {GONE_OUT}", (f'version:{version}',))}
     customers = [tuple(row) for row in con.execute('SELECT id, name, email FROM users WHERE email NOT LIKE ? ORDER BY id',
                                                    ('%@' + DELETED_EMAIL_DOMAIN,))]
     joined_on_this_version = {str(row[0]) for row in con.execute(
@@ -7476,12 +7543,14 @@ def _update_pending(con, version: str) -> list:
             and not email_unconfirmed(con, c[0])]
 
 
-def send_update_announcements(now=None, sleep=time.sleep, force=False) -> dict:
+def send_update_announcements(now=None, sleep=time.sleep, force=False, only_version: str | None = None) -> dict:
     """Email every customer once about the current release. Safe to call any number of times.
     Automatic only when the owner page's "New version" switch is on (since 1.2.8 the app's own banner tells users), and
     then only for versions released after the switch went on; AVARA_UPDATE_EMAILS=off always wins. The owner sends it
     by hand with force=True (owner page "Send update email now", packaging/update_email.py)."""
     version = str(UNIVERSAL_RELEASE.get('version') or '')
+    if only_version not in (None, version):
+        return {'sent': 0, 'reason': 'another version than the approved one', 'version': version}
     if not force:
         switch = switch_state('update_released')
         if master_emails_off() or not switch['on']:
@@ -7497,17 +7566,29 @@ def send_update_announcements(now=None, sleep=time.sleep, force=False) -> dict:
     with db() as con:
         if not licensing_ready(con):
             return {'sent': 0, 'reason': 'database not ready'}
-        sent_today = con.execute("SELECT COUNT(*) FROM email_log WHERE kind='update_released' AND status='sent' AND at>?",
-                                 (now - 86400,)).fetchone()[0]
         pending = _update_pending(con, version)
-    budget = max(0, UPDATE_EMAIL_DAILY_LIMIT - int(sent_today))
     notes = UNIVERSAL_RELEASE.get('notes') or []
     email_info = UNIVERSAL_RELEASE.get('email') if isinstance(UNIVERSAL_RELEASE.get('email'), dict) else None
     subject = update_email_parts(version, notes, email_info)[0]
-    for user_id, name, email in pending[:budget]:
-        _deliver_customer_email(user_id, email, 'update_released', subject, update_email_body(name, version, notes, email_info), ref)
+    results = []
+    for user_id, name, email in pending:
+        body = update_email_body(name, version, notes, email_info)
+        with db() as con:  # one step: nobody else may take this customer, and no email starts once a recovery is open
+            con.execute('BEGIN IMMEDIATE')
+            today = con.execute(f"SELECT COUNT(*) FROM email_log WHERE kind='update_released' AND at>? AND {GONE_OUT}", (now - 86400,)).fetchone()[0]
+            if today >= UPDATE_EMAIL_DAILY_LIMIT or pay.ready(con) and pay.recovery(con) or version != str(UNIVERSAL_RELEASE.get('version') or ''):
+                break
+            if not force and (master_emails_off() or not email_switches(con)['update_released']['on']):
+                break  # switched off meanwhile
+            if (user_id, email) not in {(c[0], c[2]) for c in _update_pending(con, version)}:
+                continue  # deleted, another address, not confirmed any more, or another run was first
+            claimed = con.execute('INSERT INTO email_log(at,user_id,to_email,kind,subject,status,error,ref,body) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id',
+                                  (int(time.time()), user_id, email, 'update_released', hide_codes(subject)[:200], 'failed', SENDING, ref, hide_codes(body)[:20000])).fetchone()[0]
+        results.append(_deliver_customer_email(user_id, email, 'update_released', subject, body, ref, claimed))
         sleep(0.4)
-    return {'sent': min(len(pending), budget), 'waiting': max(0, len(pending) - budget), 'version': version}
+    with db() as con:
+        return {'sent': results.count('sent'), 'unclear': results.count('unclear'), 'failed': len(results) - results.count('sent') - results.count('unclear'),
+                'waiting': len(_update_pending(con, version)), 'version': version}
 
 
 def _update_email_loop():
@@ -7573,9 +7654,9 @@ def owner_update_email_preview(request: Request):
             'confirm': _update_email_confirm(version, subject, body), 'master_off': master_emails_off()}
 
 
-class UpdateEmailSend(BaseModel):
+class UpdateEmailSend(pay.Signed):
     version: str = Field(pattern=r'^\d{1,4}\.\d{1,4}\.\d{1,4}$')
-    confirm: str = Field(default='', max_length=64)
+    preview: str = Field(default='', max_length=64)  # the preview's confirm code
 
 
 @app.post('/api/owner/update-emails/send')
@@ -7583,27 +7664,33 @@ def owner_update_email_send(data: UpdateEmailSend, request: Request):
     """Send the release email now (the owner pressed Confirm). Needs the preview's confirm code, so only the exact email
     the owner looked at goes out; nobody gets it twice (email_log), and the daily limit still applies. A manual send
     is the owner's own decision: the automatic switch and AVARA_UPDATE_EMAILS don't stop it."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     version, subject, body = _update_email_now()
     if data.version != version:
         raise HTTPException(409, f'The website is on {version or "no version"}, not {data.version}. Nothing was sent.')
-    if not data.confirm:
+    if not data.preview:
         raise HTTPException(400, 'Look at the email first, then press Confirm. Nothing was sent.')
-    if not hmac.compare_digest(data.confirm, _update_email_confirm(version, subject, body)):
+    if not hmac.compare_digest(data.preview, _update_email_confirm(version, subject, body)):
         raise HTTPException(409, 'The email changed since you looked at it. Look again, then confirm. Nothing was sent.')
     if not _update_send_lock.acquire(blocking=False):  # a second click while the first send runs would email twice
         raise HTTPException(409, 'The update email is already being sent. Nothing extra was sent.')
-    record(actor, 'update_emails_sent_by_owner', f'version:{version}', None, client_ip(request))
-    threading.Thread(target=_send_update_now, name='avara-update-emails-now', daemon=True).start()
+    try:
+        with db() as con:
+            pay.begin_change(con, reviewer)
+            audit(con, actor, 'update_emails_sent_by_owner', f'version:{version}', None, client_ip(request))
+    except BaseException:
+        _update_send_lock.release()
+        raise
+    threading.Thread(target=_send_update_now, args=(version,), name='avara-update-emails-now', daemon=True).start()
     return {'ok': True, 'version': version}
 
 
 _update_send_lock = threading.Lock()
 
 
-def _send_update_now():
+def _send_update_now(version: str):
     try:
-        send_update_announcements(force=True)
+        send_update_announcements(force=True, only_version=version)
     except Exception as exc:
         logger.warning('Update emails (sent by the owner) failed (%s)', type(exc).__name__)
     finally:
@@ -7669,7 +7756,7 @@ def owner_email_switches(request: Request, response: Response):
             'version': str(UNIVERSAL_RELEASE.get('version') or '')}
 
 
-class EmailSwitch(BaseModel):
+class EmailSwitch(pay.Signed):
     kind: str = Field(min_length=1, max_length=40)
     on: bool
 
@@ -7677,11 +7764,12 @@ class EmailSwitch(BaseModel):
 @app.post('/api/owner/email-switches')
 def owner_set_email_switch(data: EmailSwitch, request: Request):
     """Turn one automatic email on or off. On = only for new events from now on (never old ones). Audited."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     if data.kind not in EMAIL_SWITCHES:
         raise HTTPException(404, 'There is no such email.')
     with db() as con:
         require_licensing(con)
+        pay.begin_change(con, reviewer)
         if email_switches(con)[data.kind]['on'] != data.on:
             # Update emails remember the version that was out at switch-on: only LATER versions are announced.
             detail = {'on': data.on, **({'baseline': str(UNIVERSAL_RELEASE.get('version') or '')}
@@ -7896,7 +7984,7 @@ def owner_ai(request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
     now = int(time.time())
     result = {'enabled': ai_chat.enabled(), 'keys': {name: bool(value) for name, value in ai_chat.keys().items()},
-              'beta_only': ai_chat.beta_only(), 'limits': ai_chat.WEEKLY, 'ready': False, 'messages': 0, 'calls': 0,
+              'gemini_saved': bool(os.environ.get('AVARA_GEMINI_KEY', '').strip()), 'beta_only': ai_chat.beta_only(), 'limits': ai_chat.WEEKLY, 'ready': False, 'messages': 0, 'calls': 0,
               'accounts': [], 'beta': [], 'unlimited': [], 'computers': []}
     with db() as con:
         require_licensing(con)
@@ -7921,7 +8009,7 @@ def owner_ai(request: Request, response: Response):
     return result
 
 
-class AiListChange(BaseModel):
+class AiListChange(pay.Signed):
     email: str = Field(min_length=3, max_length=254)
     list: str = Field(pattern=r'^(beta|unlimited)$')
     add: bool
@@ -7930,13 +8018,13 @@ class AiListChange(BaseModel):
 @app.post('/api/owner/ai/list')
 def owner_ai_list(data: AiListChange, request: Request):
     """The only way (besides the database) onto the AI beta list or to unlimited AVARA AI."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     email = data.email.strip().lower()
     table = {'beta': 'ai_beta', 'unlimited': 'ai_unlimited'}[data.list]
     label = {'beta': 'the AI beta list', 'unlimited': 'unlimited AVARA AI'}[data.list]
     with db() as con:
         require_licensing(con)
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         if not ai_ready(con):
             raise HTTPException(503, 'The AVARA AI tables are not in the database yet.')
         row = con.execute('SELECT id FROM users WHERE lower(email)=?', (email,)).fetchone()
@@ -7951,7 +8039,7 @@ def owner_ai_list(data: AiListChange, request: Request):
     return {'message': f"{email} {'added to' if data.add else 'removed from'} {label}."}
 
 
-class AiComputerChange(BaseModel):
+class AiComputerChange(pay.Signed):
     installation_id: str = Field(pattern=r'^ins_[a-f0-9]{24}$')
     label: str = Field(default='', max_length=60)
     add: bool
@@ -7960,10 +8048,10 @@ class AiComputerChange(BaseModel):
 @app.post('/api/owner/ai/computer')
 def owner_ai_computer(data: AiComputerChange, request: Request):
     """The owner licence for AVARA AI: unlimited for one of the owner's own computers, by its installation ID."""
-    actor = owner_session(request)
+    reviewer, actor = pay.owner_change(request, data)
     with db() as con:
         require_licensing(con)
-        pay.begin_change(con)
+        pay.begin_change(con, reviewer)
         if not ai_ready(con):
             raise HTTPException(503, 'The AVARA AI tables are not in the database yet.')
         if data.add:

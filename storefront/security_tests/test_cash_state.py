@@ -171,7 +171,7 @@ def test_one_of_many_different_changes_wins(shop):  # noqa: F811
         client.cookies.update(shop.owner.cookies)
         if n % 2:
             return 'plan', client.post(f'/api/owner/entitlements/{entitlement}', headers=shop.owner_headers, json={
-                'action': 'extend', 'days': 30, 'version': version}).status_code
+                'action': 'extend', 'days': 30, 'version': version, 'confirm': SIGNED}).status_code
         return 'cash', client.post(CASH, headers=shop.owner_headers, json={**body, 'request_id': f'cash-request-30000{n}', 'again': True, 'confirm': SIGNED}).status_code
 
     with ThreadPoolExecutor(6) as pool:
