@@ -15,6 +15,7 @@ import shutil
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -25,12 +26,15 @@ args = parser.parse_args()
 if os.getenv('RENDER') or os.getenv('AVARA_STORE_DATABASE_URL'):
     sys.exit('Refusing to run: a hosting or database setting is present. The preview only uses its own temporary files.')
 
+# Starts from nothing: whatever keys, addresses or provider settings this computer has, the practice website never sees them.
+KEEP = {'PATH', 'PATHEXT', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'LANG', 'LC_ALL'}
+for name in list(os.environ):
+    if name.upper() not in KEEP and not name.upper().startswith('PYTHON'):
+        del os.environ[name]
+
 folder = Path(tempfile.gettempdir()) / 'avara-pay-preview'
 shutil.rmtree(folder, ignore_errors=True)
 folder.mkdir()
-for name in ('BREVO_API_KEY', 'RESEND_API_KEY', 'AVARA_STORE_SMTP_USER', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY',
-             'AVARA_PAY_QR_SHA256', 'AVARA_PAY_PILOT'):
-    os.environ.pop(name, None)
 base = f'http://{args.lan or "localhost"}:{args.port}'
 owner_key, mobile_key = secrets.token_urlsafe(24), secrets.token_urlsafe(40)
 os.environ.update({
@@ -38,7 +42,7 @@ os.environ.update({
     'AVARA_STORE_ADMIN_KEY': owner_key, 'AVARA_OWNER_MOBILE_KEY': mobile_key, 'AVARA_OWNER_DATA_MODE': 'synthetic',
     'AVARA_TICKET_SIGNING_KEY': base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
     'AVARA_STORE_SECURE_COOKIE': '0', 'AVARA_PAY_ENABLED': '1', 'AVARA_PAY_CASH': '1', 'AVARA_PAY_SECRET': secrets.token_urlsafe(40),
-    'AVARA_PAY_REVIEWERS': 'reviewer@example.test', 'AVARA_STORE_PUBLIC_URL': base, 'AVARA_PAY_PRINT_CODES': '1',
+    'AVARA_PAY_REVIEWERS': 'reviewer@example.test', 'AVARA_STORE_PUBLIC_URL': base,
 })
 
 import qrcode  # noqa: E402
@@ -50,6 +54,18 @@ from storefront import licensing, pay, server  # noqa: E402
 from storefront.owner_recovery_codes import make  # noqa: E402
 
 recovery_codes, os.environ['AVARA_OWNER_RECOVERY_HASHES'] = make(3)
+
+
+def practice_email(to: str, subject: str, body: str, _transport: str) -> None:
+    """The mailbox of the practice website is this window. Nothing is sent."""
+    print(f'\n--- Practice email, not sent. To {to}: {subject}\n{body}\n---', flush=True)
+
+
+def no_internet(*_args, **_kwargs):
+    raise OSError('The practice website never contacts another computer.')
+
+
+server.email_transport, server._send_text_email, urllib.request.urlopen = lambda: 'practice', practice_email, no_internet
 
 PASSWORD = 'synthetic-password'
 REVIEWER_PASSWORD = 'synthetic-reviewer-password'

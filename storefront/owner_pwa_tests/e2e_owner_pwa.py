@@ -74,7 +74,7 @@ def set_up(page, opener, trusted=None):
     else:
         page.get_by_role('button', name='Email me a code').click()
     page.get_by_label('Code from the email').wait_for()
-    page.get_by_label('Code from the email').fill(re.findall(r'local setup code for \S+: (\w+)', log())[-1])
+    page.get_by_label('Code from the email').fill(re.findall(r'Setup code: (\w+)', log())[-1])
     page.get_by_role('button', name='Continue', exact=True).click()
     page.get_by_role('button', name=re.compile('^Turn on')).click()
     page.locator('dialog .ap-good', has_text='can now approve').wait_for()

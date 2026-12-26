@@ -193,32 +193,35 @@
   /* Every device is lost: a written code starts a day of waiting. Any device that still works can cancel it from Home. */
   function recover(done) {
     const note = notice(), mail = field('Your authorised email', {type: 'email', autocomplete: 'email', inputmode: 'email'}), code = field('Written recovery code', {autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 64});
-    const open = modal('Lost every device?', el('p', 'ap-muted', 'Enter one of the recovery codes you wrote on paper. Nothing can be approved for 24 hours. After that you finish the recovery with a new device, and the lost ones stop working. Still have one device? Use “Add another device” there instead.'), mail, code, button('Start recovery', 'danger', async () => {
+    const open = modal('Lost every device?', el('p', 'ap-muted', 'Enter one of the recovery codes you wrote on paper. Nothing can be approved or changed until it is over. 24 hours after the warning emails are sent, you finish the recovery with a new device, and the lost ones stop working. Still have one device? Use “Add another device” there instead.'), mail, code, button('Start recovery', 'danger', async () => {
       const answer = await call('/api/owner/pay/recovery/start', {email: mail.input.value, recovery_code: code.input.value}); open.close(); info = null; done(answer.message);
     }, note), note, button('Close', 'quiet', () => open.close()));
   }
   function recoveryCard(d, done) {
     if (!d.recovery) return null;
-    const out = notice(), ready = d.recovery.ready_at <= d.server_time;
-    return box('ap-card', el('h3', '', 'Device recovery is open'), el('p', '', `For ${d.recovery.email}. Nothing can be approved until it is finished or cancelled. ` + (ready ? `Finish it by ${when(d.recovery.expires)}.` : `It can be finished from ${when(d.recovery.ready_at)}.`)),
+    const r = d.recovery, out = notice(), ready = r.ready_at && r.ready_at <= d.server_time, agreed = r.supervised_at <= d.server_time;
+    const mailed = {sent: ready ? `Finish it by ${when(r.expires)}.` : `It can be finished from ${when(r.ready_at)}.`, waiting: 'The warning emails are not sent yet. The 24 hours start when they are.', failed: 'The warning emails could not be sent, so an emailed code cannot finish it.'}[r.notices];
+    return box('ap-card', el('h3', '', 'Device recovery is open'), el('p', '', `For ${r.email}. Nothing can be approved or changed until it is finished or cancelled. ${mailed}`),
+      r.notices === 'sent' ? null : el('p', 'ap-muted', `If the emails cannot be sent: the holder of the hosting account can agree to this recovery instead. Request number ${r.request}. It can then be finished from ${when(r.supervised_at)} until ${when(r.expires)}.`),
       ready ? button('Finish the recovery on this device', 'primary', async () => setupDevice(done, {recovery: true}), out) : null,
+      agreed && r.notices !== 'sent' ? button('Finish with the supervisor’s code', '', async () => setupDevice(done, {supervised: true, email: r.email}), out) : null,
       button('Cancel recovery', 'danger', async () => { await decide('/api/owner/pay/recovery/cancel', {}, 'Cancel the recovery. Your devices keep working and every other device is signed out.'); info = null; done(); }, out), out);
   }
 
   /* The first passkey needs the emailed code. After that a trusted device confirms each new one: how = {add, email} is that device's half.
-     how = {recovery} finishes a recovery. Leaving the phone app for the mailbox closes this box, so a code can also be entered later. */
+     how = {recovery} finishes a recovery, {supervised} with a code from the hosting account's holder instead of an email. Leaving the phone app for the mailbox closes this box, so a code can also be entered later. */
   async function setupDevice(done, how = {}) {
-    const first = (await loadInfo()).first_device, {add, recovery} = how;
+    const first = (await loadInfo()).first_device, {add, supervised, recovery = supervised} = how;
     const note = notice(), good = el('p', 'ap-good'), steps = el('div'); good.setAttribute('role', 'status');
     const mail = field('Your authorised email', {type: 'email', autocomplete: 'email', inputmode: 'email', value: how.email || ''}), guide = el('ol', 'ap-muted ap-steps');
     if (!add && !first && !recovery) ['On a device that is already set up, open the Owner page. Go to Advanced, Settings and choose “Add another device”. In the phone app it is under More.', 'Confirm there. A code is emailed to the authorised address.', 'Enter that code here within 30 minutes.'].forEach(text => guide.append(el('li', '', text)));
-    const open = modal(add ? 'Add another device' : recovery ? 'Finish the recovery' : 'Set up this device', guide.children.length ? guide : el('p', 'ap-muted', add ? 'Confirm with the passkey on this device. Then a code is emailed, and you enter it on the new device.' : recovery ? 'Enter the same written code again. We email a second code, and then this device replaces the lost ones.' : 'Once per device. We email a code to the authorised address, then this device can sign in and approve payments.'), mail, steps, good, note);
+    const open = modal(add ? 'Add another device' : recovery ? 'Finish the recovery' : 'Set up this device', guide.children.length ? guide : el('p', 'ap-muted', add ? 'Confirm with the passkey on this device. Then a code is emailed, and you enter it on the new device.' : supervised ? 'Enter the code the holder of the hosting account gave you. Then this device replaces the lost ones.' : recovery ? 'Enter the same written code again. We email a second code, and then this device replaces the lost ones.' : 'Once per device. We email a code to the authorised address, then this device can sign in and approve payments.'), mail, steps, good, note);
     const finish = async (proof, extra) => {
       good.textContent = (await call('/api/owner/pay/setup/finish', {...proof, ...extra})).message; steps.replaceChildren(); mail.hidden = guide.hidden = true; info = null; if (done) done();
     };
     const send = async (extra = {}) => { good.textContent = (await decide('/api/owner/pay/setup/code', {email: mail.input.value, ...extra}, 'Let one more device sign in and approve payments.')).message; };
     const enterCode = () => {
-      const code = field('Code from the email', {autocomplete: 'one-time-code', autocapitalize: 'off', spellcheck: 'false'});
+      const code = field(supervised ? 'Supervisor’s code' : 'Code from the email', {autocomplete: 'one-time-code', autocapitalize: 'off', spellcheck: 'false'});
       steps.replaceChildren(code, button('Continue', 'primary', async () => {
         const proof = {email: mail.input.value, code: code.input.value}; let d = await call('/api/owner/pay/setup/start', proof); good.textContent = '';
         if (d.publicKey && canPasskey(d.origin)) {
@@ -235,6 +238,7 @@
       }, note)); (mail.input.value ? code : mail).input.focus();
     };
     if (add) steps.append(button('Confirm and email the code', 'primary', async () => { await send(); mail.hidden = true; steps.replaceChildren(el('p', '', 'Now open the Owner page or app on the new device, choose to set up that device and enter the code.')); }, note));
+    else if (supervised) enterCode();
     else if (recovery) { const written = field('Written recovery code', {autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 64}); steps.append(written, button('Email me a code', 'primary', async () => { if (!written.input.value.trim()) throw new Error('Enter the written recovery code.'); await send({recovery_code: written.input.value}); enterCode(); }, note), button('I already have the emailed code', '', async () => enterCode(), note)); }
     else if (first) steps.append(button('Email me a code', 'primary', async () => { await send(); enterCode(); }, note), button('I already have a code', '', async () => enterCode(), note));
     else enterCode();

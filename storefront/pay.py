@@ -52,6 +52,15 @@ CONFIRM_SECONDS = 180
 MAX_PASSKEYS = 10
 RECOVERY_WAIT = 24 * 3600  # time for a device that still exists, or somebody reading the mailbox, to stop a recovery
 RECOVERY_OPEN = 48 * 3600  # then it must be finished, or it lapses and the old devices carry on
+RECOVERING = ('recovery', 'supervised')  # the two ways to finish one: the warning emails went out, or the hosting account's holder agreed
+SETUP_SECONDS = 30 * 60
+SETUP_KIND = 'pay_setup_code'  # the only queued email that carries a secret: its text is encrypted, and wiped once it is of no use
+UNSENT = "SELECT COUNT(*) FROM pay_outbox WHERE status='failed' AND COALESCE(error,'') NOT IN ('Withdrawn','Replaced by a newer code')"
+CODE_WIPED = 'A one-time setup code. The code itself is never kept.'
+PAUSED = 'Changes are paused because a device recovery is open. Finish it or cancel it first.'
+# What still works in the Owner pages during a recovery: signing in, setting up, the recovery itself and looking things up. Anything new is paused.
+DURING_RECOVERY = re.compile(r'/api/owner/(login|logout|passkey/(start|finish)|pay/(setup/(code|start|finish)|recovery/(start|cancel)|customers|settings/check)'
+                             r'|(early-access|payments|customers)/search|accounts/delete-preview|mobile/(login|logout|customers/search))')
 VPA = r'[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,64}'
 OPEN_STATES = ('awaiting_upload', 'correction_requested')
 LOCKED_STATES = ('under_review', 'correction_requested')  # money may have moved: nothing else may decide these
@@ -140,6 +149,11 @@ def reviewer_emails() -> set[str]:
 def recovery_hash(code: str) -> str:
     """A written recovery code is 130 random bits, so a plain hash cannot be guessed back. See owner_recovery_codes.py."""
     return hashlib.sha256(b'avara-owner-recovery-v1:' + re.sub(r'[^A-Z2-7]', '', code.upper()).encode()).hexdigest()
+
+
+def supervisor_hash(request_number: str, code: str) -> str:
+    """What the hosting account's holder saves in Render to agree to one recovery. It fits only that recovery and that code."""
+    return hashlib.sha256(f'avara-owner-supervisor-v1:{request_number.strip().lower()}:{recovery_hash(code)}'.encode()).hexdigest()
 
 
 def recovery_hashes() -> set[str]:
@@ -310,6 +324,12 @@ def enqueue(con, key: str, user_id, to_email: str, kind: str, subject: str, body
                 (key[:160], user_id, to_email, kind, subject[:200], body[:20000], now, now))
 
 
+def _wipe_setup_codes(con, why: str, created_by: int, email: str | None = None) -> None:
+    """Codes that can no longer be used are not sent any more, and their text goes. The row stays as a record."""
+    con.execute("UPDATE pay_outbox SET status='failed', error=?, body=? WHERE kind=? AND status IN ('pending','sending') AND created<=? "
+                'AND to_email=COALESCE(?,to_email)', (why, CODE_WIPED, SETUP_KIND, created_by, email))
+
+
 def tell(con, key: str, user_id: int, kind: str, subject: str, lines: list[str]) -> None:
     row = con.execute('SELECT name,email FROM users WHERE id=?', (user_id,)).fetchone()
     if row and not _store.deleted_placeholder(row[1]):
@@ -323,7 +343,7 @@ def tell_reviewers(con, key: str, subject: str, lines: list[str]) -> None:
 
 
 def send_outbox(limit: int = 20) -> int:
-    """Send what is due. A row is claimed before sending, so two workers never send it together.
+    """Send what is due. A row is claimed before sending, so two workers never send it together. Nothing else reads the queued texts.
 
     shortcut: if the process dies between the provider accepting and the row being marked, that one email repeats.
     """
@@ -333,6 +353,7 @@ def send_outbox(limit: int = 20) -> int:
             if not ready(con):
                 return 0
             now = int(time.time())
+            _wipe_setup_codes(con, 'Expired', now - SETUP_SECONDS)
             due = con.execute("SELECT id,user_id,to_email,kind,subject,body,attempts FROM pay_outbox WHERE "
                               "status IN ('pending','sending') AND next_attempt<=? ORDER BY created LIMIT ?",
                               (now, limit)).fetchall()
@@ -348,7 +369,7 @@ def send_outbox(limit: int = 20) -> int:
             try:
                 if not transport:
                     raise OSError('No email service is configured')
-                _store._send_text_email(to_email, subject, body, transport)
+                _store._send_text_email(to_email, subject, unseal(body) if kind == SETUP_KIND else body, transport)
             except Exception as exc:  # any provider failure is retried, never raised into the loop
                 error = type(exc).__name__
             now = int(time.time())
@@ -356,13 +377,16 @@ def send_outbox(limit: int = 20) -> int:
                 if error is None:
                     con.execute("UPDATE pay_outbox SET status='sent', sent_at=?, error=NULL WHERE id=?", (now, key))
                     sent += 1
-                else:
-                    con.execute('UPDATE pay_outbox SET status=?, next_attempt=?, error=? WHERE id=?',
+                else:  # a code withdrawn meanwhile is already 'failed' and stays so
+                    con.execute("UPDATE pay_outbox SET status=?, next_attempt=?, error=? WHERE id=? AND status='sending'",
                                 ('failed' if attempts >= 7 else 'pending', now + min(6 * 3600, 60 * 2 ** attempts), error, key))
+                if kind == SETUP_KIND and (error is None or attempts >= 7):
+                    con.execute('UPDATE pay_outbox SET body=? WHERE id=?', (CODE_WIPED, key))
                 if _store.licensing_ready(con):
                     con.execute('INSERT INTO email_log(at,user_id,to_email,kind,subject,status,error,ref,body) '
                                 'VALUES (?,?,?,?,?,?,?,?,?)', (now, user_id, to_email, kind, subject,
-                                                               'sent' if error is None else 'failed', error, key, body))
+                                                               'sent' if error is None else 'failed', error, key,
+                                                               CODE_WIPED if kind == SETUP_KIND else _store.hide_codes(body)))
     except Exception as exc:  # database details may be private
         logger.warning('Payment email outbox failed (%s)', type(exc).__name__)
     return sent
@@ -634,7 +658,37 @@ def recovery(con) -> dict | None:
     """The one open recovery. It lives among the challenges, so it ends by itself; no session can answer it as a challenge."""
     row = con.execute("SELECT session_hash,challenge,expires FROM pay_challenges WHERE id='recovery' AND expires>?",
                       (int(time.time()),)).fetchone()
-    return {**json.loads(row[1]), 'code': row[0], 'expires': row[2]} if row else None
+    if not row:
+        return None
+    found = {**json.loads(row[1]), 'code': row[0], 'expires': row[2]}
+    # The day of waiting protects nobody who was not warned: it counts from the moment the mail service took the last warning.
+    # shortcut: "took" is all the server learns; an address that bounces later is not seen. Read the provider's delivery events if that matters.
+    warned = con.execute('SELECT status,sent_at FROM pay_outbox WHERE id LIKE ?', (f"recovery-started:{found['code'][:32]}:%",)).fetchall()
+    states = {r[0] for r in warned}
+    found['notices'] = 'sent' if states == {'sent'} else 'waiting' if states and 'failed' not in states else 'failed'
+    found['ready_at'] = max(r[1] for r in warned) + RECOVERY_WAIT if found['notices'] == 'sent' else None
+    found['supervised_at'] = found['started'] + RECOVERY_WAIT
+    found['request'] = fingerprint('recovery-request', f"{found['code']}:{found['started']}")[:12]
+    return found
+
+
+def paused_by_recovery(con) -> None:
+    if ready(con) and recovery(con):
+        raise HTTPException(409, PAUSED)
+
+
+def begin_change(con) -> None:
+    """How every Owner change to plans, orders, accounts or commissions begins: under the lock that a recovery and an approval also take."""
+    con.execute('BEGIN IMMEDIATE')
+    paused_by_recovery(con)
+
+
+def pause_owner_changes(request) -> None:
+    """For every signed-in Owner request, so a route nobody thought of is paused too. begin_change() repeats it under the lock."""
+    path = getattr(getattr(request, 'url', None), 'path', '')
+    if str(getattr(request, 'method', 'GET')).upper() not in ('GET', 'HEAD', 'OPTIONS') and not DURING_RECOVERY.fullmatch(path):
+        with _store.db() as con:
+            paused_by_recovery(con)
 
 
 def _trusted_state(con) -> str:
@@ -653,7 +707,7 @@ def _grant_holds(con, email: str, by: str, state: str) -> bool:
         return False
     open_recovery = recovery(con)
     if by == 'recovery':
-        return bool(open_recovery and open_recovery['email'] == email and open_recovery['ready_at'] <= time.time())
+        return bool(open_recovery and open_recovery['email'] == email and open_recovery['ready_at'] and open_recovery['ready_at'] <= time.time())
     rows = con.execute('SELECT credential_id,email FROM pay_passkeys').fetchall()
     if by == 'first':
         return not rows
@@ -663,6 +717,7 @@ def _grant_holds(con, email: str, by: str, state: str) -> bool:
 def _withdraw(con, request: Request) -> None:
     """After a passkey was removed or a recovery moved: no code, question or other sign-in from before stays usable."""
     con.execute('UPDATE pay_reviewers SET code_hash=NULL, code_expires=0')
+    _wipe_setup_codes(con, 'Withdrawn', int(time.time()))
     con.execute("DELETE FROM pay_challenges WHERE id<>'recovery'")
     con.execute('DELETE FROM owner_sessions WHERE token_hash<>?', (_session_hash(request),))
 
@@ -684,21 +739,38 @@ def confirm_options(request: Request, action_hash: str) -> dict:
 
 
 class Reviewer(str):
-    """The email of whoever confirmed, with the passkey that did it: removing that passkey also ends what it just confirmed."""
-    credential = None
+    """The email of whoever confirmed, with the passkey and the sign-in that did it: when either ends, so does what it just confirmed."""
+    credential = session = None
+
+
+def device_limit(bucket: str, limit: int, window: int) -> bool:
+    """A limit that never stands between a device that still works and Cancel recovery: a passkey's answer cannot be guessed, and a used-up
+    limit must not help whoever started the recovery. Returns whether the limit still had room."""
+    try:
+        _store.rate_limit(bucket, limit, window)
+    except HTTPException:
+        with _store.db() as con:
+            if not (ready(con) and recovery(con)):
+                raise
+        return False
+    return True
 
 
 def confirmed(request: Request, data: Signed) -> str | None:
     """Who confirmed exactly this request, or None when nobody has yet. Runs before the money transaction, so a wrong or
     reused confirmation is spent and counted even though nothing else is written."""
-    _store.rate_limit(f'pay-action:{_session_hash(request)[:16]}', 60, 900)  # a decision is two calls
+    limit = device_limit if request.url.path == '/api/owner/pay/recovery/cancel' else _store.rate_limit
+    limit(f'pay-action:{_session_hash(request)[:16]}', 60, 900)  # a decision is two calls
     proof = data.confirm
     if proof is None:
         return None
-    _store.rate_limit(f'pay-confirm-ip:{_store.client_ip(request)}', 30, 900)
+    limit(f'pay-confirm-ip:{_store.client_ip(request)}', 30, 900)
     if proof.credential is None:
-        return _password_confirmed(proof)
-    return _passkey_owner(proof.credential, _take_challenge(request, proof.challenge_id, _action_hash(request, data)))
+        person = _password_confirmed(proof)
+    else:
+        person = _passkey_owner(proof.credential, _take_challenge(request, proof.challenge_id, _action_hash(request, data)))
+    person.session = None if request.headers.get('authorization') else _session_hash(request)
+    return person
 
 
 def start_decision(request: Request, data: Signed, phone: bool = False) -> str | None:
@@ -735,7 +807,7 @@ def _passkey_owner(credential: dict, challenge: bytes | None) -> str:
     return person
 
 
-def _password_confirmed(proof: Confirm) -> str:
+def _password_confirmed(proof: Confirm) -> Reviewer:
     email = proof.email.strip().lower()
     failures = f'pay-confirm-fail:{email[:80]}'
     if _store.rate_limit_hits(failures, 900) >= 5:
@@ -749,14 +821,14 @@ def _password_confirmed(proof: Confirm) -> str:
             and hmac.compare_digest(bytes(row[1]), _store._hash_password(proof.password, bytes(row[0])))):
         _store.rate_limit(failures, 5, 900)
         raise HTTPException(403, 'Wrong approval password.')
-    return email
+    return Reviewer(email)
 
 
 def authorise(con, email: str | None, recovering: bool = False) -> None:
-    """Last step before the first write, inside the money transaction: somebody confirmed and is still authorised.
+    """Last step before the first write, inside the money transaction and after its BEGIN IMMEDIATE: somebody confirmed and is still authorised.
     An open recovery stops everything except signing in and cancelling it."""
     if not recovering and recovery(con):
-        raise HTTPException(409, 'Approvals are paused because a device recovery is open. Finish it or cancel it first.')
+        raise HTTPException(409, PAUSED)
     if email is None:
         raise ConfirmNeeded
     if email not in reviewer_emails() or not con.execute(
@@ -765,6 +837,9 @@ def authorise(con, email: str | None, recovering: bool = False) -> None:
     used = getattr(email, 'credential', None)
     if used and not con.execute('SELECT 1 FROM pay_passkeys WHERE credential_id=? AND email=?', (used, str(email))).fetchone():
         raise HTTPException(403, 'This passkey was removed. Nothing was changed.')
+    signed_in = getattr(email, 'session', None)
+    if signed_in and not con.execute('SELECT 1 FROM owner_sessions WHERE token_hash=? AND expires>?', (signed_in, int(time.time()))).fetchone():
+        raise HTTPException(401, 'You were signed out meanwhile. Nothing was changed. Sign in and try again.')
 
 
 class PasskeySignIn(BaseModel):
@@ -1201,7 +1276,7 @@ def install(app, store) -> None:
 
     @app.post('/api/owner/passkey/start')
     def passkey_start(data: PasskeySignIn, request: Request):
-        limited(f'sign-in-start:{store.client_ip(request)}', 30, 900)
+        device_limit(f'pay-sign-in-start:{store.client_ip(request)}', 30, 900)
         site = passkey_site()
         with store.db() as con:
             if not site or not ready(con) or not any(p['passkeys'] for p in approvers(con)):
@@ -1215,13 +1290,14 @@ def install(app, store) -> None:
     @app.post('/api/owner/passkey/finish')
     def passkey_finish(data: PasskeyAnswer, request: Request):
         ip = store.client_ip(request)
-        limited(f'sign-in:{ip}', 10, 900)
+        within = device_limit(f'pay-sign-in:{ip}', 10, 900)
         try:
             email = _passkey_owner(data.credential, _take_challenge(request, data.challenge_id, sign_in_hash(data.role)))
             return store.start_owner_session(request, data.role, 'owner_passkey_login', f'reviewer:{email}',
                                              lambda con: authorise(con, email, recovering=True))
         except HTTPException:
-            store.record('anonymous', 'owner_passkey_login_failed', None, None, ip)
+            if within:  # the audit log is never emptied: past the limit a wrong answer is refused without another line
+                store.record('anonymous', 'owner_passkey_login_failed', None, None, ip)
             raise
 
     # ---- reviewer identity
@@ -1230,7 +1306,13 @@ def install(app, store) -> None:
 
     def setup_code(con, email: str, code: str) -> str:
         """Proves the mailbox of somebody on the hosting allow list. Wrong tries are counted. Returns what allowed the code:
-        'first', 'recovery' or the trusted device, and only while that still stands."""
+        'first', 'recovery', 'supervised' or the trusted device, and only while that still stands."""
+        open_recovery, agreed = recovery(con), os.getenv('AVARA_OWNER_RECOVERY_SUPERVISOR', '').strip().lower()
+        if open_recovery and email == open_recovery['email'] and re.fullmatch('[0-9a-f]{64}', agreed) and hmac.compare_digest(
+                agreed, supervisor_hash(open_recovery['request'], code)):  # 130 random bits, for this one recovery: needs no mailbox
+            if open_recovery['supervised_at'] > time.time():
+                raise HTTPException(409, f"This recovery can be finished from {when(open_recovery['supervised_at'])}.")
+            return 'supervised'
         row = con.execute('SELECT code_hash,code_expires,code_tries FROM pay_reviewers WHERE email=?', (email,)).fetchone()
         if email in reviewer_emails() and row and row[0] and row[1] > time.time() and row[2] < 5:
             by, _, rest = row[0].partition('.')
@@ -1265,6 +1347,9 @@ def install(app, store) -> None:
                 found = recovery(con)
                 if not found or found['email'] != email or not hmac.compare_digest(found['code'], recovery_hash(data.recovery_code)):
                     raise HTTPException(403, 'No open recovery matches this email and recovery code.')
+                if not found['ready_at']:
+                    raise HTTPException(409, 'The warning about this recovery could not be emailed to everybody, so an emailed code cannot finish it. '
+                                             'Ask the holder of the hosting account to supervise it.')
                 if found['ready_at'] > now:
                     raise HTTPException(409, f"This recovery can be finished from {when(found['ready_at'])}.")
                 by = 'recovery'
@@ -1276,17 +1361,15 @@ def install(app, store) -> None:
             else:
                 by = 'first'
             state = _trusted_state(con)
-            grant = f'{by}.{state}.{_grant_mac(email, by, state, now + 1800, code)}'
+            grant = f'{by}.{state}.{_grant_mac(email, by, state, now + SETUP_SECONDS, code)}'
             con.execute("INSERT INTO pay_reviewers(email,state,code_hash,code_expires,updated) VALUES (?,'invited',?,?,?) "
                         'ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash, code_expires=excluded.code_expires, '
-                        'code_tries=0, updated=excluded.updated', (email, grant, now + 1800, now))
-            # the code is part of the key: two requests in one second are two emails, and only the newest code works
-            enqueue(con, f"enroll:{email}:{fingerprint('enroll', code)[:16]}", None, email, 'pay_admin', 'Your AVARA payment approval code',
-                    f'Setup code: {code}\nIt lasts 30 minutes. If you did not ask for it, somebody is signed in to your Owner '
-                    'page: change the Owner key.')
+                        'code_tries=0, updated=excluded.updated', (email, grant, now + SETUP_SECONDS, now))
+            _wipe_setup_codes(con, 'Replaced by a newer code', now, email)
+            enqueue(con, f'enroll:{email}:{secrets.token_hex(8)}', None, email, SETUP_KIND, 'Your AVARA payment approval code',
+                    seal(f'Setup code: {code}\nIt lasts 30 minutes. If you did not ask for it, somebody is signed in to your Owner '
+                         'page: change the Owner key.'))
             store.audit(con, actor, 'pay_reviewer_code_sent', f'reviewer:{email}', {'allowed_by': by}, store.client_ip(request))
-        if os.getenv('RENDER') != 'true' and os.getenv('AVARA_PAY_PRINT_CODES') == '1':  # local preview only
-            logger.warning('AVARA Pay local setup code for %s: %s', email, code)
         background_tasks.add_task(send_outbox)
         return no_store(answer)
 
@@ -1302,7 +1385,7 @@ def install(app, store) -> None:
         with store.db() as con:
             require_ready(con)
             by = setup_code(con, email, data.code)
-            keys = [] if by == 'recovery' else [r[0] for r in con.execute('SELECT credential_id FROM pay_passkeys WHERE email=?', (email,)).fetchall()]
+            keys = [] if by in RECOVERING else [r[0] for r in con.execute('SELECT credential_id FROM pay_passkeys WHERE email=?', (email,)).fetchall()]
         if not site:
             return no_store({'has_passkey': bool(keys)})
         if len(keys) >= MAX_PASSKEYS:
@@ -1345,13 +1428,13 @@ def install(app, store) -> None:
             require_ready(con)
             con.execute('BEGIN IMMEDIATE')
             by = setup_code(con, email, data.code)
-            if by == 'recovery' and not checked:
+            if by in RECOVERING and not checked:
                 raise HTTPException(400, 'Finish the recovery with a passkey.')
             if checked:
                 credential_id = base64.urlsafe_b64encode(checked.credential_id).rstrip(b'=').decode()
                 if con.execute('SELECT 1 FROM pay_passkeys WHERE credential_id=?', (credential_id,)).fetchone():
                     raise HTTPException(409, 'This passkey is already saved.')
-                if by == 'recovery':  # the lost devices end in the same step in which the new one begins
+                if by in RECOVERING:  # the lost devices end in the same step in which the new one begins
                     con.execute('DELETE FROM pay_passkeys WHERE email=?', (email,))
                     con.execute("DELETE FROM pay_challenges WHERE id='recovery'")
                 elif con.execute('SELECT COUNT(*) FROM pay_passkeys WHERE email=?', (email,)).fetchone()[0] >= MAX_PASSKEYS:
@@ -1367,13 +1450,15 @@ def install(app, store) -> None:
             con.execute("UPDATE pay_reviewers SET state='active', salt=?, password=?, code_hash=NULL, code_expires=0, updated=? "
                         'WHERE email=?', (salt, password, now, email))
             con.execute('UPDATE pay_reviewers SET code_hash=NULL, code_expires=0')  # every other open code was for the devices as they were
-            if by == 'recovery':
+            _wipe_setup_codes(con, 'Withdrawn', now)
+            if by in RECOVERING:
                 _withdraw(con, request)
             how = 'a passkey' if checked else 'an approval password'
             store.audit(con, actor, 'pay_reviewer_enrolled', f'reviewer:{email}',
                         {'with': how, 'allowed_by': by, **({'id': device_id(credential_id), 'device': data.device} if checked else {})}, store.client_ip(request))
             tell_reviewers(con, f'enrolled:{email}:{secrets.token_hex(8)}', 'AVARA Pay: somebody can now approve payments',
-                           [f'{email} saved {how} at {when(now)}.' + (' Their earlier devices were removed by the recovery.' if by == 'recovery' else ''),
+                           [f'{email} saved {how} at {when(now)}.' + (' Their earlier devices were removed by the recovery.' if by in RECOVERING else '')
+                            + (' The holder of the hosting account agreed to it.' if by == 'supervised' else ''),
                             'If this was not you, change the Owner key and remove that device now.'])
         background_tasks.add_task(send_outbox)
         return no_store({'message': f'Done. {email} can now approve payments with {how}.'})
@@ -1410,8 +1495,7 @@ def install(app, store) -> None:
             require_ready(con)
             con.execute('BEGIN IMMEDIATE')
             authorise(con, confirmed_by)
-            owners = {r[0] for r in con.execute('SELECT email FROM pay_passkeys').fetchall()}
-            if owners == {email}:
+            if not {p['email'] for p in approvers(con) if p['passkeys']} - {email}:  # passkeys of people off the allow list approve nothing
                 raise HTTPException(409, 'Nobody else has a passkey. Set up another person first, or remove single devices.')
             con.execute("UPDATE pay_reviewers SET state='revoked', code_hash=NULL, salt=NULL, password=NULL, updated=? "
                         'WHERE email=?', (now, email))
@@ -1438,7 +1522,10 @@ def install(app, store) -> None:
             con.execute('BEGIN IMMEDIATE')
             if recovery(con):
                 raise HTTPException(409, 'A recovery is already open.')
-            known = any(hmac.compare_digest(code, h) for h in recovery_hashes()) and email in {p['email'] for p in approvers(con) if p['passkeys']}
+            usable = {p['email'] for p in approvers(con) if p['passkeys']}
+            if not usable and con.execute('SELECT 1 FROM pay_passkeys').fetchone():  # every passkey belongs to somebody taken off the
+                usable = reviewer_emails()                                           # allow list: nobody could approve, cancel or set up again
+            known = any(hmac.compare_digest(code, h) for h in recovery_hashes()) and email in usable
             # the audit log cannot be changed or emptied, so a code stays used even after a cancelled recovery
             if not known or con.execute("SELECT 1 FROM audit_log WHERE action='pay_recovery_started' AND target=?", (f'recovery:{code}',)).fetchone():
                 store.audit(con, actor, 'pay_recovery_refused', f'reviewer:{email[:80]}', None, ip)
@@ -1449,15 +1536,15 @@ def install(app, store) -> None:
                 return JSONResponse({'detail': 'This email and recovery code cannot start a recovery.'}, 403, background=background_tasks)
             con.execute("DELETE FROM pay_challenges WHERE id='recovery'")
             con.execute("INSERT INTO pay_challenges(id,session_hash,action_hash,challenge,expires) VALUES ('recovery',?,'recovery',?,?)",
-                        (code, json.dumps({'email': email, 'ready_at': now + RECOVERY_WAIT}), now + RECOVERY_WAIT + RECOVERY_OPEN))
+                        (code, json.dumps({'email': email, 'started': now}), now + RECOVERY_WAIT + RECOVERY_OPEN))
             _withdraw(con, request)
             store.audit(con, actor, 'pay_recovery_started', f'recovery:{code}', {'for': email}, ip)
             tell_reviewers(con, f'recovery-started:{code[:32]}', 'AVARA Pay: device recovery started',
                            [f'For {email} at {when(now)}. Nothing can be approved until it is finished or cancelled.',
-                            f'It can be finished from {when(now + RECOVERY_WAIT)}. That removes every earlier device of {email}.',
+                            f'It can be finished about 24 hours after this email. That removes every earlier device of {email}.',
                             'If this was not you, open the Owner page on a device that is set up, choose Cancel recovery, and change the Owner key.'])
         background_tasks.add_task(send_outbox)
-        return no_store({'message': f'Recovery started. You can finish it from {when(now + RECOVERY_WAIT)}.'})
+        return no_store({'message': 'Recovery started. The warning emails are on their way; 24 hours after they are sent you can finish it.'})
 
     @app.post('/api/owner/pay/recovery/cancel')
     def recovery_cancel(data: Signed, request: Request, background_tasks: BackgroundTasks):
@@ -1493,7 +1580,7 @@ def install(app, store) -> None:
             total, month, paying, paid, other, failed = store.single_values(con, (f'SELECT {net} {real}',),
                 (f'SELECT {net} {real} AND p.occurred_at>?', now - 30 * DAY),
                 (f'SELECT COUNT(*) FROM (SELECT p.account_id {real} GROUP BY p.account_id HAVING {net}>0) x',),
-                (active + '>0', now), (active + '<=0', now), ("SELECT COUNT(*) FROM pay_outbox WHERE status='failed'",))
+                (active + '>0', now), (active + '<=0', now), (UNSENT,))
             items = records(con, 'under_review')
             trusted, open_recovery = con.execute('SELECT 1 FROM pay_passkeys').fetchone(), recovery(con)
             people, waiting = approvers(con), waiting_count(con) if len(items) == 100 else len(items)  # the list stops at 100
@@ -1503,7 +1590,7 @@ def install(app, store) -> None:
                          'active_paid': int(paid), 'active_other': int(other), 'waiting': waiting, 'items': items[:3],
                          'failed_emails': failed, 'enabled': enabled(), 'cash_enabled': cash_enabled(), 'plans': plans, 'server_time': now,
                          'practice': _local_dir() is not None, 'approvers': len(people), 'first_device': not trusted,
-                         'recovery': open_recovery and {k: open_recovery[k] for k in ('email', 'ready_at', 'expires')},
+                         'recovery': open_recovery and {k: open_recovery[k] for k in ('email', 'ready_at', 'expires', 'notices', 'supervised_at', 'request')},
                          'passkey_origin': site[1] if site and any(p['passkeys'] for p in people) else None})
 
     def customer_views(con, rows, now: int) -> list[dict]:
@@ -1560,7 +1647,7 @@ def install(app, store) -> None:
                                  f'e.source_order_id IN (SELECT x.order_id FROM ({external}) x)', (now,)).fetchone()[0]
             states = {r[0]: (r[1], r[2]) for r in con.execute(
                 'SELECT state,COUNT(*),SUM(amount_paise) FROM pay_checkouts GROUP BY state').fetchall()}
-            stuck = con.execute("SELECT COUNT(*) FROM pay_outbox WHERE status='failed'").fetchone()[0]
+            stuck = con.execute(UNSENT).fetchone()[0]
             shop, owned = saved_merchant(con), devices(con)
             people = [{**p, 'devices': owned.get(p['email'], [])} for p in approvers(con)]
         gross, refunds = int(money.get('receipt') or 0), int(money.get('refund') or 0)
@@ -2044,6 +2131,7 @@ def install(app, store) -> None:
             email = action_start(request, data or Signed())
             with store.db() as con:
                 require_ready(con)
+                con.execute('BEGIN IMMEDIATE')
                 authorise(con, email)
             actor = f'reviewer:{email}'
         result = cleanup(apply)
@@ -2058,13 +2146,14 @@ def daily_cleanup() -> dict:
 
 
 def outbox_loop() -> None:
-    """Retries after restarts and provider outages, and runs the screenshot deletion once a day."""
+    """Retries after restarts and provider outages. Once a day, first after two minutes: the screenshot deletion, and codes in old email records."""
     due = time.time() + 120
     while True:
         time.sleep(60)
         send_outbox()
         if time.time() >= due:
             due = time.time() + DAY
+            _store.hide_stored_codes()
             try:
                 logger.info('pay retention: %s', daily_cleanup())
             except Exception as exc:  # database details may be private

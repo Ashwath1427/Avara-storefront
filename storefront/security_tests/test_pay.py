@@ -200,7 +200,7 @@ class Shop:
     def emailed_code(self, email=REVIEWER):
         current, expires = self.rows('SELECT code_hash,code_expires FROM pay_reviewers WHERE email=?', (email,))[0]
         by, state, mac = current.split('.')
-        codes = [re.search(r'Setup code: (\w+)', b[0]) for b in self.rows('SELECT body FROM pay_outbox WHERE to_email=?', (email,))]
+        codes = [re.search(r'Setup code: (\w+)', body) for to, _subject, body in self.sent if to == email]  # only in the mailbox
         return next(c[1] for c in codes if c and pay._grant_mac(email, by, state, expires, c[1]) == mac)  # fails if it was never emailed
 
     def proof(self, asked, key=None):

@@ -746,6 +746,7 @@ def owner_session(request: Request):
         if not supplied or not hmac.compare_digest(supplied, expected):
             rate_limit(bucket, 10, 900)
             raise HTTPException(401, 'Owner key is incorrect.')
+        pay.pause_owner_changes(request)
         return 'owner:key'
     token = (getattr(request, 'cookies', None) or {}).get(OWNER_COOKIE, '')
     if not token or len(token) > 128:
@@ -759,6 +760,7 @@ def owner_session(request: Request):
         supplied = headers.get('x-csrf-token', '') or headers.get('X-CSRF-Token', '')
         if not supplied or not hmac.compare_digest(supplied, owner_csrf(token)):
             raise HTTPException(403, 'Security check failed. Reload the owner page and try again.')
+    pay.pause_owner_changes(request)
     return 'owner:session:' + hashlib.sha256(token.encode()).hexdigest()[:8]
 
 
@@ -914,6 +916,7 @@ def change_subscription(order_id: int, data: SubscriptionChange, request: Reques
     now = int(time.time())
     with db() as con:
         activation_table(con)
+        pay.begin_change(con)
         if not con.execute('SELECT 1 FROM orders WHERE id=? AND deleted_at IS NULL', (order_id,)).fetchone():
             raise HTTPException(404, 'Order not found. Restore deleted orders before changing them.')
         row = con.execute(
@@ -2350,6 +2353,7 @@ def delete_order(order_id: int, request: Request):
     """Cancel and hide an old website order. Nothing is removed: it sets deleted_at, and restore_order undoes it."""
     actor = owner_session(request)
     with db() as con:
+        pay.begin_change(con)
         if not con.execute('SELECT 1 FROM orders WHERE id=?', (order_id,)).fetchone():
             raise HTTPException(404, 'Order not found.')
         con.execute('UPDATE orders SET deleted_at=? WHERE id=? AND deleted_at IS NULL', (int(time.time()), order_id))
@@ -2363,6 +2367,7 @@ def delete_order(order_id: int, request: Request):
 def restore_order(order_id: int, request: Request):
     actor = owner_session(request)
     with db() as con:
+        pay.begin_change(con)
         if not con.execute('SELECT 1 FROM orders WHERE id=?', (order_id,)).fetchone():
             raise HTTPException(404, 'Order not found.')
         con.execute('UPDATE orders SET deleted_at=NULL WHERE id=?', (order_id,))
@@ -2381,18 +2386,25 @@ def approve_order(order_id: int, data: pay.Signed, request: Request, background_
     transport = email_transport()
     if not transport:
         raise HTTPException(503, 'Customer email delivery is not configured.')
-    with db() as con:
-        row = con.execute(
+    def find(con):
+        return con.execute(
             'SELECT orders.plan,orders.status,users.name,users.email,orders.platform,orders.user_id FROM orders JOIN users ON users.id=orders.user_id WHERE orders.id=? AND orders.deleted_at IS NULL',
             (order_id,),
         ).fetchone()
-        if not row:
+    with db() as con:
+        first = find(con)
+    if first and first[1] != 'approved' and not plan_bundle_ready(first[0], first[4]):  # may ask the file storage: never under the lock
+        raise HTTPException(409, f'Upload {plan_filename(first[0], first[4])} before approving this order.')
+    with db() as con:
+        con.execute('BEGIN IMMEDIATE')  # the same lock as a recovery and a removed passkey: everything below is checked and done as one step
+        row = find(con)
+        if not row or not first:
             raise HTTPException(404, 'Order not found.')
         plan, status, name, email, platform, user_id = row
         if status == 'approved':
             return {'message': f'Order #{order_id} is already approved.', 'status': status}
-        if not plan_bundle_ready(plan, platform):
-            raise HTTPException(409, f'Upload {plan_filename(plan, platform)} before approving this order.')
+        if (plan, platform) != (first[0], first[4]):
+            raise HTTPException(409, 'This order just changed. Reload it and try again.')
         pay.authorise(con, reviewer)
         approved_at = int(time.time())
         updated = con.execute(
@@ -2571,7 +2583,7 @@ def owner_reset_reward_lock(request: Request):
     """Start the game over: forget every past winner and guess, and set a brand-new code."""
     actor = owner_session(request)
     with reward_db() as con:
-        con.execute('BEGIN IMMEDIATE')
+        pay.begin_change(con)
         winners = con.execute('SELECT COUNT(*) FROM reward_claims').fetchone()[0]
         con.execute('DELETE FROM reward_attempts')
         con.execute('DELETE FROM reward_claims')
@@ -3248,6 +3260,39 @@ def _brevo_sender() -> dict:
     return {'name': name or 'AVARA', 'email': email.strip()}
 
 
+_HIDDEN_CODES = (  # one-time codes in an email's text or subject: its record keeps the wording without the code
+    (re.compile(r'(Setup code: |AVARA code is )(?!\(hidden\))[^\s.]+'), r'\1(hidden)'),
+    (re.compile(rf'\b{licensing.CODE_PREFIX}-[A-Z0-9]{{4}}-([A-Z0-9]{{4}})\b'), rf'{licensing.CODE_PREFIX}-••••-\1'))  # as code_hint() writes it
+
+
+def hide_codes(text: str | None) -> str:
+    text = text or ''
+    for pattern, shown in _HIDDEN_CODES:
+        text = pattern.sub(shown, text)
+    return text
+
+
+def hide_stored_codes() -> int:
+    """Email records from before codes were hidden: only the code in them is replaced, no record is removed."""
+    changed = 0
+    try:
+        for table in ('email_log', 'pay_outbox'):
+            with db() as con:
+                if not licensing_ready(con) or table == 'pay_outbox' and not pay.ready(con):
+                    continue
+                done = " AND status IN ('sent','failed')" if table == 'pay_outbox' else ''
+                for key, subject, body in con.execute(f'SELECT id,subject,body FROM {table} WHERE (body LIKE ? OR body LIKE ? OR body LIKE ? OR subject LIKE ?){done}',
+                                                      ('%Setup code: %', '%AVARA code is %', '%AVR-____-____%', '%AVR-____-____%')).fetchall():
+                    if (hide_codes(subject), hide_codes(body)) != (subject, body or ''):
+                        con.execute(f'UPDATE {table} SET subject=?, body=? WHERE id=?', (hide_codes(subject), hide_codes(body), key))
+                        changed += 1
+        if changed:
+            record('server', 'email_codes_hidden', None, {'records': changed})
+    except Exception as exc:  # the texts may be private; tried again tomorrow
+        logger.warning('Hiding codes in old email records failed (%s)', type(exc).__name__)
+    return changed
+
+
 def _send_text_email(to_email: str, subject: str, body: str, transport: str):
     if transport == 'brevo':
         payload = {'sender': _brevo_sender(), 'to': [{'email': to_email}], 'subject': subject, 'textContent': body,
@@ -3314,7 +3359,7 @@ def _deliver_customer_email(user_id, to_email, kind, subject, body, ref):
         with db() as con:
             if licensing_ready(con):
                 con.execute('INSERT INTO email_log(at,user_id,to_email,kind,subject,status,error,ref,body) VALUES (?,?,?,?,?,?,?,?,?)',
-                            (int(time.time()), user_id, to_email, kind, subject[:200], status, error, ref, (body or '')[:20000]))
+                            (int(time.time()), user_id, to_email, kind, hide_codes(subject)[:200], status, error and hide_codes(error), ref, hide_codes(body)[:20000]))
     except Exception as exc:  # Logging must never break the request that triggered the email.
         logger.warning('Email log write failed (%s)', type(exc).__name__)
 
@@ -5370,6 +5415,7 @@ def owner_asp_settings(data: AspTargetSettings, request: Request):
     actor = owner_session(request)
     month, now = _asp_month(), int(time.time())
     with db() as con:
+        pay.begin_change(con)
         if not con.execute('SELECT 1 FROM asp_partners WHERE id=?', (data.partner_id,)).fetchone():
             raise HTTPException(404, 'Partner not found.')
         con.execute('INSERT INTO asp_partner_settings(partner_id,month,join_target,income_target_paise,basic_commission_paise,pro_commission_paise,updated_at,updated_by) '
@@ -5392,6 +5438,7 @@ class AspReferralReview(BaseModel):
 def owner_asp_review(referral_id: int, data: AspReferralReview, request: Request):
     actor, now = owner_session(request), int(time.time())
     with db() as con:
+        pay.begin_change(con)
         row = con.execute('SELECT r.status,r.plan FROM asp_referrals r JOIN asp_referral_owners o ON o.referral_id=r.id '
                           'WHERE r.id=?', (referral_id,)).fetchone()
         if not row:
@@ -5559,7 +5606,7 @@ def owner_archive_record(data: OwnerArchiveRequest, request: Request):
         _role_ready, archive_ready = owner_extension_schema(con)
         if not archive_ready:
             raise HTTPException(503, 'Owner archival schema is unavailable. Apply the reviewed Owner migration before using Archive.')
-        con.execute('BEGIN IMMEDIATE')
+        pay.begin_change(con)
         if data.source_type == 'app_order':
             row = con.execute("SELECT o.status,c.expires_at FROM license_orders o JOIN activation_codes c ON c.code_hash=o.code_hash WHERE o.id=?", (record_id,)).fetchone()
             active = con.execute("SELECT 1 FROM entitlements WHERE source_order_id=? AND state IN ('active','paused') AND expires_at>?", (record_id, now)).fetchone()
@@ -5619,7 +5666,7 @@ def owner_restore_archive(archive_id: str, request: Request):
         _role_ready, archive_ready = owner_extension_schema(con)
         if not archive_ready:
             raise HTTPException(503, 'Owner archival schema is unavailable. Apply the reviewed Owner migration before using Archive.')
-        con.execute('BEGIN IMMEDIATE')
+        pay.begin_change(con)
         row = con.execute('SELECT source_type,record_id FROM owner_archives WHERE id=? AND restored_at IS NULL',
                           (archive_id,)).fetchone()
         if not row:
@@ -5726,6 +5773,7 @@ def owner_reject_order(order_id: int, data: OrderRejection, request: Request, ba
     now = int(time.time())
     with db() as con:
         require_licensing(con)
+        pay.begin_change(con)
         row = con.execute('SELECT o.code_hash, o.installation_id, c.hint, p.name, o.price_inr FROM license_orders o '
                           'JOIN activation_codes c ON c.code_hash=o.code_hash JOIN plans p ON p.id=o.plan_id '
                           'WHERE o.id=? AND o.status=?', (order_id, 'pending')).fetchone()
@@ -5752,6 +5800,7 @@ def owner_hold_order(order_id: int, data: OrderHold, request: Request, backgroun
     actor = owner_session(request)
     with db() as con:
         require_licensing(con)
+        pay.begin_change(con)
         row = con.execute('SELECT o.installation_id, c.hint, p.name FROM license_orders o '
                           'JOIN activation_codes c ON c.code_hash=o.code_hash JOIN plans p ON p.id=o.plan_id '
                           'WHERE o.id=? AND o.status=?', (order_id, 'pending')).fetchone()
@@ -5959,7 +6008,7 @@ def owner_link_plan(data: LinkPlanPayload, request: Request):
     actor = owner_session(request)
     with db() as con:
         require_licensing(con)
-        con.execute('BEGIN IMMEDIATE')
+        pay.begin_change(con)
         row = con.execute('SELECT e.installation_id, o.user_id, i.user_id, u.name FROM entitlements e '
                           'JOIN orders o ON o.id=e.legacy_order_id JOIN app_installations i ON i.id=e.installation_id '
                           'LEFT JOIN users u ON u.id=i.user_id WHERE e.id=?', (data.entitlement_id,)).fetchone()
@@ -6211,7 +6260,7 @@ def owner_account_delete(data: AccountDeletion, request: Request):
     with db() as con:
         require_licensing(con)
         _reward_tables_ready(con)
-        con.execute('BEGIN IMMEDIATE')
+        pay.begin_change(con)
         for user_id in dict.fromkeys(data.ids):
             found = account_footprint(con, user_id, now)
             if not found:
@@ -6262,7 +6311,7 @@ def owner_change_entitlement(entitlement_id: int, data: EntitlementChange, reque
     now = int(time.time())
     with db() as con:
         require_licensing(con)
-        con.execute('BEGIN IMMEDIATE')
+        pay.begin_change(con)
         row = con.execute('SELECT plan_id, state, expires_at, paused_at, installation_id, source_order_id, legacy_order_id, updated_at FROM entitlements WHERE id=?', (entitlement_id,)).fetchone()
         if not row:
             raise HTTPException(404, 'Installation plan not found.')
@@ -6701,7 +6750,7 @@ def owner_free_computer_release(data: FreePlaceRelease, request: Request):
     now, ip = int(time.time()), client_ip(request)
     with db() as con:
         require_licensing(con)
-        con.execute('BEGIN IMMEDIATE')
+        pay.begin_change(con)
         if not shared_free.enabled(con):
             raise HTTPException(503, 'Shared AVARA Free is not set up yet.')
         held = con.execute('UPDATE free_device_accounts SET released=? WHERE user_id=? AND released>?',
@@ -7581,6 +7630,7 @@ def _email_log_summary(con, now: int, days: int = 30, limit: int = 80) -> list:
     groups = {}
     for at, kind, subject, status, to_email, body in con.execute(
             'SELECT at, kind, subject, status, to_email, body FROM email_log WHERE at>? ORDER BY at DESC LIMIT 20000', (now - days * 86400,)):
+        subject, body = hide_codes(subject), hide_codes(body)  # records from before codes were hidden
         key = (time.strftime('%Y-%m-%d', time.gmtime(int(at) + 19800)), kind, subject)  # India time
         group = groups.setdefault(key, {'day': key[0], 'kind': kind, 'subject': subject, 'sent': 0, 'not_sent': 0, 'last': at, 'to': []})
         if len(group['to']) < 50:
@@ -7886,6 +7936,7 @@ def owner_ai_list(data: AiListChange, request: Request):
     label = {'beta': 'the AI beta list', 'unlimited': 'unlimited AVARA AI'}[data.list]
     with db() as con:
         require_licensing(con)
+        pay.begin_change(con)
         if not ai_ready(con):
             raise HTTPException(503, 'The AVARA AI tables are not in the database yet.')
         row = con.execute('SELECT id FROM users WHERE lower(email)=?', (email,)).fetchone()
@@ -7912,6 +7963,7 @@ def owner_ai_computer(data: AiComputerChange, request: Request):
     actor = owner_session(request)
     with db() as con:
         require_licensing(con)
+        pay.begin_change(con)
         if not ai_ready(con):
             raise HTTPException(503, 'The AVARA AI tables are not in the database yet.')
         if data.add:
