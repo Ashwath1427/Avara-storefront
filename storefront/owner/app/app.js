@@ -48,7 +48,7 @@
   function more(root) {
     const {el, box, button} = pay.kit, rows = box('ap-list'), note = el('p', 'ap-problem');
     MORE.forEach(([name, title, text]) => { const b = el('button', 'ap-row'); b.type = 'button'; b.append(box('', el('strong', '', title), el('span', 'ap-muted', text)), pay.kit.icon('next')); b.onclick = () => go(name); rows.append(b); });
-    root.classList.add('ap'); root.append(rows, button(window.isSecureContext && window.PublicKeyCredential ? `Set up ${pay.unlock} on this device` : 'Set up payment approvals', '', async () => pay.setupDevice(), note, 'face'), button('Sign out', 'danger', signOut, note), note,
+    root.classList.add('ap'); root.append(rows, button(window.isSecureContext && window.PublicKeyCredential ? `Set up ${pay.unlock} on this device` : 'Set up payment approvals', '', async () => pay.setupDevice(), note, 'face'), button('Add another device', '', async () => pay.setupDevice(null, {add: true}), note), button('Sign out', 'danger', signOut, note), note,
       el('p', 'ap-muted', 'Payment QR, refunds, plan changes and other advanced settings are on the Owner page on your computer.'));
   }
   async function signOut() { await api('/api/owner/mobile/logout', 'POST'); showLogin('Signed out.'); }

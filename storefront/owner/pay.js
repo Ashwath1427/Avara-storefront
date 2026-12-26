@@ -102,7 +102,7 @@
 
   const ACTIONS = {account_created: 'Customer account created', app_account_created: 'Customer account created', app_signed_out: 'Customer signed out', owner_login: 'Owner signed in on a computer', owner_logout: 'Owner signed out', owner_mobile_login: 'Owner signed in on a phone', owner_passkey_login: 'Owner signed in with a passkey', owner_passkey_login_failed: 'A passkey sign-in was refused', owner_mobile_logout: 'Owner signed out on a phone',
     pay_approved: 'Payment approved', pay_rejected: 'Payment rejected', pay_cash_recorded: 'Cash payment recorded', pay_cash_chosen: 'Customer chose to pay in cash', pay_upi_chosen: 'Customer chose to pay by UPI', pay_checkout_created: 'Customer started a payment', pay_checkout_cancelled: 'Customer cancelled a payment', pay_evidence_submitted: 'Customer sent a payment for review', pay_evidence_viewed: 'Payment screenshot opened', pay_correction_requested: 'Correction requested from customer',
-    pay_refund_recorded: 'Refund recorded', pay_merchant_qr_changed: 'Payment QR changed', pay_reviewer_code_sent: 'Device setup code sent', pay_reviewer_enrolled: 'Device set up for approvals', pay_reviewer_revoked: 'Approval access removed', pay_device_removed: 'Device removed', pay_export: 'Payments downloaded', license_order_approved: 'Order approved', license_order_rejected: 'Order rejected',
+    pay_refund_recorded: 'Refund recorded', pay_merchant_qr_changed: 'Payment QR changed', pay_reviewer_code_sent: 'Device setup code sent', pay_reviewer_enrolled: 'Device set up for approvals', pay_reviewer_revoked: 'Approval access removed', pay_recovery_started: 'Device recovery started', pay_recovery_cancelled: 'Device recovery cancelled', pay_recovery_refused: 'Wrong recovery code entered', pay_device_removed: 'Device removed', pay_export: 'Payments downloaded', license_order_approved: 'Order approved', license_order_rejected: 'Order rejected',
     free_week_started: 'AVARA Free started', pro_trial_started: 'Pro trial started', installation_linked: 'Computer linked to a customer', installation_auto_linked: 'Computer linked to a customer', owner_record_archived: 'Record archived', owner_record_restored: 'Record restored', retention_cleanup: 'Old screenshots deleted'};
   const actionName = a => Object.hasOwn(ACTIONS, a) ? ACTIONS[a] : String(a || 'Activity').replaceAll('_', ' ').replace(/^./, x => x.toUpperCase());
 
@@ -134,7 +134,7 @@
   async function signIn(role) {
     const need = await call('/api/owner/passkey/start', {role});
     if (!canPasskey(need.origin)) throw new Error(`Open ${need.origin} to sign in with ${unlock}.`);
-    const credential = await askPasskey(need.publicKey).catch(e => { throw e.cancelled ? new Error('Nothing was confirmed. First time on this device? Sign in with the key, then choose “Set up this device”.') : e; });
+    const credential = await askPasskey(need.publicKey).catch(e => { throw e.cancelled ? new Error('Nothing was confirmed. First time on this device? Sign in with the key, then choose “Set up this device” in Settings or More.') : e; });
     return call('/api/owner/passkey/finish', {role, challenge_id: need.challenge_id, credential});
   }
   const signInButton = (role, entered, out) => window.isSecureContext && window.PublicKeyCredential ?
@@ -150,7 +150,7 @@
   async function decide(path, body, what) {
     let need;
     try { return await call(path, body); } catch (e) { if (e.status !== 428) throw e; need = e.confirm; }
-    if (!need.people.length) { setupDevice(); throw new Error('Set up this device first, then try again.'); }
+    if (!need.people.length) { setupDevice().catch(() => {}); throw new Error('Set up this device first, then try again.'); }
     const passkey = need.publicKey && canPasskey(need.origin), typed = need.people.filter(p => !p.passkeys);
     if (!passkey && !typed.length) throw new Error(need.origin && need.origin !== location.origin ? `Open ${need.origin} to confirm with your passkey.` : 'This browser cannot use your passkey.');
     const prove = async options => call(path, {...body, confirm: {challenge_id: need.challenge_id, credential: await askPasskey(options)}});
@@ -183,31 +183,46 @@
     });
   }
 
-  /* A passkey confirms it. The Owner key is the way out when every device is lost. */
+  /* Only a passkey confirms it. Lost devices are a matter for recover(). */
   function removeAccess(email, done) {
-    const note = notice(), lost = el('details'), key = field('Owner key', {type: 'password', autocomplete: 'off'}), open = modal('Remove access', el('p', 'ap-muted', `${email} can no longer approve payments or sign in with a passkey. All their devices stop working at once.`));
+    const note = notice(), open = modal('Remove access', el('p', 'ap-muted', `${email} can no longer approve payments or sign in with a passkey. All their devices stop working at once.`));
     const finish = async asking => { await asking; open.close(); done(); };
-    lost.append(el('summary', '', 'Lost every device?'), key, button('Remove with the Owner key', 'danger', async () => {
-      if (!key.input.value.trim()) throw new Error('Enter the Owner key.');
-      await finish(call('/api/owner/pay/reviewers/revoke', {email, owner_key: key.input.value}));
-    }, note));
-    open.append(button('Remove access', 'danger', () => finish(decide('/api/owner/pay/reviewers/revoke', {email}, `Remove every device of ${email}.`)), note), lost, note, button('Cancel', 'quiet', async () => open.close()));
+    open.append(button('Remove access', 'danger', () => finish(decide('/api/owner/pay/reviewers/revoke', {email}, `Remove every device of ${email}.`)), note), note, button('Cancel', 'quiet', async () => open.close()));
   }
 
-  /* Also the way back in after losing a phone: the emailed code sets up the new one. */
-  function setupDevice(done) {
+  /* Every device is lost: a written code starts a day of waiting. Any device that still works can cancel it from Home. */
+  function recover(done) {
+    const note = notice(), mail = field('Your authorised email', {type: 'email', autocomplete: 'email', inputmode: 'email'}), code = field('Written recovery code', {autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 64});
+    const open = modal('Lost every device?', el('p', 'ap-muted', 'Enter one of the recovery codes you wrote on paper. Nothing can be approved for 24 hours. After that you finish the recovery with a new device, and the lost ones stop working. Still have one device? Use “Add another device” there instead.'), mail, code, button('Start recovery', 'danger', async () => {
+      const answer = await call('/api/owner/pay/recovery/start', {email: mail.input.value, recovery_code: code.input.value}); open.close(); info = null; done(answer.message);
+    }, note), note, button('Close', 'quiet', () => open.close()));
+  }
+  function recoveryCard(d, done) {
+    if (!d.recovery) return null;
+    const out = notice(), ready = d.recovery.ready_at <= d.server_time;
+    return box('ap-card', el('h3', '', 'Device recovery is open'), el('p', '', `For ${d.recovery.email}. Nothing can be approved until it is finished or cancelled. ` + (ready ? `Finish it by ${when(d.recovery.expires)}.` : `It can be finished from ${when(d.recovery.ready_at)}.`)),
+      ready ? button('Finish the recovery on this device', 'primary', async () => setupDevice(done, {recovery: true}), out) : null,
+      button('Cancel recovery', 'danger', async () => { await decide('/api/owner/pay/recovery/cancel', {}, 'Cancel the recovery. Your devices keep working and every other device is signed out.'); info = null; done(); }, out), out);
+  }
+
+  /* The first passkey needs the emailed code. After that a trusted device confirms each new one: how = {add, email} is that device's half.
+     how = {recovery} finishes a recovery. Leaving the phone app for the mailbox closes this box, so a code can also be entered later. */
+  async function setupDevice(done, how = {}) {
+    const first = (await loadInfo()).first_device, {add, recovery} = how;
     const note = notice(), good = el('p', 'ap-good'), steps = el('div'); good.setAttribute('role', 'status');
-    const mail = field('Your authorised email', {type: 'email', autocomplete: 'email', inputmode: 'email'});
-    const open = modal('Set up this device', el('p', 'ap-muted', 'Once per device. We email a code to the authorised address, then this device can sign in and approve payments.'), mail, steps, good, note);
+    const mail = field('Your authorised email', {type: 'email', autocomplete: 'email', inputmode: 'email', value: how.email || ''}), guide = el('ol', 'ap-muted ap-steps');
+    if (!add && !first && !recovery) ['On a device that is already set up, open the Owner page. Go to Advanced, Settings and choose “Add another device”. In the phone app it is under More.', 'Confirm there. A code is emailed to the authorised address.', 'Enter that code here within 30 minutes.'].forEach(text => guide.append(el('li', '', text)));
+    const open = modal(add ? 'Add another device' : recovery ? 'Finish the recovery' : 'Set up this device', guide.children.length ? guide : el('p', 'ap-muted', add ? 'Confirm with the passkey on this device. Then a code is emailed, and you enter it on the new device.' : recovery ? 'Enter the same written code again. We email a second code, and then this device replaces the lost ones.' : 'Once per device. We email a code to the authorised address, then this device can sign in and approve payments.'), mail, steps, good, note);
     const finish = async (proof, extra) => {
-      good.textContent = (await call('/api/owner/pay/setup/finish', {...proof, ...extra})).message; steps.replaceChildren(); mail.hidden = true; info = null; if (done) done();
+      good.textContent = (await call('/api/owner/pay/setup/finish', {...proof, ...extra})).message; steps.replaceChildren(); mail.hidden = guide.hidden = true; info = null; if (done) done();
     };
-    steps.append(button('Email me a code', 'primary', async () => {
-      good.textContent = (await call('/api/owner/pay/setup/code', {email: mail.input.value})).message;
+    const send = async (extra = {}) => { good.textContent = (await decide('/api/owner/pay/setup/code', {email: mail.input.value, ...extra}, 'Let one more device sign in and approve payments.')).message; };
+    const enterCode = () => {
       const code = field('Code from the email', {autocomplete: 'one-time-code', autocapitalize: 'off', spellcheck: 'false'});
       steps.replaceChildren(code, button('Continue', 'primary', async () => {
         const proof = {email: mail.input.value, code: code.input.value}; let d = await call('/api/owner/pay/setup/start', proof); good.textContent = '';
         if (d.publicKey && canPasskey(d.origin)) {
+          guide.hidden = true;
           steps.replaceChildren(el('p', '', `From now on, payments on this device are confirmed with ${unlock}.`), button('Turn on ' + unlock, 'primary', async () => {
             d = d || await call('/api/owner/pay/setup/start', proof); const start = d; d = null;
             await finish(proof, {challenge_id: start.challenge_id, credential: await makePasskey(start.publicKey), device});
@@ -217,8 +232,12 @@
           const chosen = field('Choose an approval password (12 characters or more)', {type: 'password', autocomplete: 'new-password', minlength: 12});
           steps.replaceChildren(el('p', '', 'Face ID and Windows Hello need the secure website address, so use a password here.'), chosen, button('Save password', 'primary', () => finish(proof, {password: chosen.input.value}), note));
         }
-      }, note)); code.input.focus();
-    }, note));
+      }, note)); (mail.input.value ? code : mail).input.focus();
+    };
+    if (add) steps.append(button('Confirm and email the code', 'primary', async () => { await send(); mail.hidden = true; steps.replaceChildren(el('p', '', 'Now open the Owner page or app on the new device, choose to set up that device and enter the code.')); }, note));
+    else if (recovery) { const written = field('Written recovery code', {autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 64}); steps.append(written, button('Email me a code', 'primary', async () => { if (!written.input.value.trim()) throw new Error('Enter the written recovery code.'); await send({recovery_code: written.input.value}); enterCode(); }, note), button('I already have the emailed code', '', async () => enterCode(), note)); }
+    else if (first) steps.append(button('Email me a code', 'primary', async () => { await send(); enterCode(); }, note), button('I already have a code', '', async () => enterCode(), note));
+    else enterCode();
     open.append(button('Close', 'quiet', () => open.close()));
   }
 
@@ -248,8 +267,8 @@
       const title = el('div', 'ap-title'); title.append(el('h3', '', 'Needs your attention')); if (d.waiting) title.append(chip(d.waiting + ' pending', 'wait'));
       const tasks = d.items.map(item => { const card = box('ap-card', box('ap-line', el('strong', '', item.plan + ' subscription'), el('strong', 'ap-amount', money(item.amount_paise))), el('p', 'ap-muted', `${item.customer_name} · ${item.cash_due ? 'Wants to pay in cash' : 'UPI · Awaiting verification'}`)); card.append(item.cash_due ? button('Record cash', 'primary', async () => go('cash', cashFor(item)), null, 'cash') : button('Review payment', 'primary', async () => go('review', item.reference))); return card; });
       if (d.failed_emails) tasks.push(box('ap-card', el('p', '', `${d.failed_emails} customer email${d.failed_emails > 1 ? 's' : ''} could not be sent. Check the email service.`)));
-      if (!d.approvers) tasks.unshift(box('ap-card', el('p', '', 'This device cannot approve payments yet.'), button('Set up this device', 'primary', async () => setupDevice(() => home(root, go)))));
-      root.replaceChildren(...[practiceNote(), box('ap-stats',
+      if (!d.approvers) { const problem = notice(); tasks.unshift(box('ap-card', el('p', '', 'This device cannot approve payments yet.'), button('Set up this device', 'primary', async () => setupDevice(() => home(root, go)), problem), problem)); }
+      root.replaceChildren(...[practiceNote(), recoveryCard(d, () => home(root, go)), box('ap-stats',
         stat('Revenue', money(d.revenue_paise), money(d.revenue_30d_paise) + ' in the last 30 days', 'payments'), stat('Paying customers', d.paying_customers, 'Real customers only', 'customers'),
         stat('Active subscriptions', d.active_paid, `plus ${d.active_other} free or trial`, 'plans'), stat('Pending payments', d.waiting, d.waiting ? 'Waiting for you' : 'All checked', 'payments')),
         el('h3', '', 'Quick actions'), box('ap-quicks', quick('wallet', 'Review payments', 'payments'), quick('cash', 'Record cash', 'cash'), quick('people', 'Find customer', 'customers'), quick('help', 'Support', 'support')),
@@ -473,8 +492,9 @@
   // ---------------------------------------------------------------- payment settings (desktop only)
 
   function settings(root) {
-    return show(root, async () => { const [d, s] = await Promise.all([loadInfo(), call('/api/owner/pay/summary')]); return {...s, practice: d.practice}; }, s => {
-      const card = (title, ...children) => box('ap-card', el('h3', '', title), ...children), again = () => settings(root);
+    return show(root, async () => { const [d, s] = await Promise.all([loadInfo(), call('/api/owner/pay/summary')]); return {...s, practice: d.practice, recovery: d.recovery, server_time: d.server_time}; }, s => {
+      const card = (title, ...children) => box('ap-card', el('h3', '', title), ...children), again = () => settings(root), access = notice(), lost = el('details'), told = el('p', 'ap-good');
+      told.setAttribute('role', 'status'); lost.append(el('summary', '', 'Lost every device?'), button('Use a written recovery code', 'danger', async () => recover(message => { told.textContent = message; setTimeout(again, 2500); }), access), told);
       const out = notice(), good = el('p', 'ap-good'), preview = el('div'); good.setAttribute('role', 'status');
       const file = field('Choose the QR picture from your bank or UPI app', {type: 'file', accept: 'image/png,image/jpeg,image/webp'});
       file.input.onchange = async () => {
@@ -495,7 +515,7 @@
       const qr = s.merchant, live = box('', ...(qr ? [fact('Saved QR', `${qr.name} · ${qr.vpa}`), fact('Saved on', when(qr.created)), el('p', 'ap-muted', qr.live ? (s.enabled ? 'Customers see this QR.' : 'Ready. Customers see it when online payments are turned on.') : 'Your QR is saved. You do not need to upload it again. Customers cannot see it until it is also confirmed in Render.')] : [fact('Saved QR', 'No QR is set up')]));
       if (qr && !qr.live) { const pin = el('details'), code = el('code', '', qr.sha256); code.style.overflowWrap = 'anywhere'; pin.append(el('summary', '', 'Render value for AVARA_PAY_QR_SHA256'), code); live.append(pin); }
       const people = s.approvers.map(p => { const row = box('ap-line', box('', el('strong', '', p.email), el('span', 'ap-muted', p.passkeys ? `${p.passkeys} device${p.passkeys > 1 ? 's' : ''} can sign in and approve` : 'Uses an approval password'))), bad = notice();
-        row.append(button('Remove access', 'danger', async () => removeAccess(p.email, () => { info = null; again(); }), bad));
+        if (s.approvers.some(x => x.email !== p.email && x.passkeys) || !p.passkeys) row.append(button('Remove access', 'danger', async () => removeAccess(p.email, () => { info = null; again(); }), bad));
         const list = p.devices.map(d => { const line = box('ap-line', box('', el('strong', '', d.name), el('span', 'ap-muted', `Added ${when(d.created)} · ${d.last_used ? 'last used ' + when(d.last_used) : 'not used yet'}`)));
           if (p.devices.length > 1) line.append(button('Remove', 'danger', async () => { await decide('/api/owner/pay/devices/revoke', {device: d.id}, `Remove ${d.name}. Every other device is signed out.`); info = null; again(); }, bad)); return line; });
         return box('ap-person', row, ...list, bad); });
@@ -504,8 +524,8 @@
       advanced.append(el('summary', '', 'Advanced'), el('p', 'ap-muted', `Approved ${s.approved} · rejected ${s.rejected} · emails not sent ${s.failed_emails} · screenshot uploads ${s.uploads ? 'on' : 'off'}`), download,
         button('Count old screenshots', '', async () => { const d = await call('/api/owner/pay/cleanup?apply=false', {}); note.textContent = `${d.expired_screenshots} old screenshots and ${d.unfinished_uploads} unfinished uploads can be deleted.`; }, note),
         button('Delete old screenshots now', 'danger', async () => { const d = await decide('/api/owner/pay/cleanup?apply=true', {}, 'Permanently delete the screenshots that are past their date.'); note.textContent = `Deleted ${d.expired_screenshots} old screenshots and ${d.unfinished_uploads} unfinished uploads.`; }, note), note);
-      root.replaceChildren(...[practiceNote(), card('Payment QR', fact('Online payments', s.enabled ? 'On' : 'Off'), live, file, preview, out, good),
-        card('Who can approve payments', ...(people.length ? people : [el('p', 'ap-muted', 'Nobody yet.')]), button('Set up this device', '', async () => setupDevice(again)), el('p', 'ap-muted', 'Set up each of your devices once: Windows PC, Mac, iPhone or Android. Lost your only device? Choose Remove access, then “Lost every device?”, and set up the new one with an emailed code.')), advanced].filter(Boolean));
+      root.replaceChildren(...[practiceNote(), recoveryCard(s, again), card('Payment QR', fact('Online payments', s.enabled ? 'On' : 'Off'), live, file, preview, out, good),
+        card('Who can approve payments', ...(people.length ? people : [el('p', 'ap-muted', 'Nobody yet.')]), button('Set up this device', '', async () => setupDevice(again), access), people.length ? button('Add another device', '', async () => setupDevice(again, {add: true, email: s.approvers.length === 1 ? s.approvers[0].email : ''}), access) : '', access, el('p', 'ap-muted', 'Set up each of your devices once: Windows PC, Mac, iPhone or Android. A device that is already set up must confirm each new one, so set up at least two.'), people.length && !s.recovery ? lost : ''), advanced].filter(Boolean));
     });
   }
 

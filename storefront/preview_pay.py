@@ -47,6 +47,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
 from storefront import licensing, pay, server  # noqa: E402
+from storefront.owner_recovery_codes import make  # noqa: E402
+
+recovery_codes, os.environ['AVARA_OWNER_RECOVERY_HASHES'] = make(3)
 
 PASSWORD = 'synthetic-password'
 REVIEWER_PASSWORD = 'synthetic-reviewer-password'
@@ -156,6 +159,7 @@ AVARA Pay preview (synthetic data only)
                 owner key: {owner_key}
   Owner phone   {base}/owner/app/   (payment review; everything else read-only)
                 phone key: {mobile_key}
+  Recovery      written codes: {' '.join(recovery_codes)}
   Approvals     approval password: {REVIEWER_PASSWORD}   (asked for at each decision, on either page)
 ''', flush=True)
 

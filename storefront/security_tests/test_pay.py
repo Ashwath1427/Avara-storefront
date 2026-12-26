@@ -185,10 +185,27 @@ class Shop:
     # -- the people who may decide
 
     def setup_code(self, email=REVIEWER):
-        assert self.owner.post('/api/owner/pay/setup/code', headers=self.owner_headers, json={'email': email}).status_code == 200
-        current = self.rows('SELECT code_hash FROM pay_reviewers WHERE email=?', (email,))[0][0]
+        ask = lambda **proof: self.owner.post('/api/owner/pay/setup/code', headers=self.owner_headers, json={'email': email, **proof})  # noqa: E731
+        answer = ask()
+        if answer.status_code == 428:  # a trusted device confirms every device after the first
+            answer = ask(confirm=self.proof(answer))
+        assert answer.status_code == 200, answer.text
+        return self.emailed_code(email)
+
+    def remove_access(self, email=REVIEWER):
+        """Confirmed with the passkey that was set up last, which belongs to somebody else."""
+        ask = lambda **proof: self.owner.post('/api/owner/pay/reviewers/revoke', headers=self.owner_headers, json={'email': email, **proof})  # noqa: E731
+        assert ask(confirm=self.proof(ask())).status_code == 200
+
+    def emailed_code(self, email=REVIEWER):
+        current, expires = self.rows('SELECT code_hash,code_expires FROM pay_reviewers WHERE email=?', (email,))[0]
+        by, state, mac = current.split('.')
         codes = [re.search(r'Setup code: (\w+)', b[0]) for b in self.rows('SELECT body FROM pay_outbox WHERE to_email=?', (email,))]
-        return next(c[1] for c in codes if c and pay.fingerprint('enroll', c[1]) == current)  # fails if it was never emailed
+        return next(c[1] for c in codes if c and pay._grant_mac(email, by, state, expires, c[1]) == mac)  # fails if it was never emailed
+
+    def proof(self, asked, key=None):
+        need = asked.json()['confirm']
+        return {'challenge_id': need['challenge_id'], 'credential': (key or self.trusted).get(need['publicKey'])}
 
     def enrol(self, email=REVIEWER):
         done = self.owner.post('/api/owner/pay/setup/finish', headers=self.owner_headers,
@@ -202,6 +219,7 @@ class Shop:
         done = self.owner.post('/api/owner/pay/setup/finish', headers=self.owner_headers, json={
             'email': email, 'code': code, 'challenge_id': start['challenge_id'], 'credential': key.create(start['publicKey']), 'device': device})
         assert done.status_code == 200, done.text
+        self.trusted = key
         return key
 
     def phone(self):
@@ -501,12 +519,14 @@ def test_owner_signs_in_with_a_passkey_and_nothing_else_passes(shop):
     asked = start(late).json()
     shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', SECOND)                             # taken off the list in Render
     assert finish(late, asked, key.get(asked['publicKey'])).status_code == 403
-    shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', REVIEWER)
-    assert shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers,
-                           json={'email': REVIEWER, 'owner_key': OWNER_KEY}).status_code == 200
+    shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', f'{REVIEWER},{SECOND}')
+    shop.add_passkey(SECOND)
+    shop.remove_access()
     assert desktop.get('/api/owner/session').status_code == 401 and phone.get('/api/owner/mobile/session').status_code == 401  # lost phone
     assert shop.owner.get('/api/owner/session').status_code == 200
-    assert start(shop.client()).status_code == 404
+    late = shop.client()
+    asked = start(late).json()
+    assert finish(late, asked, key.get(asked['publicKey'])).status_code == 403          # the removed passkey opens nothing
     frozen = float(int(time.time()) // 900 * 900 + 1)  # ten wrong tries per quarter of an hour, then even a good one waits
     shop.monkeypatch.setattr(time, 'time', lambda: frozen)
     shop.run('DELETE FROM rate_limits')
@@ -518,7 +538,7 @@ def test_one_device_can_be_removed_and_the_others_keep_working(shop):
     shop.monkeypatch.setenv('AVARA_STORE_PUBLIC_URL', 'https://testserver')
     mac, phone = shop.add_passkey(device='Mac, Safari'), shop.add_passkey(device='iPhone, Safari')
     listed = lambda: shop.owner.get('/api/owner/pay/summary').json()['approvers'][0]['devices']  # noqa: E731
-    assert [(d['name'], d['last_used']) for d in listed()] == [('Mac, Safari', None), ('iPhone, Safari', None)]
+    assert [(d['name'], bool(d['last_used'])) for d in listed()] == [('Mac, Safari', True), ('iPhone, Safari', False)]  # the Mac let the phone in
     assert Passkey.b64(mac.id) not in shop.owner.get('/api/owner/pay/summary').text
     remove = lambda who, device, **more: who.post('/api/owner/pay/devices/revoke', json={'device': device, **more},  # noqa: E731
                                                   headers=shop.owner_headers)
@@ -544,25 +564,19 @@ def test_one_device_can_be_removed_and_the_others_keep_working(shop):
     assert (enter(phone), enter(mac)) == (403, 200)
 
 
-def test_removing_all_access_needs_a_passkey_or_the_owner_key(shop):
-    shop.monkeypatch.setenv('AVARA_STORE_PUBLIC_URL', 'https://testserver')
+def test_removing_all_access_needs_a_passkey_and_never_removes_the_last_one(shop):
     key = shop.add_passkey()
     left = lambda: shop.rows('SELECT COUNT(*) FROM pay_passkeys')[0][0]  # noqa: E731
-    def remove(who=None, **more):
-        return (who or shop.owner).post('/api/owner/pay/reviewers/revoke', json={'email': REVIEWER, **more}, headers=shop.owner_headers)
-    assert remove(shop.client(), owner_key=OWNER_KEY).status_code == 401               # the key alone, without being signed in
-    asked = remove()
-    assert asked.status_code == 428 and left() == 1                                    # an open browser alone changes nothing
-    assert remove(owner_key='wrong-key').status_code == 403 and remove(owner_key='\u00e9').status_code == 403 and left() == 1
-    asked = asked.json()['confirm']
-    proof = {'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'])}
-    assert remove(confirm=proof).status_code == 200 and left() == 0
-    assert remove(confirm=proof).status_code == 403                                    # one yes works once
-    again = shop.add_passkey()                                                         # every device lost: the key, then a new device
-    assert remove(owner_key=OWNER_KEY).status_code == 200 and left() == 0 and again
-    shop.run('DELETE FROM rate_limits')                                                # setup codes are limited per quarter of an hour
-    assert shop.add_passkey() and left() == 1
-    assert len(shop.rows("SELECT 1 FROM pay_outbox WHERE subject='AVARA Pay: approval access was removed'")) == 4  # two people told, twice
+    def remove(who=None, email=REVIEWER, **more):
+        return (who or shop.owner).post('/api/owner/pay/reviewers/revoke', json={'email': email, **more}, headers=shop.owner_headers)
+    assert remove(shop.client(), owner_key=OWNER_KEY).status_code == 401
+    assert remove().status_code == remove(owner_key=OWNER_KEY).status_code == 428 and left() == 1   # the Owner key is no proof
+    assert remove(confirm=shop.proof(remove(), key)).status_code == 409 and left() == 1             # nobody would be trusted any more
+    other = shop.add_passkey(SECOND)
+    proof = shop.proof(remove(), other)
+    assert remove(confirm=proof).status_code == 200 and left() == 1
+    assert remove(confirm=proof).status_code == 403                                                # one yes works once
+    assert len(shop.rows("SELECT 1 FROM pay_outbox WHERE subject='AVARA Pay: approval access was removed'")) == 2  # both people are told
     assert OWNER_KEY not in str(shop.rows("SELECT detail FROM audit_log"))
 
 
@@ -645,20 +659,23 @@ def test_two_codes_in_one_second_are_both_emailed(shop):
     assert first != second and (finish(first), finish(second)) == (403, 200)
 
 
-def test_removed_people_cannot_decide_and_guessing_is_stopped(shop):
+def test_removed_people_cannot_decide(shop):
     _web, order_id = shop.submitted()
     shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', SECOND)
     assert shop.approve(order_id).status_code == 403
-    shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', REVIEWER)
+    shop.monkeypatch.setenv('AVARA_PAY_REVIEWERS', f'{REVIEWER},{SECOND}')
     key = shop.add_passkey()
+    shop.add_passkey(SECOND)
     asked = shop.owner.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.owner_headers, json=APPROVAL).json()['confirm']
-    assert shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers,
-                           json={'email': REVIEWER, 'owner_key': OWNER_KEY}).status_code == 200
+    shop.remove_access()
     late = shop.owner.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.owner_headers, json={
         **APPROVAL, 'confirm': {'challenge_id': asked['challenge_id'], 'credential': key.get(asked['publicKey'])}})
     assert late.status_code == 403 and shop.approve(order_id).status_code == 403
-    shop.run('DELETE FROM rate_limits')
-    shop.enrol()
+    nothing_happened(shop, order_id)
+
+
+def test_guessing_an_approval_password_is_stopped(shop):
+    _web, order_id = shop.submitted()
     guess = lambda password: shop.owner.post(f'/api/owner/pay/orders/{order_id}/approve', headers=shop.owner_headers,  # noqa: E731
                                              json={**APPROVAL, 'confirm': {'email': REVIEWER, 'password': password}}).status_code
     frozen = time.time()  # the limit counts per quarter of an hour; do not let one end here
@@ -878,10 +895,10 @@ def test_moving_an_old_app_to_another_order_asks_first_and_then_needs_the_passke
 
 def test_a_removed_person_can_no_longer_approve_an_order(shop):
     orders, state = waiting_orders(shop)
-    key, before = shop.add_passkey(), state()
-    ready = [(path, body, proof(key, shop.owner.post(path, headers=shop.owner_headers, json=body))) for path, body in orders]
-    assert shop.owner.post('/api/owner/pay/reviewers/revoke', headers=shop.owner_headers,
-                           json={'email': REVIEWER, 'owner_key': OWNER_KEY}).status_code == 200
+    key = shop.add_passkey()
+    shop.add_passkey(SECOND)
+    before, ready = state(), [(path, body, proof(key, shop.owner.post(path, headers=shop.owner_headers, json=body))) for path, body in orders]
+    shop.remove_access()
     for path, body, signed in ready:
         assert shop.owner.post(path, headers=shop.owner_headers, json={**body, **signed}).status_code == 403, path
     assert state() == before

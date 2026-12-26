@@ -23,6 +23,6 @@ test('owner phone app itself only signs in and out; money goes through the share
   assert.deepEqual([...js.matchAll(/method\s*:\s*'(POST|PUT|PATCH|DELETE)'/g)].map(m => m[1]), ['POST']); // the sign-in fetch
   assert.match(js, /fetch\('\/api\/owner\/mobile\/login', \{method: 'POST'/);
   const direct = [...file('../pay.js').matchAll(/\bcall\('([^']+)', /g)].map(m => m[1]); // everything else must use decide()
-  assert.deepEqual([...new Set(direct)].sort(), ['/api/owner/passkey/finish', '/api/owner/passkey/start', '/api/owner/pay/cleanup?apply=false', '/api/owner/pay/customers', '/api/owner/pay/reviewers/revoke',
-    '/api/owner/pay/settings/check', '/api/owner/pay/setup/code', '/api/owner/pay/setup/finish', '/api/owner/pay/setup/start']);
+  assert.deepEqual([...new Set(direct)].sort(), ['/api/owner/passkey/finish', '/api/owner/passkey/start', '/api/owner/pay/cleanup?apply=false', '/api/owner/pay/customers', '/api/owner/pay/recovery/start',
+    '/api/owner/pay/settings/check', '/api/owner/pay/setup/finish', '/api/owner/pay/setup/start']);
 });

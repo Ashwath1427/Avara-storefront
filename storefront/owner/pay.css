@@ -52,3 +52,4 @@
 @media(min-width:721px){.ap-stats,.ap-quicks{grid-template-columns:repeat(4,minmax(0,1fr))}.ap.ap-full{max-width:1080px}}
 @media(max-width:345px){.ap-pair{grid-template-columns:1fr}.ap-hero>strong{font-size:38px}.ap-stat strong{font-size:21px}}
 @media(prefers-reduced-motion:reduce){.ap *,.ap-dialog *{animation:none!important;transition:none!important}}
+.ap-steps{margin:8px 0 14px;padding-left:20px}
