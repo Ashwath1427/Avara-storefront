@@ -3863,16 +3863,23 @@ def installation_sign_out(data: InstallationSignOut, request: Request, response:
         con.execute('BEGIN IMMEDIATE')
         row = con.execute('SELECT user_id FROM app_installations WHERE id=? AND token_hash=?',
                           (inst_id, licensing.token_hash(data.token))).fetchone()
+        known = row or con.execute('SELECT 1 FROM app_installations WHERE id=? AND token_hash LIKE ?',
+                                   (inst_id, SIGNED_OUT + '%')).fetchone()
         if row:
             con.execute('UPDATE app_installations SET token_hash=? WHERE id=?', (SIGNED_OUT + inst_id, inst_id))
             if con.execute("SELECT 1 FROM app_installations WHERE id=? AND user_id IS NOT NULL", (inst_id,)).fetchone():
                 audit(con, f'user:{row[0]}', 'app_signed_out', inst_id, None, ip)
-    if row:
-        try:  # the phone app paired to this installation stops too
-            with db() as con:
-                con.execute('DELETE FROM call_phones WHERE installation_id=?', (inst_id,))
-        except Exception:
-            logging.getLogger('avara.store').info('No paired phone to remove for %s', inst_id)
+        phone_gone = True
+        if known and feature_tables_ready(con, ('call_phones', 'call_pairings', 'calls')):
+            con.execute('SAVEPOINT phone')
+            try:
+                calls.forget_phone(con, inst_id, int(time.time()))
+            except Exception:  # the computer still signs out: a phone of a signed-out computer opens nothing (calls.phone_of)
+                con.execute('ROLLBACK TO SAVEPOINT phone')
+                logging.getLogger('avara.store').exception('The paired phone was not removed at sign-out')
+                phone_gone = False
+    if not phone_gone:
+        raise HTTPException(503, 'The connected phone could not be removed yet. Please sign out again in a minute.')
     return {'ok': True}
 
 

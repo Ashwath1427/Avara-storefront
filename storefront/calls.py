@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
@@ -239,13 +240,14 @@ def _gemini_hears(key: str, audio: bytes, mime: str, hint: str) -> str:
     return (first + ''.join(rest)).strip()
 
 
-def transcribe(key: str, audio: bytes, mime: str, hint: str = '') -> str:
+def transcribe(key: str, audio: bytes, mime: str, hint: str = '', still=lambda: None) -> str:
     """Speech to text with the calls' own keys: Whisper large, then Whisper turbo, then Gemini (if its key is set).
-    Silence and noise come back as ""."""
+    Silence and noise come back as "". still() raises when the call may not go on; asked before each service."""
     chosen = os.environ.get('AVARA_CALLS_STT_MODEL', '').strip()
     models = [m for m in dict.fromkeys((chosen, *STT_MODELS)) if m]
     failure = None
     for model in models if key else ():
+        still()
         try:
             text = _whisper(key, model, audio, mime, hint)
             return '' if _NOT_SPEECH.fullmatch(text) else text
@@ -256,15 +258,16 @@ def transcribe(key: str, audio: bytes, mime: str, hint: str = '') -> str:
         except (OSError, ValueError) as error:
             failure = error
     if keys()['gemini']:
+        still()
         text = _gemini_hears(keys()['gemini'], audio, mime, hint)
         return '' if _NOT_SPEECH.fullmatch(text) else text
     raise failure or OSError('no speech-to-text key')
 
 
-def reply(system: str, prompt: str, private: bool = False) -> str:
+def reply(system: str, prompt: str, private: bool = False, still=lambda: None) -> str:
     """private: today's plan is in it, which can hold calendar entries, so only Groq may see it."""
     job = {'prompt': prompt, 'system': system, 'max_tokens': 220, 'json': False, 'image': '', 'mime': '',
-           'no_backup': private}
+           'no_backup': private, 'still': still}
     answer = ai_chat.start(job, keys())
     if not answer:
         return ''
@@ -321,7 +324,7 @@ def when_said(epoch: int, now: int, tz: int) -> str:
     return ('tomorrow ' if days == 1 else '') + 'at ' + local_clock(epoch, tz)
 
 
-def answer_turn(kind: str, note: str, tz: int, now: int, plan: str, history: list[str], heard: str) -> str:
+def answer_turn(kind: str, note: str, tz: int, now: int, plan: str, history: list[str], heard: str, still=lambda: None) -> str:
     """The AI's reply for one turn. The plan is background, only for questions about the day."""
     today = time.strftime('%A %d %B', time.gmtime(now + tz * 60))
     plan = plan.strip()
@@ -337,7 +340,7 @@ def answer_turn(kind: str, note: str, tz: int, now: int, plan: str, history: lis
               + plan_line + (' Computer tasks require a connected AVARA PC and explicit approval in the phone remote interface.'
                              if pc_tasks_on() else ' You cannot control their computer or phone from this call yet.'))
     lines = [line[:300] for line in history[-6:] if line.startswith(('User: ', 'AVARA: '))]
-    return reply(system, '\n'.join([*lines, 'User: ' + heard]), private=bool(plan))
+    return reply(system, '\n'.join([*lines, 'User: ' + heard]), private=bool(plan), still=still)
 
 
 def local_clock(epoch: int, tz: int) -> str:
@@ -356,6 +359,20 @@ def delay_of(text: str) -> int | None:
     return max(60, min(amount * (3600 if match.group(2).startswith('h') else 60), 7 * 86400))
 
 
+def finish_calls(con, inst: str, now: int, call_id: int | None = None):
+    """Ends the running call(s) of a computer for good: an ended call takes no more words and cannot be answered again."""
+    con.execute("UPDATE calls SET status='ended', seconds=CASE WHEN ?-answered_at>? THEN ? ELSE ?-answered_at END "
+                "WHERE installation_id=? AND status='answered' AND answered_at>? AND (? OR id=?)",
+                (now, MAX_SECONDS, MAX_SECONDS, now, inst, now - 2 * MAX_SECONDS, call_id is None, call_id or 0))
+
+
+def forget_phone(con, inst: str, now: int):
+    """Disconnects a computer's phone: its key, a pairing code that was not used yet, and a call that is running."""
+    con.execute('DELETE FROM call_phones WHERE installation_id=?', (inst,))
+    con.execute('DELETE FROM call_pairings WHERE installation_id=?', (inst,))
+    finish_calls(con, inst, now)
+
+
 def install(app, store):
     def database():
         con = store.db()
@@ -369,8 +386,20 @@ def install(app, store):
             "AND to_regclass('avara_store.call_pairings') IS NOT NULL AND to_regclass('avara_store.ai_owner_computers') "
             'IS NOT NULL').fetchone()[0])
 
+    @contextmanager
+    def locked():
+        """The lock sign-out also takes: who may do something is checked and done as one step."""
+        with database() as con:
+            con.execute('BEGIN IMMEDIATE')
+            yield con
+
     def hashed(value: str) -> str:
         return store.hashlib.sha256(value.encode()).hexdigest()
+
+    def signed_in(con, inst: str) -> bool:
+        """False for a computer that was signed out: its phone opens nothing, even if its pairing was left behind."""
+        return bool(con.execute('SELECT 1 FROM app_installations WHERE id=? AND token_hash NOT LIKE ?',
+                                (inst, store.SIGNED_OUT + '%')).fetchone())
 
     def account(con, inst: str, now: int):
         """(who to count, plan label, limit or None for unlimited, count from)."""
@@ -409,6 +438,7 @@ def install(app, store):
             row = con.execute('SELECT c.kind, c.note, c.plain, c.status, p.subscription, p.calls_on, c.installation_id '
                               'FROM calls c LEFT JOIN call_phones p ON p.installation_id=c.installation_id WHERE c.id=?',
                               (call_id,)).fetchone()
+            row = row if row and signed_in(con, row[6]) else None
         if not row or not row[4] or not row[5] or not can_ring(row[4]):
             if wait:
                 set_status(call_id, 'failed')
@@ -429,15 +459,16 @@ def install(app, store):
                 if number:
                     time.sleep(RING_GAP)
                     with database() as con:
-                        state = con.execute('SELECT status FROM calls WHERE id=?', (call_id,)).fetchone()
-                    if not state or state[0] != 'ringing':
+                        state = con.execute("SELECT 1 FROM calls c JOIN call_phones p ON p.installation_id=c.installation_id WHERE c.id=? "
+                                            "AND c.status='ringing' AND p.calls_on=1 AND p.subscription=?", (call_id, subscription)).fetchone()
+                    if not state:
                         return
                 push(json.loads(subscription), {'title': 'AVARA is calling', 'body': body, 'call': call_id, 'state': 'ring'})
                 if wait:
                     return start(ring, call_id, False, False, number + 1)
         except LookupError:  # the phone removed the app or its permission
             with database() as con:
-                con.execute('DELETE FROM call_phones WHERE installation_id=?', (inst,))
+                con.execute('DELETE FROM call_phones WHERE installation_id=? AND subscription=?', (inst, subscription))
             set_status(call_id, 'failed')
             if wait:
                 raise
@@ -492,11 +523,15 @@ def install(app, store):
         inst = licensing.installation_id(data.token)
         store.rate_limit(f'calls-ip:{store.client_ip(request)}', 600, 600)
         store.rate_limit(f'calls:{inst}', 200, 600)
+        if data.action in ('pair', 'test'):  # counted before the lock: the counter has its own connection
+            store.rate_limit(f'calls-{data.action}:{inst}', 20, 3600)
         now = int(time.time())
-        with database() as con:
+        with database() if data.action == 'status' else locked() as con:
             store.require_licensing(con)
             if not ready(con):
                 return {'enabled': False, 'message': 'Calls are being set up on the server.'}
+            if con.execute('SELECT 1 FROM app_installations WHERE id=? AND token_hash LIKE ?', (inst, store.SIGNED_OUT + '%')).fetchone():
+                raise HTTPException(401, 'This AVARA was signed out. Restart AVARA and sign in again.')
             who, plan, limit, since = account(con, inst, now)
             phone = con.execute('SELECT label, calls_on, at, plan_text IS NOT NULL FROM call_phones WHERE installation_id=?',
                                 (inst,)).fetchone()
@@ -505,18 +540,19 @@ def install(app, store):
                     raise HTTPException(503, OFF_MESSAGE)
                 if limit == 0 and plan != 'free':
                     raise HTTPException(402, 'Calls come with the Pro trial, Plus and Pro.')
-                store.rate_limit(f'calls-pair:{inst}', 20, 3600)
                 code = ''.join(secrets.choice(CODE_LETTERS) for _ in range(8))
                 con.execute('DELETE FROM call_pairings WHERE installation_id=?', (inst,))
                 con.execute('INSERT INTO call_pairings(code_hash,installation_id,expires) VALUES (?,?,?)',
                             (hashed(code), inst, now + 600))
                 return {'enabled': True, 'code': code, 'expires': now + 600}
             if data.action == 'remove':
-                con.execute('DELETE FROM call_phones WHERE installation_id=?', (inst,))
+                forget_phone(con, inst, now)
                 con.execute("UPDATE calls SET status='cancelled' WHERE installation_id=? AND status IN ('booked','ringing')", (inst,))
                 return {'enabled': enabled(), 'message': 'Phone removed.'}
             if data.action in ('on', 'off'):
                 con.execute('UPDATE call_phones SET calls_on=? WHERE installation_id=?', (int(data.action == 'on'), inst))
+                if data.action == 'off':
+                    finish_calls(con, inst, now)
                 return {'enabled': enabled()}
             if data.action == 'plan':  # empty text = stop sharing it
                 until = min(max(data.until, now), now + 36 * 3600)
@@ -556,7 +592,6 @@ def install(app, store):
                     raise HTTPException(402, 'Phone calls require Plus or Pro.')
                 if not enabled():
                     raise HTTPException(503, OFF_MESSAGE)
-                store.rate_limit(f'calls-test:{inst}', 20, 3600)  # only against runaway clicking
                 tests = con.execute("SELECT COUNT(*) FROM calls WHERE installation_id=? AND kind='test' AND created>?",
                                     (inst, now - 86400)).fetchone()[0]
                 if limit is not None and tests >= TESTS_A_DAY:
@@ -575,7 +610,8 @@ def install(app, store):
                 return {'enabled': enabled(), 'plan': plan, 'limit': limit, 'used': used(con, who, since),
                         'phone': {'label': phone[0], 'on': bool(phone[1]), 'since': phone[2], 'sharing_plan': bool(phone[3])}
                         if phone else None,
-                        'calls': [{'id': r[0], 'kind': r[1], 'note': r[2], 'due_at': r[3], 'status': r[4], 'plain': bool(r[5])}
+                        # the apps know 'answered', not 'ended'
+                        'calls': [{'id': r[0], 'kind': r[1], 'note': r[2], 'due_at': r[3], 'status': 'answered' if r[4] == 'ended' else r[4], 'plain': bool(r[5])}
                                   for r in rows]}
         if data.action == 'test':
             try:
@@ -631,12 +667,15 @@ def install(app, store):
             if 'fcm' in data.subscription:
                 raise HTTPException(422, 'Calls through the AVARA app are not switched on yet. Use the web page for now.')
             raise HTTPException(422, "This browser's notifications can't be used. Try Chrome on Android or Safari on iPhone.")
+        if not enabled():  # the code stays unused
+            raise HTTPException(503, OFF_MESSAGE)
         token, now = secrets.token_hex(32), int(time.time())
-        with database() as con:
+        with locked() as con:
             row = con.execute('DELETE FROM call_pairings WHERE code_hash=? AND expires>? RETURNING installation_id',
                               (hashed(re.sub(r'[^A-Z0-9]', '', data.code.upper())), now)).fetchone()
-            if not row:
+            if not row or not signed_in(con, row[0]):
                 raise HTTPException(404, 'That code has expired. Press "New code" in AVARA and try again.')
+            finish_calls(con, row[0], now)  # a call of the phone that was connected before
             con.execute('INSERT INTO call_phones(installation_id,token_hash,subscription,label,at) VALUES (?,?,?,?,?) '
                         'ON CONFLICT(installation_id) DO UPDATE SET token_hash=excluded.token_hash, '
                         'subscription=excluded.subscription, label=excluded.label, calls_on=1, at=excluded.at',
@@ -646,7 +685,7 @@ def install(app, store):
     def phone_of(con, request: Request) -> str:
         token = request.headers.get('authorization', '').removeprefix('Bearer ')
         row = con.execute('SELECT installation_id FROM call_phones WHERE token_hash=?', (hashed(token),)).fetchone()
-        if not row:
+        if not row or not signed_in(con, row[0]):
             raise HTTPException(401, 'This phone is no longer connected. Scan a new code in AVARA.')
         return row[0]
 
@@ -672,9 +711,8 @@ def install(app, store):
 
     @app.post('/api/phone/remove')
     def phone_remove(request: Request):
-        with database() as con:
-            inst = phone_of(con, request)
-            con.execute('DELETE FROM call_phones WHERE installation_id=?', (inst,))
+        with locked() as con:
+            forget_phone(con, phone_of(con, request), int(time.time()))
         return {'message': 'Removed.'}
 
     class TokenUpdate(BaseModel):
@@ -685,32 +723,50 @@ def install(app, store):
         """The Android app got a new Firebase token: ring that one from now on."""
         if 'fcm' not in data.subscription or not allowed_subscription(data.subscription):
             raise HTTPException(422, "That app token can't be used.")
-        with database() as con:
+        with locked() as con:
             inst = phone_of(con, request)
             con.execute('UPDATE call_phones SET subscription=? WHERE installation_id=?', (json.dumps(data.subscription), inst))
         return {'ok': True}
 
     class CallAct(BaseModel):
         id: int
-        do: str = Field(pattern=r'^(answer|decline|end|snooze|now)$')
+        do: str = Field(pattern=r'^(answer|decline|end|snooze|now|live)$')
         seconds: int = Field(default=0, ge=0, le=3600)
+
+    def switched_on(con, inst: str) -> bool:
+        return bool(con.execute('SELECT 1 FROM call_phones WHERE installation_id=? AND calls_on=1', (inst,)).fetchone())
+
+    def running(con, request: Request, call_id: int, late: bool = False):
+        """The phone's own call while it may go on. Raises when the phone was removed, the computer signed out, the call
+        ended, its time is up (unless late) or calls were switched off. Asked again after every wait and before every
+        service: words must not be used after that. What a service already received cannot be taken back."""
+        inst = phone_of(con, request)
+        row = call_of(con, inst, call_id)
+        if not enabled() or not switched_on(con, inst):
+            raise HTTPException(409, OFF_MESSAGE)
+        if row[3] != 'answered' or (not late and time.time() - row[5] >= MAX_SECONDS):
+            raise HTTPException(409, 'This call has ended.')
+        return inst, row
 
     @app.post('/api/phone/call')
     def phone_call(data: CallAct, request: Request):
-        store.rate_limit(f'phone-ip:{store.client_ip(request)}', 600, 600)
         now = int(time.time())
-        with database() as con:
+        if data.do == 'live':  # the page asks every 1.5 s while its microphone may be used: room for 15 calls at once behind one address
+            store.rate_limit(f'phone-live:{store.client_ip(request)}', 6000, 600)
+            with database() as con:
+                return {'left': max(1, MAX_SECONDS - (now - running(con, request, data.id)[1][5]))}
+        store.rate_limit(f'phone-ip:{store.client_ip(request)}', 600, 600)
+        with locked() as con:
             inst = phone_of(con, request)
             kind, note, tz, status, _who, answered_at, _plain = call_of(con, inst, data.id)
             if data.do == 'decline':
                 con.execute("UPDATE calls SET status='declined' WHERE id=? AND status IN ('booked','ringing')", (data.id,))
                 return {'message': 'Declined.'}
             if data.do == 'end':
-                con.execute('UPDATE calls SET seconds=? WHERE id=? AND seconds=0',
-                            (min(data.seconds, MAX_SECONDS, now - (answered_at or now)), data.id))
+                finish_calls(con, inst, now, data.id)
                 return {'message': 'Ended.'}
             if data.do == 'snooze':
-                if status not in ('ringing', 'missed', 'answered'):
+                if status not in ('ringing', 'missed', 'answered') or (status == 'answered' and now - answered_at >= MAX_SECONDS):
                     raise HTTPException(409, 'That call can no longer be snoozed.')
                 con.execute("UPDATE calls SET status='booked', attempts=0, due_at=?, next_at=? WHERE id=?",
                             (now + 600, now + 600, data.id))
@@ -719,6 +775,8 @@ def install(app, store):
                 raise HTTPException(409, 'That call has already ended.')
             if not enabled():
                 raise HTTPException(503, OFF_MESSAGE)
+            if not switched_on(con, inst):
+                raise HTTPException(409, OFF_MESSAGE)
             con.execute("UPDATE calls SET status='answered', answered_at=? WHERE id=?", (now, data.id))
         hour = time.gmtime(now + tz * 60).tm_hour
         greeting = {'wake': f"Good {'morning' if hour < 12 else 'afternoon' if hour < 17 else 'evening'}! It's {local_clock(now, tz)}. This is your wake-up call.",
@@ -734,41 +792,59 @@ def install(app, store):
         text: str = Field(default='', max_length=300)
         history: list[str] = Field(default_factory=list, max_length=6)
         transcribe_only: bool = False
+        page: int = 1
 
     @app.post('/api/phone/say')
     def phone_say(data: Said, request: Request):
+        try:
+            return turn(data, request)
+        except HTTPException as error:
+            if data.page < 2 and error.status_code in (401, 404, 409):
+                # A phone page opened before this correction keeps listening after a refusal. Only "end" stops its microphone.
+                return {'heard': '', 'say': error.detail, 'end': True}
+            raise
+
+    def turn(data: Said, request: Request):
         """One turn of the conversation. Nothing here is stored or logged."""
         now = int(time.time())
         with database() as con:
-            inst = phone_of(con, request)
-            kind, note, tz, status, who, answered_at, _plain = call_of(con, inst, data.id)
+            inst, (kind, note, tz, _status, who, answered_at, _plain) = running(con, request, data.id, late=True)
             plan = con.execute('SELECT plan_text FROM call_phones WHERE installation_id=? AND plan_until>?', (inst, now)).fetchone()
-        if status != 'answered' or not enabled():
-            raise HTTPException(409, OFF_MESSAGE if not enabled() else 'This call has ended.')
         if now - answered_at >= MAX_SECONDS:
+            with database() as con:
+                finish_calls(con, inst, now, data.id)
             return {'heard': '', 'say': 'Our five minutes are up. Bye!', 'end': True}
         store.rate_limit(f'phone-say:{data.id}', 40, 3600)
+
+        def still():
+            with database() as con:
+                running(con, request, data.id)
         heard = data.text.strip()
         if data.audio:
             hint = ("A phone call with AVARA, a personal assistant, in Indian English. "
                     f"{'About: ' + note + '. ' if note else ''}The user may say: remind me, call me back, snooze, goodbye.")
             try:
-                heard = transcribe(keys()['groq'], base64.b64decode(data.audio), data.mime, hint)
+                heard = transcribe(keys()['groq'], base64.b64decode(data.audio), data.mime, hint, still)
             except HTTPError as error:
                 logger.warning('call speech-to-text answered %s', error.code)
                 raise HTTPException(503, "I couldn't hear that. Try again.") from None
             except (OSError, ValueError):
                 raise HTTPException(503, "I couldn't hear that. Try again.") from None
+            still()
         if data.transcribe_only:
             return {'heard': heard}
         words = re.sub(r"[^a-z0-9' ]+", ' ', heard.lower()).strip()
         if not words:
             return {'heard': '', 'say': '', 'end': False}
         if re.fullmatch(r"(?:ok(?:ay)? )?(?:good ?bye|bye(?: bye)?|hang up|end (?:the )?call|that'?s all|stop)(?: avara| thanks)?", words):
+            with locked() as con:
+                running(con, request, data.id)
+                finish_calls(con, inst, int(time.time()), data.id)
             return {'heard': heard, 'say': 'Bye!', 'end': True}
         if 'snooze' in words:
             later = now + (delay_of(words) or 600)
-            with database() as con:
+            with locked() as con:
+                running(con, request, data.id)
                 con.execute("UPDATE calls SET status='booked', attempts=0, due_at=?, next_at=? WHERE id=?", (later, later, data.id))
             return {'heard': heard, 'say': f"Okay, I'll call again at {local_clock(later, tz)}.", 'end': True}
         remind = re.search(r'\b(?:remind me|call me(?: back| again)?|wake me(?: up)?)\b(.*)', words)
@@ -777,7 +853,8 @@ def install(app, store):
             what = re.sub(r"\s*\b(?:in \S+ (?:minute|min|hour|hr)s?|at \d.*|tomorrow|tonight|today)\b.*$", '',
                           about.group(1)).strip() if about else ''
             kind_now = 'wake' if remind.group(0).startswith('wake') else 'reminder'
-            with database() as con:
+            with locked() as con:
+                running(con, request, data.id)
                 limit, since = account(con, inst, now)[2:]
                 plain = limit is not None and used(con, who, since) >= limit
                 add(con, inst, who, kind_now, what or note, tz, due, plain, now)
@@ -785,7 +862,8 @@ def install(app, store):
             return {'heard': heard, 'say': f"Done. I'll {how} {when_said(due, now, tz)}.", 'end': False}
         offer = re.search(r"Shall I remind you in 10 minutes to (.+?)\?$", (data.history or [''])[-1])
         if offer and re.match(r"(?:yes|yeah|yep|ya|haan|ha|sure|ok(?:ay)?|please|do it|go ahead)\b", words):
-            with database() as con:
+            with locked() as con:
+                running(con, request, data.id)
                 limit, since = account(con, inst, now)[2:]
                 plain = limit is not None and used(con, who, since) >= limit
                 add(con, inst, who, 'reminder', offer.group(1)[:120], tz, now + 600, plain, now)
@@ -799,8 +877,9 @@ def install(app, store):
             return {'heard': heard, 'end': False,
                     'say': f"I can't control your computer from a call yet; that's coming soon. "
                            f"Shall I remind you in 10 minutes to {task}?"}
-        return {'heard': heard, 'say': answer_turn(kind, note, tz, now, plan[0] if plan else '', data.history, heard) or
-                "Sorry, I'm busy right now. Try again in a moment.", 'end': False}
+        said = answer_turn(kind, note, tz, now, plan[0] if plan else '', data.history, heard, still)
+        still()
+        return {'heard': heard, 'say': said or "Sorry, I'm busy right now. Try again in a moment.", 'end': False}
 
     # ---------------------------------------------------------------- scheduler and owner page
     @app.post('/api/calls/tick')
@@ -834,6 +913,7 @@ def install(app, store):
                                   {'calls': 0, 'answered': 0, 'missed': 0, 'failed': 0, 'seconds': 0})
             day['calls'] += 1
             day['seconds'] += seconds
+            status = 'answered' if status == 'ended' else status
             if status in ('answered', 'missed', 'failed'):
                 day[status] += 1
         result.update(ready=True, days=[{'day': d, **v, 'minutes': round(v['seconds'] / 60, 1)} for d, v in sorted(days.items(), reverse=True)])

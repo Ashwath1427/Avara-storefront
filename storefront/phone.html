@@ -107,17 +107,22 @@ const show = id => {
   window.AvaraApp?.shown?.(id === 'remote' && call ? 'talk' : id);
 };
 const clock = epoch => new Date(epoch * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
-let call = null;   // {id, history, started, timer, recorder, stream, muted, over}
+let call = null;   // {id, history, started, timer, stream, audio, muted, over, turn, ok, drop, abort}
 let browserCallTaskConsent = false; // memory-only: one explicit phone gesture per web call
 const nativeUnlockAvailable = () => typeof window.AvaraApp?.unlock === 'function';
 
-async function api(path, body) {
-  const r = await fetch('/api/phone/' + path, {method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
-    headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + (store.avaraPhone || '')}});
-  const result = await r.json().catch(() => ({}));
-  if (r.status === 401) { delete store.avaraPhone; show('pair'); }
-  if (!r.ok) throw new Error(result.detail || 'Something went wrong. Try again.');
-  return result;
+async function api(path, body, {signal, ms = 30000} = {}) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
+  signal?.addEventListener('abort', () => stop.abort());
+  try {
+    const r = await fetch('/api/phone/' + path, {method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), signal: stop.signal,
+      headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + (store.avaraPhone || '')}})
+      .catch(() => { throw new Error('No connection to AVARA. Check the internet and try again.'); });
+    const result = await r.json().catch(() => ({}));
+    if (r.status === 401) { delete store.avaraPhone; if (!call) show('pair'); }   // during a call, hangUp switches the microphone off first
+    if (!r.ok) throw Object.assign(new Error(result.detail || 'Something went wrong. Try again.'), {status: r.status});
+    return result;
+  } finally { clearTimeout(timer); }
 }
 
 const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -162,6 +167,7 @@ async function home() {
   if (!store.avaraPhone) return show('pair');
   try {
     const me = await api('me');
+    if (call) return;   // answered meanwhile
     if (me.ringing) return incoming(me.ringing.id, me.ringing.note);
     show('home');
     $('open-remote').hidden = !store.avaraKey;
@@ -216,31 +222,67 @@ function speak(text) {
   });
 }
 
+// The microphone may be used only while the server keeps confirming this call. Without an answer for LEASE ms the call ends.
+const LEASE = 5000;
+const hear = (me, on) => me.stream?.getAudioTracks().forEach(t => { t.enabled = on && !me.muted && !me.over; });
+function release(me) {   // microphone off for good, the words of this turn thrown away
+  me.drop?.();
+  me.stream?.getTracks().forEach(t => t.stop());
+  if (me.audio && me.audio.state !== 'closed') me.audio.close().catch(() => {});
+}
+function pause(me, why) {   // microphone off until the person taps Mute again
+  me.muted = true; me.turn++;
+  me.drop?.(); hear(me, false);
+  $('mute').setAttribute('aria-pressed', true); note(why);
+}
+function watch(me) {   // every 250 ms while a call is open
+  if (me.over) return;
+  const now = Date.now(), s = Math.floor((now - me.started) / 1000);
+  $('clock').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  if (s >= me.left) return hangUp();
+  if (me.ending) return;   // AVARA is saying goodbye, the microphone is off already
+  if (now - me.ok > LEASE) { note('The connection to AVARA was lost. The call has ended and the microphone is off.'); return hangUp(); }
+  if (me.asking || now - me.asked < 1500) return;
+  me.asking = true; me.asked = now;
+  api('call', {id: me.id, do: 'live'}, {signal: me.abort.signal, ms: LEASE}).then(() => { me.ok = now; }, error => {
+    if (me.over || me.ending || ![401, 403, 404, 409, 410].includes(error.status)) return;   // no answer: LEASE ends the call
+    note(error.message); hangUp();
+  }).finally(() => { me.asking = false; });
+}
+
 // records one turn. Speech = louder than this room's own noise for at least 0.3 s; the turn ends after 1.3 s of
 // quiet (0.9 s after a short "yes"), after 20 s of talking, or when nobody starts talking within 8 s
 function listen(me) {
+  me.drop?.();   // never two recordings at once
   return new Promise(done => {
+    hear(me, true);
     const recorder = new MediaRecorder(me.stream), chunks = [];
     const context = me.audio, meter = context.createAnalyser(), source = context.createMediaStreamSource(me.stream);
     source.connect(meter);
     const data = new Uint8Array(meter.fftSize), started = Date.now();
-    let spoke = 0, talkStart = 0, quiet = Date.now();
+    let spoke = 0, talkStart = 0, quiet = Date.now(), dropped = false;
     me.floor = me.floor || 4;
-    me.recorder = recorder;
-    recorder.ondataavailable = e => chunks.push(e.data);
+    const stop = () => { if (recorder.state !== 'inactive') recorder.stop(); };
+    const drop = me.drop = () => { dropped = true; chunks.length = 0; stop(); };
+    recorder.ondataavailable = e => { if (!dropped) chunks.push(e.data); };
     const timer = setInterval(() => {
+      if (me.over || me.muted || Date.now() - me.ok > LEASE) return drop();
       meter.getByteTimeDomainData(data);
       const level = Math.sqrt(data.reduce((sum, v) => sum + (v - 128) ** 2, 0) / data.length);
-      const loud = !me.muted && level > Math.max(6, me.floor * 2.5);
+      const loud = level > Math.max(6, me.floor * 2.5);
       if (!loud) me.floor = me.floor * 0.95 + level * 0.05;   // follows the room's noise
       $('orb').classList.toggle('hearing', loud);
       if (loud) { spoke += 100; quiet = Date.now(); if (!talkStart) talkStart = Date.now(); }
       const heard = spoke >= 300, pause = spoke < 800 ? 900 : 1300;
       const finished = heard && Date.now() - quiet > pause;
       const tooLong = talkStart && Date.now() - talkStart > 20000, nobody = !heard && Date.now() - started > 8000;
-      if (me.over || finished || tooLong || nobody) recorder.state !== 'inactive' && recorder.stop();
+      if (finished || tooLong || nobody) stop();
     }, 100);
-    recorder.onstop = () => { clearInterval(timer); source.disconnect(); done(spoke >= 300 && !me.over ? new Blob(chunks, {type: recorder.mimeType}) : null); };
+    recorder.onstop = () => {
+      clearInterval(timer); source.disconnect(); $('orb').classList.remove('hearing');
+      if (me.drop === drop) { me.drop = null; hear(me, false); }   // off between turns, too
+      done(!dropped && spoke >= 300 ? new Blob(chunks, {type: recorder.mimeType}) : null);
+    };
     recorder.start();
   });
 }
@@ -248,67 +290,91 @@ function listen(me) {
 const base64 = blob => new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result.split(',')[1]); r.readAsDataURL(blob); });
 
 async function answer(id) {
+  if (call) return;
   browserCallTaskConsent = false;
   $('call-task-auth').hidden = true;
   $('call-task-enable').disabled = false;
   $('call-task-enable').textContent = 'Allow laptop tasks this call';
-  const me = call = {id, history: [], started: Date.now(), over: false, muted: false};
+  $('mute').setAttribute('aria-pressed', false);
+  const me = call = {id, history: [], started: Date.now(), over: false, muted: false, turn: 0, left: Infinity, asked: 0, abort: new AbortController()};
   try {
     me.audio = new AudioContext();   // created in the tap, so the phone lets it run
-    me.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
-    const first = await api('call', {id, do: 'answer'});
+    const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+    if (me.over) return stream.getTracks().forEach(t => t.stop());   // hung up while the phone was still asking
+    me.stream = stream; hear(me, false);   // silent until the server has let this phone into the call
+    const asked = Date.now(), first = await api('call', {id, do: 'answer'}, {ms: 15000});
+    me.answered = true;
+    if (me.over) return ended(me);
+    me.ok = me.asked = asked; me.left = first.seconds_left;
     show('talk'); note(''); $('words').replaceChildren();
     $('call-task-auth').hidden = !first.tasks || nativeUnlockAvailable() || !store.avaraKey;
-    me.timer = setInterval(() => {
-      const s = Math.floor((Date.now() - me.started) / 1000);
-      $('clock').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-      if (s >= first.seconds_left) hangUp();
-    }, 500);
+    me.timer = setInterval(() => watch(me), 250);
+    window.AvaraApp?.keepOn?.(true);   // a dark screen counts as leaving the page, and that switches the microphone off
+    navigator.wakeLock?.request('screen').then(lock => { if (me.over) lock.release(); else me.lock = lock; }).catch(() => {});
     bubble(first.say, ''); me.history.push('AVARA: ' + first.say); await speak(first.say);
-    let silent = 0;
+    let silent = 0, failed = 0;
     while (!me.over) {
-      const blob = await listen(me);
+      if (me.muted) { await new Promise(r => setTimeout(r, 200)); continue; }
+      const mine = me.turn, blob = await listen(me);
       if (me.over) break;
-      if (!blob) { if (!me.muted && ++silent >= 3) break; continue; }
+      if (mine !== me.turn) continue;   // muted meanwhile: those words are gone
+      if (!blob) { if (++silent >= 3) break; continue; }
       silent = 0;
       let turn;
-      try { turn = await api('say', {id, audio: await base64(blob), mime: blob.type.split(';')[0], history: me.history.slice(-6)}); }
-      catch (error) { note(error.message); await speak(error.message); continue; }
+      try {
+        const audio = await base64(blob);
+        if (me.over) break;
+        if (mine !== me.turn) continue;
+        turn = await api('say', {id, page: 2, audio, mime: blob.type.split(';')[0], history: me.history.slice(-6)}, {signal: me.abort.signal, ms: 90000});
+        failed = 0;
+      } catch (error) {
+        if (me.over) break;
+        note(error.message);
+        if (![429, 503].includes(error.status) || ++failed >= 3) break;   // only "busy, try again" may go on
+        await speak(error.message); continue;
+      }
       if (me.over) break;
+      if (turn.end) { me.ending = true; release(me); }   // the goodbye needs no microphone
       if (turn.pc_task) {
         turn.say = await requestCallTask(turn.pc_task);
+        if (me.over) break;
       }
-      note(''); bubble(turn.heard, 'you'); bubble(turn.say, '');
+      if (!me.muted) note('');
+      bubble(turn.heard, 'you'); bubble(turn.say, '');
       me.history.push('User: ' + turn.heard, 'AVARA: ' + turn.say);
       await speak(turn.say);
       await new Promise(r => setTimeout(r, 250));   // the end of AVARA's own voice is not your turn
       if (turn.end) break;
     }
-    hangUp();
+    if (call === me) hangUp();
   } catch (error) {
+    if (me.over) return;
     note(error.name === 'NotAllowedError' ? 'Allow the microphone to talk to AVARA.' : error.message);
-    hangUp(true);
+    hangUp();
   }
 }
 
-async function hangUp(failed) {
+const ended = me => store.avaraPhone && api('call', {id: me.id, do: 'end'}, {ms: 5000}).catch(() => {});
+
+async function hangUp() {
   const me = call;
   if (!me || me.over) return;
   me.over = true; call = null; browserCallTaskConsent = false;
-  clearInterval(me.timer);
+  release(me);   // the microphone first, before anything that waits
+  clearInterval(me.timer); me.abort.abort();
+  me.lock?.release().catch(() => {}); window.AvaraApp?.keepOn?.(false);
   window.AvaraApp?.stopSpeech?.();
   for (const finish of [...speechWaits.values()]) finish(true);
+  window.speechSynthesis?.cancel();
+  const said = $('note').textContent;
+  show(store.avaraPhone ? 'home' : 'pair'); note(said);
+  if (me.answered) ended(me);
   if (rc?.callOwned) {
     if (rc.callMission) { try { await command({do: 'stop'}); } catch {} }
     closeRemote(true);
   }
-  window.speechSynthesis?.cancel();
-  if (me.recorder?.state === 'recording') me.recorder.stop();
-  me.stream?.getTracks().forEach(t => t.stop());
-  me.audio?.close();
-  if (!failed) { try { await api('call', {id: me.id, do: 'end', seconds: Math.round((Date.now() - me.started) / 1000)}); } catch {} }
-  const said = $('note').textContent;
-  await home(); note(said);
+  await home();
+  if (!call) note(said);
 }
 $('end').onclick = () => hangUp();
 $('call-end-remote').onclick = () => hangUp();
@@ -319,7 +385,11 @@ $('call-task-enable').onclick = () => {
   $('call-task-enable').textContent = 'Enabled for this call';
   note('Laptop tasks are enabled for this call. Approve the remote session on your laptop when it asks.');
 };
-$('mute').onclick = () => { if (!call) return; call.muted = !call.muted; $('mute').setAttribute('aria-pressed', call.muted); call.stream.getAudioTracks().forEach(t => { t.enabled = !call.muted; }); };
+$('mute').onclick = () => {
+  if (!call) return;
+  if (!call.muted) return pause(call, 'The microphone is off. Tap Mute again to talk.');
+  call.muted = false; $('mute').setAttribute('aria-pressed', false); note('');
+};
 $('remove').onclick = async () => { try { await api('remove', {}); delete store.avaraPhone; show('pair'); note('Removed.'); } catch (e) { note(e.message); } };
 
 async function act(id, what) {
@@ -333,7 +403,11 @@ async function act(id, what) {
   }
 }
 navigator.serviceWorker?.addEventListener('message', e => act(e.data.call, e.data.do));
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !call && store.avaraPhone) home(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && call) pause(call, 'You left this page, so the microphone is off. Tap Mute to talk again.');
+  else if (!document.hidden && !call && store.avaraPhone) home();
+});
+window.addEventListener('pagehide', () => hangUp());
 
 // ------------------------------------------------------------------ phone remote control (1.3.2)
 // The PC's key came in the QR's #k= part, which browsers never send to a server. Everything to and from the PC is
@@ -399,6 +473,11 @@ $('open-remote').onclick = async () => {
   openRemote();
 };
 
+// The laptop's connection broke in a call that used it. Plain talking goes on only after a tap.
+function laptopGone(me) {
+  if (me.callOwned && me.s !== null && call && !call.over && !call.muted) pause(call, 'The laptop is no longer connected, so the microphone is off. Tap Mute to go on talking.');
+}
+
 async function openRemote(callTask = null) {
   closeRemote(true);
   note(''); show('remote'); rstate('Connecting to your PC…');
@@ -420,10 +499,11 @@ async function openRemote(callTask = null) {
   };
   if (callTask) me.setTask(callTask);
   socket.onopen = () => socket.send(JSON.stringify({token: store.avaraPhone || ''}));
-  socket.onclose = () => { if (rc === me) { const calling = !!me.finishTask; me.finishTask?.('Disconnected from the PC.'); rstate('Disconnected from the PC.'); window.AvaraApp?.keepOn?.(false); if (calling) closeRemote(); } };
+  socket.onclose = () => { if (rc === me) { laptopGone(me); const calling = !!me.finishTask; me.finishTask?.('Disconnected from the PC.'); rstate('Disconnected from the PC.'); window.AvaraApp?.keepOn?.(false); if (calling) closeRemote(); } };
   socket.onmessage = async e => {
     if (rc !== me) return;
     const m = JSON.parse(e.data);
+    if (['refused', 'end', 'replaced'].includes(m.t) || (['ready', 'peer'].includes(m.t) && !(m.peer || m.on))) laptopGone(me);
     if (m.t === 'refused') { const calling = !!me.finishTask; me.finishTask?.(m.why); rstate(m.why); if (calling) closeRemote(); return; }
     if (m.t === 'end') return rstate(m.why === 'time' ? 'Remote sessions last up to an hour. Open it again to carry on.' : 'Disconnected.');
     if (m.t === 'replaced') return rstate('Remote control opened somewhere else.');
@@ -461,6 +541,8 @@ async function openRemote(callTask = null) {
       else { $('hidden').hidden = true; $('screen').hidden = false; $('screen').src = 'data:image/jpeg;base64,' + msg.frame.jpg; }
       return command({do: 'next'});
     }
+    if (msg.end) laptopGone(me);
+    if (msg.end === 'signed out on the PC' && call) { note('AVARA was signed out on the laptop. The call has ended and the microphone is off.'); hangUp(); return; }
     if (msg.end) { me.finishTask?.('The laptop ended the session before confirming execution.'); rstate('Session ended: ' + msg.end + '. Tap Remote control to watch again.'); me.taken = false; $('control').hidden = true; return; }
     if ('take' in msg) {
       me.taken = msg.take; $('control').hidden = !msg.take;
@@ -529,9 +611,12 @@ function handleCallAgent(me, a) {
       }
       await speak('Please say ' + choices + '.');
       if (current.over) break;
-      const blob = await listen(current);
-      if (!blob || current.over) continue;
-      const reply = await api('say', {id: current.id, audio: await base64(blob), mime: blob.type.split(';')[0], transcribe_only: true});
+      const mine = current.turn, blob = await listen(current);
+      if (!blob || current.over || mine !== current.turn) continue;
+      const audio = await base64(blob);
+      if (current.over || mine !== current.turn || rc !== me) return;
+      const reply = await api('say', {id: current.id, page: 2, audio, mime: blob.type.split(';')[0], transcribe_only: true}, {signal: current.abort.signal});
+      if (current.over || mine !== current.turn || rc !== me) return;
       const phrase = (reply.heard || '').toLowerCase().replace(/[^a-z ]/g, '').trim();
       const aliases = {start: ['start', 'yes start', 'go ahead'], cancel: ['cancel', 'no', 'cancel task'],
         allow: ['allow once', 'allow', 'yes allow'], skip: ['skip'], stop: ['stop', 'stop task'],
@@ -573,7 +658,7 @@ function closeRemote(quiet) {
   const old = rc; rc = null;
   old.finishTask?.('Remote connection closed.');
   try { old.socket.close(); } catch {}
-  window.AvaraApp?.keepOn?.(false);
+  if (!call) window.AvaraApp?.keepOn?.(false);
   $('call-view').hidden = true; $('call-screen').removeAttribute('src');
   if (!quiet) { if (call && !call.over) show('talk'); else home(); }
 }

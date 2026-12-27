@@ -163,6 +163,7 @@ def start(job: dict, use: dict | None = None):
         key = (use or keys())[provider]  # calls pass their own keys
         if not key or (provider == 'gemini' and job.get('no_backup')):
             continue
+        job.get('still', lambda: None)()  # a phone call asks here whether it may still go on
         started = time.monotonic()
         try:
             request, model = build(key, job)
