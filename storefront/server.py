@@ -6923,9 +6923,41 @@ def public_downloads_enabled() -> bool:
     return os.getenv('AVARA_PUBLIC_DOWNLOADS', default).strip().lower() == 'true'
 
 
+# AVARA's public release keys, the same as in the desktop app (backend/update_keys.txt). The private key exists only as the owner's passphrase.
+RELEASE_KEYS = ('c0teBj-kJVB3Dwgo6iXyDT9uZCPA6Tzow0nXMYZB_0g', 'rIPpiGTySHc_2ZqkDQAh3kL7kLoJq9-w9-Iv5hyaYbM')
+
+
+def release_signed(entry, platform: str, edition: str = 'customer') -> bool:
+    """True only when the owner signed exactly this file for this platform and edition. Without that nothing is offered: not on the
+    website, not by a direct link, not inside the app. Same bytes as message() in the desktop app's backend/release_signature.py."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    try:
+        if entry.get('edition') != edition or entry.get('platform', platform) != platform or type(entry['size']) is not int:
+            return False
+        # tag and asset name are not signed, so they may only lead to the signed file name (github_asset_id compares its SHA-256)
+        if entry.get('github') and entry['github'].get('asset') != entry['filename']:
+            return False
+        signed = {'avara_release': 1, 'edition': edition, 'platform': platform,
+                  **{key: entry[key] for key in ('version', 'filename', 'size', 'sha256')}}
+        body = json.dumps(signed, sort_keys=True, separators=(',', ':')).encode()
+        signature = licensing._b64d(entry['signature'])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+    for key in RELEASE_KEYS:
+        try:
+            Ed25519PublicKey.from_public_bytes(licensing._b64d(key)).verify(signature, body)
+            return True
+        except InvalidSignature:
+            continue
+    logger.error('Release list: the %s entry has no valid release signature; its download is off', platform)
+    return False
+
+
 def universal_platform(platform: str):
-    release = UNIVERSAL_RELEASE.get('platforms', {}).get(PUBLIC_PLATFORMS[platform][0])
-    if not release or not release.get('enabled', True) or not (release.get('parts') or release.get('github')):
+    key = PUBLIC_PLATFORMS[platform][0]
+    release = UNIVERSAL_RELEASE.get('platforms', {}).get(key)
+    if not release or not release.get('enabled', True) or not (release.get('parts') or release.get('github')) or not release_signed(release, key):
         return None
     return release
 
@@ -7027,7 +7059,7 @@ def github_asset_id(release) -> int | None:
     repo, token = _release_repo(release), os.getenv('AVARA_RELEASES_TOKEN', '').strip()
     if not (repo and token and info.get('tag') and info.get('asset')):
         return None
-    key = (repo, info['tag'], info['asset'], release.get('size'))
+    key = (repo, info['tag'], info['asset'], release.get('size'), release.get('sha256'))
     cached = _asset_cache.get(key)
     if cached and cached[0] > time.monotonic():
         if cached[1] is not None:
@@ -7039,10 +7071,11 @@ def github_asset_id(release) -> int | None:
         with _github_opener.open(_github_request(url), timeout=10) as response:
             data = json.loads(response.read(2_000_000))
         for asset in data.get('assets') or []:
-            if asset.get('name') == info['asset'] and int(asset.get('size') or -1) == int(release.get('size') or -2):
+            if (asset.get('name') == info['asset'] and int(asset.get('size') or -1) == int(release.get('size') or -2)
+                    and asset.get('digest') == f"sha256:{release.get('sha256')}"):  # GitHub's own SHA-256 of the stored file
                 asset_id = int(asset['id'])
         if asset_id is None:
-            logger.warning('Download: release %s has no asset %s of the expected size', info['tag'], info['asset'])
+            logger.warning('Download: release %s has no asset %s of the expected size and SHA-256', info['tag'], info['asset'])
     except HTTPError as error:
         logger.warning('Download: GitHub release lookup returned HTTP %s', error.code)
         error.close()
@@ -7149,7 +7182,7 @@ def public_download(platform: str, request: Request, background_tasks: Backgroun
 # The app asks for the newest version of ITS edition and platform; only installations signed in to an account get an
 # answer. Everything comes from the same release list (universal-installers.json): customer releases are its
 # "platforms", AVARA Test releases its optional "test" block. Each platform entry carries the owner's offline
-# signature (packaging/sign_release.py); this server only passes it along and can't make one. Owner editions update
+# signature (packaging/sign_release.py); this server checks it (release_signed) and can't make one. Owner editions update
 # by hand and never ask. The file itself comes straight from GitHub's short-lived signed link, as on the website.
 class UpdateRequest(BaseModel):
     token: str = Field(pattern=r'^[a-f0-9]{64}$')
@@ -7164,7 +7197,7 @@ def update_release(edition: str, platform: str, app_version: str = ''):
     if not (public_downloads_enabled() if edition == 'customer' else feed.get('enabled')):
         return None, []
     entry = (feed.get('platforms') or {}).get(platform) or {}
-    if not entry.get('enabled', True) or not entry.get('signature') or entry.get('edition', 'customer') != edition:
+    if not entry.get('enabled', True) or not release_signed(entry, platform, edition):
         return None, []
     # Windows Customer in-app upgrades are offered only from the version each was verified on (release: from).
     # Other installs must use the official website's manual download.

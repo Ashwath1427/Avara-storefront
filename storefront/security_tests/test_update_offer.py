@@ -4,19 +4,21 @@ import copy
 import pytest
 from fastapi.testclient import TestClient
 from storefront import server
+from storefront.security_tests.test_release_signature import KEY, public, sign
 
 OTHERS = ['1.3.3', '1.3.2', '1.3.0', '1.2.9', '1.2.8', '1.3.5', '1.3.6', '1.3.4.1', '1.3.4-rc2', '1.3.40', '01.3.4', '']
 
 
 def entry(version, edition='customer', platform='windows'):
-    return {'enabled': True, 'version': version, 'edition': edition, 'filename': f'AVARA-{version}-{platform}', 'size': 1, 'sha256': 'a' * 64,
-            'signature': f'{edition}-{version}-{platform}', 'github': {'tag': f'v{version}', 'asset': f'AVARA-{version}-{platform}'}}
+    return sign({'enabled': True, 'version': version, 'edition': edition, 'filename': f'AVARA-{version}-{platform}', 'size': 1, 'sha256': 'a' * 64,
+                 'github': {'tag': f'v{version}', 'asset': f'AVARA-{version}-{platform}'}}, 'mac-arm64' if platform == 'mac' else platform)
 
 
 @pytest.fixture
 def ask(monkeypatch):
     monkeypatch.setattr(server, '_update_account', lambda *_: 1)  # signed in; sign-in itself is tested elsewhere
     monkeypatch.setattr(server, 'public_downloads_enabled', lambda: True)
+    monkeypatch.setattr(server, 'RELEASE_KEYS', (*server.RELEASE_KEYS, public(KEY)))
     monkeypatch.setattr(server, 'rate_limit', lambda *_: None)
     monkeypatch.setattr(server, 'download_source', lambda: 'github')
     monkeypatch.setattr(server, 'github_asset_id', lambda release: release['github']['asset'])
