@@ -123,8 +123,66 @@ def test_nobody_gets_an_installer_when_there_is_no_key(web, monkeypatch):
     assert not any(offered(web).values()) and not any(offered(web, 'mac').values())
 
 
-def test_the_real_release_list_is_signed_with_the_real_keys():
-    """This is the last gate before publication: it fails while any entry of this commit has no valid signature."""
-    platforms = json.loads(server.UNIVERSAL_MANIFEST_PATH.read_text(encoding='utf-8'))['platforms']
-    assert set(platforms) == {'windows', 'mac-arm64'}
-    assert {key: server.release_signed(item, key) for key, item in platforms.items()} == {'windows': True, 'mac-arm64': True}
+@pytest.mark.parametrize('name', PLATFORMS)
+def test_an_older_order_leads_only_to_the_signed_download(web, name):
+    with server.db() as con:
+        for user in (1, 2):
+            con.execute("INSERT INTO users(id,name,email,salt,password) VALUES (?,'Made up',?,x'00',x'00')", (user, f'made-up-{user}@example.test'))
+        mine, pending, other = (con.execute("INSERT INTO orders(user_id,plan,addon,terms_version,created,status,platform) VALUES (?,'Pro','','1',1,?,?) RETURNING id",
+                                            (user, status, name)).fetchone()[0] for user, status in ((1, 'approved'), (1, 'pending'), (2, 'approved')))
+
+    def ask(order, **query):
+        return web.get(f'/api/order/{order}/download', params=query, headers=BROWSER, follow_redirects=False)
+    answer = ask(mine)
+    assert (answer.status_code, answer.headers['location'], answer.headers['cache-control']) == (303, f'/download/{name}', 'no-store')
+    assert ask(mine, platform=name).status_code == 303
+    assert (ask(pending).status_code, ask(other).status_code, ask(999).status_code) == (403, 404, 404)
+    assert ask(mine, platform='mac' if name == 'windows' else 'windows').status_code == 403
+    if name == 'mac':
+        assert ask(mine, architecture='x86_64').status_code == 400 and ask(mine, architecture='arm64').status_code == 303
+    web.release['platforms'][PLATFORMS[name]]['signature'] = ''
+    assert web.get(answer.headers['location'], headers=BROWSER, follow_redirects=False).status_code == 503
+
+
+@pytest.mark.parametrize('key', [KEY, STRANGER])
+def test_the_test_channel_needs_a_safe_signature_too(web, key):
+    web.release['test']['platforms']['windows'] = sign(entry('windows', edition='test'), 'windows', key)
+    asked = {'token': 'a' * 64, 'edition': 'test', 'platform': 'windows', 'app_version': '1.3.4'}
+    assert web.post('/api/v2/update/check', json=asked).json()['status'] == ('ok' if key is KEY else 'none')
+    assert web.post('/api/v2/update/link', json={**asked, 'version': '1.3.5'}).status_code == (200 if key is KEY else 404)
+
+
+# Real signatures of the first key, made before it was exposed. They are still valid for that key.
+EXPOSED_KEY = 'c0teBj-kJVB3Dwgo6iXyDT9uZCPA6Tzow0nXMYZB_0g'
+SIGNED_WITH_IT = {
+    'windows': {'edition': 'customer', 'version': '1.3.4', 'filename': 'AVARA-1.3.4-windows-setup.exe', 'size': 163041454,
+                'sha256': '962ca8db06a15d90afbf338be686f7fd9ff425da02d881945d1afc6af4c1e5d5',
+                'signature': '3aoofnoyNsrvo7DO5_xvufNQTzzdV-sTZ10SF2llr8Sff7k5h5mCLHMYeVk5fvzJsEtQ6pGaAmBl_8en1hQsAQ'},
+    'mac-arm64': {'edition': 'customer', 'version': '1.3.3', 'filename': 'AVARA-1.3.3-mac-arm64.dmg', 'size': 237765400,
+                  'sha256': '6992bbb5d27c720516597f7a9ac751b545088c34366a4f8959501de16c2e6a3c',
+                  'signature': 'IEIBObmAfJV0IvBJOU5Wf5PlECNOzqJ1flU4OoOGLzIL3IlJwuFBQu3bd0xI9itRjKf_i_sEpwtdZ2PgEKdJBw'},
+}
+
+
+@pytest.mark.parametrize('platform', SIGNED_WITH_IT)
+def test_the_exposed_key_opens_nothing(platform, monkeypatch):
+    assert EXPOSED_KEY not in server.RELEASE_KEYS
+    assert not server.release_signed(SIGNED_WITH_IT[platform], platform)
+    monkeypatch.setattr(server, 'RELEASE_KEYS', (EXPOSED_KEY,))
+    assert server.release_signed(SIGNED_WITH_IT[platform], platform)  # only the key is the reason
+
+
+def test_every_real_entry_is_signed_with_the_backup_key_or_paused_with_a_message(web, monkeypatch):
+    release = json.loads(server.UNIVERSAL_MANIFEST_PATH.read_text(encoding='utf-8'))
+    monkeypatch.setattr(server, 'RELEASE_KEYS', ('rIPpiGTySHc_2ZqkDQAh3kL7kLoJq9-w9-Iv5hyaYbM',))
+    monkeypatch.setattr(server, 'UNIVERSAL_RELEASE', release)
+    assert set(release['platforms']) == {'windows', 'mac-arm64'}
+    for name, key in PLATFORMS.items():
+        if not server.release_signed(release['platforms'][key], key):
+            status = web.get('/api/downloads').json()['platforms'][name]
+            assert not status['available'] and 'paused for a security check' in status['message']
+            assert web.get(f'/download/{name}', headers=BROWSER, follow_redirects=False).status_code == 503
+            for version in ('1.3.2', '1.3.3', '1.3.4'):
+                asked = {'token': 'a' * 64, 'edition': 'customer', 'platform': key, 'app_version': version}
+                assert web.post('/api/v2/update/check', json=asked).json() == {'status': 'none'}
+                assert web.post('/api/v2/update/link', json={**asked, 'version': release['platforms'][key]['version']}).status_code == 404

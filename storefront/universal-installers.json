@@ -35,6 +35,7 @@
         "asset": "AVARA-1.3.4-windows-setup.exe"
       },
       "requirement": "Windows 10 or 11 (64-bit)",
+      "message": "This download is paused for a security check. Your installed AVARA keeps working.",
       "edition": "customer",
       "notes": [
         "AVARA AI is built in on AVARA Free: 15 messages a week, with no key needed.",
@@ -88,6 +89,7 @@
         "asset": "AVARA-1.3.3-mac-arm64.dmg"
       },
       "requirement": "Apple Silicon, macOS 14 or later",
+      "message": "This download is paused for a security check. Your installed AVARA keeps working.",
       "edition": "customer",
       "signature": "IEIBObmAfJV0IvBJOU5Wf5PlECNOzqJ1flU4OoOGLzIL3IlJwuFBQu3bd0xI9itRjKf_i_sEpwtdZ2PgEKdJBw"
     }

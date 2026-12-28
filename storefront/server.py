@@ -1236,58 +1236,10 @@ def download_order(order_id: int, request: Request, platform: str | None = None,
         raise HTTPException(403, 'This order is not ready for download yet.')
     if platform is not None and platform != row[2]:
         raise HTTPException(403, 'This order is for a different operating system.')
-    platform = row[2]
-    plan = row[0]
-    media_type = "application/zip"
-    if installer_downloads():
-        if platform == "mac":
-            if architecture not in (None, "arm64"):
-                raise HTTPException(400, "This release supports Apple Silicon Macs only.")
-            platform = "mac-arm64"
-        if not platform_release_enabled(platform):
-            raise HTTPException(503, platform_release_message(platform))
-        media_type = INSTALLER_FILES[platform][1]
-    bundle = plan_bundle(plan, platform)
-    if bundle.is_file():
-        return FileResponse(bundle, filename=customer_installer_filename(plan, platform) if installer_downloads() else plan_filename(plan, platform), media_type=media_type, headers={'Cache-Control': 'no-store'})
-    metadata = installer_parts(platform)
-    if metadata:
-        if not plan_bundle_ready(plan, platform):
-            raise HTTPException(503, "The complete installer is temporarily unavailable.")
-        requests = [storage_request(plan, platform=platform, object_name=part["name"]) for part in metadata["parts"]]
-        try:
-            first = urllib.request.urlopen(requests[0], timeout=30)
-        except (HTTPError, OSError, ValueError):
-            raise HTTPException(503, "The installer is temporarily unavailable.")
-        return StreamingResponse(
-            stream_installer_parts(requests, metadata, first),
-            media_type=media_type,
-            headers={"Cache-Control": "no-store", "Content-Length": str(metadata["size"]),
-                     "Content-Disposition": f'attachment; filename="{customer_installer_filename(plan, platform)}"',
-                     "ETag": '"' + metadata["sha256"] + '"'},
-        )
-    storage = storage_request(plan, platform=platform)
-    if not storage:
-        raise HTTPException(503, 'The release file is temporarily unavailable. Contact AVARA support.')
-    try:
-        upstream = urllib.request.urlopen(storage, timeout=20)
-    except HTTPError as exc:
-        logger.warning('Approved order %s release download HTTP %s', order_id, exc.code)
-        raise HTTPException(503, 'The release file is temporarily unavailable. Contact AVARA support.')
-    except (OSError, ValueError):
-        raise HTTPException(503, 'The release file is temporarily unavailable. Contact AVARA support.')
-
-    def stream_release():
-        try:
-            while chunk := upstream.read(1024 * 1024):
-                yield chunk
-        finally:
-            upstream.close()
-
-    return StreamingResponse(
-        stream_release(), media_type=media_type,
-        headers={'Cache-Control': 'no-store', 'Content-Disposition': f'attachment; filename="{customer_installer_filename(plan, platform) if installer_downloads() else plan_filename(plan, platform)}"'},
-    )
+    if row[2] == 'mac' and architecture not in (None, 'arm64'):
+        raise HTTPException(400, 'This release supports Apple Silicon Macs only.')
+    # These orders once led to an older installer without a release signature: they now lead to the signed download.
+    return RedirectResponse('/download/' + row[2], status_code=303, headers={'Cache-Control': 'no-store'})
 
 @app.get('/api/order/{order_id}/notification')
 def order_notification(order_id: int, request: Request):
@@ -6923,8 +6875,9 @@ def public_downloads_enabled() -> bool:
     return os.getenv('AVARA_PUBLIC_DOWNLOADS', default).strip().lower() == 'true'
 
 
-# AVARA's public release keys, the same as in the desktop app (backend/update_keys.txt). The private key exists only as the owner's passphrase.
-RELEASE_KEYS = ('c0teBj-kJVB3Dwgo6iXyDT9uZCPA6Tzow0nXMYZB_0g', 'rIPpiGTySHc_2ZqkDQAh3kL7kLoJq9-w9-Iv5hyaYbM')
+# AVARA's backup release key, also trusted by the desktop app (backend/update_keys.txt). The private key exists only as the owner's
+# passphrase. The first key (c0teBj...) was exposed on 28 December 2026: never add it again, everything it signed is refused.
+RELEASE_KEYS = ('rIPpiGTySHc_2ZqkDQAh3kL7kLoJq9-w9-Iv5hyaYbM',)
 
 
 def release_signed(entry, platform: str, edition: str = 'customer') -> bool:

@@ -36,9 +36,9 @@ class _GitHub:
         if "/releases/tags/" in url:
             tag = url.rsplit("/", 1)[-1]
             if tag == "v1.3.3":
-                return _Response({"assets": [{"id": 733, "name": "customer.exe", "size": 100}]})
+                return _Response({"assets": [{"id": 733, "name": "customer.exe", "size": 100, "digest": "sha256:" + "a" * 64}]})
             if tag == "v1.2.8":
-                return _Response({"assets": [{"id": 728, "name": "mac.dmg", "size": 200}]})
+                return _Response({"assets": [{"id": 728, "name": "mac.dmg", "size": 200, "digest": "sha256:" + "b" * 64}]})
         if "/releases/assets/" in url:
             asset_id = url.rsplit("/", 1)[-1]
             headers = Message()
@@ -59,9 +59,9 @@ class ReleaseRepositoryRoutingTests(unittest.TestCase):
                 "AVARA_RELEASES_REPO": "Ashwath1427/avara-releases",
                 "AVARA_RELEASES_TOKEN": "test-token",
             }, clear=False), patch.object(server, "_github_opener", github):
-                windows = {"size": 100, "github": {
+                windows = {"size": 100, "sha256": "a" * 64, "github": {
                     "repo": "Ashwath1427/Avara-storefront", "tag": "v1.3.3", "asset": "customer.exe"}}
-                mac = {"size": 200, "github": {"tag": "v1.2.8", "asset": "mac.dmg"}}
+                mac = {"size": 200, "sha256": "b" * 64, "github": {"tag": "v1.2.8", "asset": "mac.dmg"}}
 
                 windows_id = server.github_asset_id(windows)
                 mac_id = server.github_asset_id(mac)

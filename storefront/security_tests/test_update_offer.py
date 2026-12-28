@@ -67,7 +67,7 @@ def test_a_hotfix_without_a_signature_or_switched_off_is_not_offered(ask, hotfix
 
 
 def test_nothing_changes_while_the_hotfix_is_not_released(ask):
-    """The real release list of this commit: 1.3.4 for Windows, 1.3.3 for the Mac, and no 1.3.5 anywhere."""
-    assert ask('1.3.3') == '1.3.4' and ask('1.3.4') == 'none' and ask('1.2.9') == 'none' and ask('1.3.4', link='1.3.5') == 404
-    assert ask('1.3.2', platform='mac-arm64') == '1.3.3'
+    """The real release list of this commit: both entries carry the exposed key's signature, so nothing is offered, and no 1.3.5 anywhere."""
+    assert {ask(v) for v in ('1.2.9', '1.3.3', '1.3.4')} == {'none'} and ask('1.3.3', link='1.3.4') == 404 and ask('1.3.4', link='1.3.5') == 404
+    assert ask('1.3.2', platform='mac-arm64') == 'none'
     assert '1.3.5' not in server.UNIVERSAL_MANIFEST_PATH.read_text(encoding='utf-8')
