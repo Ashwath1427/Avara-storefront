@@ -1,53 +1,61 @@
 {
   "enabled": true,
-  "version": "1.3.4",
+  "version": "1.3.5",
   "platforms": {
     "windows": {
       "enabled": true,
-      "version": "1.3.4",
-      "filename": "AVARA-1.3.4-windows-setup.exe",
-      "size": 163041454,
-      "sha256": "962ca8db06a15d90afbf338be686f7fd9ff425da02d881945d1afc6af4c1e5d5",
+      "version": "1.3.5",
+      "filename": "AVARA-1.3.5-windows-setup.exe",
+      "size": 164432094,
+      "sha256": "88ecf87ed75a3bf4476f708832fd1dbf9a05a7aae6713f0e06d258faca4f93a6",
       "parts": [
         {
-          "name": "AVARA-1.3.4-windows-setup.exe.part01",
+          "name": "AVARA-1.3.5-windows-setup.exe.part01",
           "size": 41943040,
-          "sha256": "e30d9944702b1c8b9e20742846dacf6332704b1698750128f1ac73fa09c00bed"
+          "sha256": "97d5f0382c254c8ee8acae8009e9be4f40e53a0d35e89e839068e5d94507a0e1"
         },
         {
-          "name": "AVARA-1.3.4-windows-setup.exe.part02",
+          "name": "AVARA-1.3.5-windows-setup.exe.part02",
           "size": 41943040,
-          "sha256": "154a60d1f6b418352d03695fdb9172ddf9b64b76b289a5d5a0faf879f49564a7"
+          "sha256": "84c44caefeacfabd696bac100bf7ba0d42bcdf7830fd43432d950a274a6b790b"
         },
         {
-          "name": "AVARA-1.3.4-windows-setup.exe.part03",
+          "name": "AVARA-1.3.5-windows-setup.exe.part03",
           "size": 41943040,
-          "sha256": "50a9ee3adc67b63417ab38dc97df7b528b5ac1f6299f6c43a044a286f8fc17c6"
+          "sha256": "9d17f5f5182faddf1ce751b64943158e41445cc97d4948152350c553f8ff8bd8"
         },
         {
-          "name": "AVARA-1.3.4-windows-setup.exe.part04",
-          "size": 37212334,
-          "sha256": "e2902d374761c4c560191bbf236f31a94aeb4fd21d4dfa0287b08c944fcfa79b"
+          "name": "AVARA-1.3.5-windows-setup.exe.part04",
+          "size": 38602974,
+          "sha256": "e7fa7aeb9bed1c836ea780998304f046f189726575d285b0fce6051543cba7ee"
         }
       ],
       "github": {
-        "tag": "v1.3.4",
-        "asset": "AVARA-1.3.4-windows-setup.exe"
+        "tag": "v1.3.5",
+        "asset": "AVARA-1.3.5-windows-setup.exe"
       },
       "requirement": "Windows 10 or 11 (64-bit)",
       "message": "This download is paused for a security check. Your installed AVARA keeps working.",
       "edition": "customer",
       "notes": [
-        "AVARA AI is built in on AVARA Free: 15 messages a week, with no key needed.",
-        "New weekly and daily allowances for websites, presentations and screen actions on each plan.",
-        "Up to three Free accounts on one computer share one Free allowance.",
-        "Sign out of AVARA and switch accounts without mixing their reminders and chats."
+        "The microphone opens only when you ask for it. Off means off, in every window.",
+        "AVARA looks at your screen only when you clearly ask. If the window changes while it looks, it stops and sends nothing. AVARA no longer gives the titles of your open windows to the AI.",
+        "Signing out also works without internet. Afterwards the line \"Signed in as ...\" must be gone; if your email address is still shown, sign out again. Your sign-in is stored encrypted.",
+        "Your phone can't see or control the PC in this version. Calls with AVARA and connecting a new phone are paused too. Typed chat works only on a phone that is already connected, after you click Yes on the PC. Sending files over your own Wi-Fi still works.",
+        "\"Look at my screen\" works with Chrome and with normal apps on your main screen. Other browsers are refused for now.",
+        "Talking to AVARA works in the desktop app, not when AVARA is open in a browser. The Floating Companion has no microphone button for now.",
+        "Signing in needs a password of 12 or more characters. If yours is shorter, write to avara.customersupport@gmail.com before you sign out.",
+        "Without internet, AVARA can show \"Can't check your plan right now\" after signing out, instead of the sign-in screen. That is normal. If the PC is offline, AVARA tells our server as soon as it is online again. Until then this PC can still count as one of your devices.",
+        "Important: signing out and downgrading. We recommend staying on AVARA 1.3.5. Do not install an older version while sign-out is incomplete.",
+        "If sign-out is interrupted or your computer is offline, keep 1.3.5 installed, reconnect to the internet, close any programs holding AVARA files, and restart AVARA to finish signing out. Confirm that your name and email are no longer displayed.",
+        "An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading.",
+        "Your data and subscription are not deleted by signing out."
       ],
-      "signature": "3aoofnoyNsrvo7DO5_xvufNQTzzdV-sTZ10SF2llr8Sff7k5h5mCLHMYeVk5fvzJsEtQ6pGaAmBl_8en1hQsAQ"
+      "signature": ""
     },
     "mac-arm64": {
       "platform": "mac-arm64",
-      "enabled": true,
+      "enabled": false,
       "version": "1.3.3",
       "filename": "AVARA-1.3.3-mac-arm64.dmg",
       "size": 237765400,
@@ -105,15 +113,28 @@
     "Backups are safer: one-click \"Back up now\" saves to Downloads, AVARA keeps its own automatic backups, and a restore always saves a safety copy first."
   ],
   "email": {
-    "intro": "AVARA 1.3.4 is out for Windows. If you use AVARA 1.3.3, update from inside the app. If you use an older Windows version, make a backup first if your version has one in Settings, then download the installer from the official website and install it over the old one. On Apple silicon Macs, AVARA 1.3.3 is still the current version.",
+    "intro": "AVARA 1.3.5 is out for Windows. It is a privacy update. It needs one manual update from 1.3.4 or earlier. Download it only from the official AVARA storefront, close AVARA and run the installer over your existing installation. Do not uninstall the old version first. The Mac download is paused.",
     "sections": [
       {
-        "title": "What's new",
+        "title": "What's better",
         "items": [
-          "AVARA AI is built in on AVARA Free: 15 messages a week, with no key needed.",
-          "New weekly and daily allowances for websites, presentations and screen actions on each plan.",
-          "Up to three Free accounts on one computer share one Free allowance.",
-          "Sign out of AVARA and switch accounts without mixing their reminders and chats."
+          "The microphone opens only when you ask for it. Off means off, in every window.",
+          "AVARA looks at your screen only when you clearly ask. If the window changes while it looks, it stops and sends nothing. AVARA no longer gives the titles of your open windows to the AI.",
+          "Signing out also works without internet. Afterwards the line \"Signed in as ...\" must be gone; if your email address is still shown, sign out again. Your sign-in is stored encrypted."
+        ]
+      },
+      {
+        "title": "Limited for now",
+        "items": [
+          "Your phone can't see or control the PC in this version. Calls with AVARA and connecting a new phone are paused too. Typed chat works only on a phone that is already connected, after you click Yes on the PC. Sending files over your own Wi-Fi still works.",
+          "\"Look at my screen\" works with Chrome and with normal apps on your main screen. Other browsers are refused for now.",
+          "Talking to AVARA works in the desktop app, not when AVARA is open in a browser. The Floating Companion has no microphone button for now.",
+          "Signing in needs a password of 12 or more characters. If yours is shorter, write to avara.customersupport@gmail.com before you sign out.",
+          "Without internet, AVARA can show \"Can't check your plan right now\" after signing out, instead of the sign-in screen. That is normal. If the PC is offline, AVARA tells our server as soon as it is online again. Until then this PC can still count as one of your devices.",
+          "Important: signing out and downgrading. We recommend staying on AVARA 1.3.5. Do not install an older version while sign-out is incomplete.",
+          "If sign-out is interrupted or your computer is offline, keep 1.3.5 installed, reconnect to the internet, close any programs holding AVARA files, and restart AVARA to finish signing out. Confirm that your name and email are no longer displayed.",
+          "An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading.",
+          "Your data and subscription are not deleted by signing out."
         ]
       }
     ]

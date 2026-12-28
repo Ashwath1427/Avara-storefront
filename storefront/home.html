@@ -5,7 +5,8 @@
       <span class="pill">The official AVARA storefront</span>
       <h1>Download AVARA <span>for Windows and Mac.</span></h1>
       <p class="hero-lead">Get the current public AVARA desktop assistant, check the supported operating systems and installer details, compare plans, and manage your account in one place.</p>
-      <div class="hero-actions"><a class="btn" href="/download?platform=windows">Download for Windows</a><a class="btn ghost" href="/download?platform=mac">Download for Apple Silicon Mac</a></div>
+      <div class="hero-actions"><a class="btn" href="/download?platform=windows">Download for Windows</a><a class="btn ghost" href="/download?platform=mac">Mac download status</a></div>
+      <p class="fine">The Mac download is paused for a security check. AVARA already installed on a Mac keeps working.</p>
       <p class="fine">Downloads need a free AVARA account. Already have one? <a href="/account.html">Sign in</a>.</p>
     </div>
   </div>
@@ -15,6 +16,7 @@
   <div class="wrap">
     <div class="section-head"><span class="eyebrow">Current installers</span><h2 id="installers-title">Check it before you install</h2><p>One installer per system, the same for every plan. Compare the SHA-256 value with your file to be sure it is the original.</p></div>
     <div class="features">{{INSTALLERS}}</div>
+    <p class="fine" style="margin-top:var(--s4)"><strong>Important: signing out and downgrading.</strong> We recommend staying on AVARA 1.3.5. Do not install an older version while sign-out is incomplete. If sign-out is interrupted or your computer is offline, keep 1.3.5 installed, reconnect to the internet, close any programs holding AVARA files, and restart AVARA to finish signing out. Confirm that your name and email are no longer displayed. An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading. Your data and subscription are not deleted by signing out.</p>
     <p class="fine" style="margin-top:var(--s4)">To check a file, run <code>Get-FileHash &lt;file&gt;</code> in PowerShell on Windows, or <code>shasum -a 256 &lt;file&gt;</code> in Terminal on a Mac. <a href="/changelog.html">Release notes</a> · <a href="/setup.html">Installation and troubleshooting guide</a></p>
   </div>
 </section>
@@ -34,7 +36,7 @@
 <section id="pricing" aria-labelledby="plans-title">
   <span id="plans" aria-hidden="true"></span>
   <div class="wrap">
-    <div class="section-head"><span class="eyebrow">Plans</span><h2 id="plans-title">What each plan includes</h2><p>Limits below are for AVARA 1.3.4 on Windows. The Mac release is 1.3.3 and has its own limits; the full comparison explains both.</p></div>
+    <div class="section-head"><span class="eyebrow">Plans</span><h2 id="plans-title">What each plan includes</h2><p>Limits below are for AVARA 1.3.5 on Windows. The Mac release is 1.3.3 and has its own limits; the full comparison explains both.</p></div>
     <div class="table-wrap" tabindex="0" role="region" aria-labelledby="plans-title">
       <table>
         <thead><tr><th scope="col">Plan</th><th scope="col">Price</th><th scope="col">Lasts</th><th scope="col">AVARA AI messages</th><th scope="col">Websites and presentations</th><th scope="col">Screen actions</th></tr></thead>
@@ -72,8 +74,8 @@
       <details><summary>Will AVARA run on my computer?</summary><p>AVARA runs on Windows 10 or 11 (64-bit), and on Apple Silicon Macs with macOS 14 or later. The two releases have different version numbers and feature sets.</p></details>
       <details><summary>Why do I need an account to download?</summary><p>Your account holds your plan. When you get a new computer, install AVARA and sign in with the same email; the plan moves by itself, one computer at a time.</p></details>
       <details><summary>The download is not available. What can I do?</summary><p>Sign in first. If you are signed in, wait a minute and try again: the download may be busy. If it still fails, contact customer support.</p></details>
-      <details><summary>Windows says the publisher is not recognized.</summary><p>Compare the SHA-256 value on this page with your file and use only a file downloaded from this website. Stop if you are not sure where a file came from, and do not turn off your computer’s protection.</p></details>
-      <details><summary>How do I update AVARA?</summary><p>AVARA 1.3.3 for Windows offers 1.3.4 inside the app. From an older version, make a backup if you can, then download 1.3.4 here and install it over the old one.</p></details>
+      <details><summary>Windows says the publisher is not recognized.</summary><p>Windows may show “Windows protected your PC”, because the installer does not have a Microsoft publisher signature. AVARA’s own release signature is checked by this website; Windows does not check it. Compare the SHA-256 value on this page with your file and use only a file downloaded from this website. Stop if you are not sure where a file came from, and do not turn off your computer’s protection.</p></details>
+      <details><summary>How do I update AVARA?</summary><p>On Windows, 1.3.5 is a security update that needs one manual update from 1.3.4 or earlier: the app does not offer it and may say “You're up to date”. Download it only from this website, close AVARA and run the installer over your existing installation. Do not uninstall the old version first; your account, plan and data stay. Please read <a href="/setup.html#update">how to update safely</a> first.</p></details>
       <details><summary>Can I change or renew my plan?</summary><p>Yes. Open the plan screen in AVARA and choose Renew or change plan. Renewing early adds the new days to your current expiry date.</p></details>
     </div>
     <p style="margin-top:var(--s5)"><a href="/classic#faq">More answers about plans, trials and privacy</a></p>

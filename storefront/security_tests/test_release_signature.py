@@ -29,7 +29,7 @@ def sign(entry, platform, key=KEY):
     return {**entry, 'signature': text(key.sign(body))}
 
 
-def entry(platform, version='1.3.5', edition='customer'):
+def entry(platform, version='1.3.6', edition='customer'):
     name = f"AVARA-{version}-{platform}.{'exe' if platform == 'windows' else 'dmg'}"
     return sign({'enabled': True, 'version': version, 'edition': edition, 'filename': name, 'size': 100, 'sha256': 'a' * 64,
                  'parts': [{'name': name + '.part01', 'size': 100, 'sha256': 'a' * 64}], 'github': {'tag': 'v' + version, 'asset': name}}, platform)
@@ -37,7 +37,7 @@ def entry(platform, version='1.3.5', edition='customer'):
 
 @pytest.fixture
 def web(monkeypatch, tmp_path):
-    release = {'version': '1.3.5', 'enabled': True, 'platforms': {key: entry(key) for key in PLATFORMS.values()},
+    release = {'version': '1.3.6', 'enabled': True, 'platforms': {key: entry(key) for key in PLATFORMS.values()},
                'test': {'enabled': True, 'platforms': {'windows': entry('windows', edition='test')}}}
     stored = {e['filename']: {'id': 7, 'name': e['filename'], 'size': e['size'], 'digest': 'sha256:' + e['sha256']} for e in release['platforms'].values()}
     monkeypatch.setattr(server, 'RELEASE_KEYS', (public(KEY),))
@@ -66,12 +66,12 @@ def web(monkeypatch, tmp_path):
 
 def offered(web, name='windows'):
     """Every way to an installer: direct link, download list, home page card, app update and its link."""
-    key, asked = PLATFORMS[name], {'token': 'a' * 64, 'edition': 'customer', 'platform': PLATFORMS[name], 'app_version': '1.3.4'}
+    key, asked = PLATFORMS[name], {'token': 'a' * 64, 'edition': 'customer', 'platform': PLATFORMS[name], 'app_version': '1.3.5'}
     return {'direct': web.get(f'/download/{name}', headers=BROWSER, follow_redirects=False).status_code == 302,
             'list': web.get('/api/downloads').json()['platforms'][name]['available'],
             'card': (web.release['platforms'][key].get('sha256') or 'missing') in server._installer_cards().split('</article>')[list(PLATFORMS).index(name)],
             'update': web.post('/api/v2/update/check', json=asked).json()['status'] == 'ok',
-            'link': web.post('/api/v2/update/link', json={**asked, 'version': '1.3.5'}).status_code == 200}
+            'link': web.post('/api/v2/update/link', json={**asked, 'version': '1.3.6'}).status_code == 200}
 
 
 @pytest.mark.parametrize('name', PLATFORMS)
@@ -91,10 +91,10 @@ BAD = {
     'signature of the Mac file': lambda good: {**good, 'signature': entry('mac-arm64')['signature']},
     'the whole Mac entry': lambda _good: entry('mac-arm64'),
     'the test edition': lambda _good: entry('windows', edition='test'),
-    'other version': forged(version='1.3.6'), 'other size': forged(size=101), 'size as text': forged(size='100'), 'size as fraction': forged(size=100.0),
-    'other checksum': forged(sha256='b' * 64), 'other file name': forged(filename='other.exe', github={'tag': 'v1.3.5', 'asset': 'other.exe'}),
+    'other version': forged(version='1.3.7'), 'other size': forged(size=101), 'size as text': forged(size='100'), 'size as fraction': forged(size=100.0),
+    'other checksum': forged(sha256='b' * 64), 'other file name': forged(filename='other.exe', github={'tag': 'v1.3.6', 'asset': 'other.exe'}),
     'other edition name': forged(edition='owner'), 'no edition': lambda good: {k: v for k, v in good.items() if k != 'edition'},
-    'other platform name': forged(platform='mac-arm64'), 'leads to another file': forged(github={'tag': 'v1.3.5', 'asset': 'other.exe'}),
+    'other platform name': forged(platform='mac-arm64'), 'leads to another file': forged(github={'tag': 'v1.3.6', 'asset': 'other.exe'}),
     'no checksum': lambda good: {k: v for k, v in good.items() if k != 'sha256'},
 }
 
@@ -113,7 +113,7 @@ def test_a_forged_release_is_offered_nowhere(web, monkeypatch, case, source):
 
 @pytest.mark.parametrize('digest', [None, '', 'sha256:' + 'b' * 64, 'md5:' + 'a' * 64])
 def test_another_file_of_the_same_name_and_size_is_not_handed_out(web, digest):
-    web.stored['AVARA-1.3.5-windows.exe']['digest'] = digest
+    web.stored['AVARA-1.3.6-windows.exe']['digest'] = digest
     found = offered(web)
     assert not found['direct'] and not found['list'] and not found['link']
 
@@ -144,12 +144,31 @@ def test_an_older_order_leads_only_to_the_signed_download(web, name):
     assert web.get(answer.headers['location'], headers=BROWSER, follow_redirects=False).status_code == 503
 
 
+@pytest.mark.parametrize('source', ['github', 'supabase'])
+def test_a_paused_mac_gets_nothing_on_any_way_even_with_a_good_signature(web, monkeypatch, source):
+    monkeypatch.setenv('AVARA_DOWNLOAD_SOURCE', source)
+    monkeypatch.setattr(server, 'storage_parts_ready', lambda _release: True)
+    web.release['platforms']['mac-arm64'].update(enabled=False, message='The Mac is paused.')
+    web.release['test']['platforms']['mac-arm64'] = {**entry('mac-arm64', edition='test'), 'enabled': False}
+    assert not any(offered(web, 'mac').values()), offered(web, 'mac')
+    assert web.get('/api/downloads').json()['platforms']['mac']['message'] == 'The Mac is paused.'
+    if source == 'github':
+        assert all(offered(web).values())  # Windows is not affected
+    with server.db() as con:
+        con.execute("INSERT INTO users(id,name,email,salt,password) VALUES (1,'Made up','made-up@example.test',x'00',x'00')")
+        order = con.execute("INSERT INTO orders(user_id,plan,addon,terms_version,created,status,platform) VALUES (1,'Pro','','1',1,'approved','mac') RETURNING id").fetchone()[0]
+    assert web.get(f'/api/order/{order}/download', headers=BROWSER).status_code == 503  # follows the order's link to its end
+    asked = {'token': 'a' * 64, 'edition': 'test', 'platform': 'mac-arm64', 'app_version': '1.3.5'}
+    assert web.post('/api/v2/update/check', json=asked).json()['status'] == 'none'
+    assert web.post('/api/v2/update/link', json={**asked, 'version': '1.3.6'}).status_code == 404
+
+
 @pytest.mark.parametrize('key', [KEY, STRANGER])
 def test_the_test_channel_needs_a_safe_signature_too(web, key):
     web.release['test']['platforms']['windows'] = sign(entry('windows', edition='test'), 'windows', key)
-    asked = {'token': 'a' * 64, 'edition': 'test', 'platform': 'windows', 'app_version': '1.3.4'}
+    asked = {'token': 'a' * 64, 'edition': 'test', 'platform': 'windows', 'app_version': '1.3.5'}
     assert web.post('/api/v2/update/check', json=asked).json()['status'] == ('ok' if key is KEY else 'none')
-    assert web.post('/api/v2/update/link', json={**asked, 'version': '1.3.5'}).status_code == (200 if key is KEY else 404)
+    assert web.post('/api/v2/update/link', json={**asked, 'version': '1.3.6'}).status_code == (200 if key is KEY else 404)
 
 
 # Real signatures of the first key, made before it was exposed. They are still valid for that key.
@@ -172,9 +191,9 @@ def test_the_exposed_key_opens_nothing(platform, monkeypatch):
     assert server.release_signed(SIGNED_WITH_IT[platform], platform)  # only the key is the reason
 
 
-def test_every_real_entry_is_signed_with_the_backup_key_or_paused_with_a_message(web, monkeypatch):
+def test_every_real_entry_is_signed_with_the_main_key_or_paused_with_a_message(web, monkeypatch):
     release = json.loads(server.UNIVERSAL_MANIFEST_PATH.read_text(encoding='utf-8'))
-    monkeypatch.setattr(server, 'RELEASE_KEYS', ('rIPpiGTySHc_2ZqkDQAh3kL7kLoJq9-w9-Iv5hyaYbM',))
+    monkeypatch.setattr(server, 'RELEASE_KEYS', ('J5oo_Ac3MeQIKExI4Xz61cs8aLJN9IRVIAeMN7bBPiM',))
     monkeypatch.setattr(server, 'UNIVERSAL_RELEASE', release)
     assert set(release['platforms']) == {'windows', 'mac-arm64'}
     for name, key in PLATFORMS.items():

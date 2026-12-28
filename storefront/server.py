@@ -2642,6 +2642,7 @@ def reward_unlock(data: RewardUnlock, request: Request):
 
 _licensing_state = {'ready': False, 'checked': 0.0}
 _signing_cache = {}
+_signing_lock = threading.Lock()
 
 
 class LicenseError(Exception):
@@ -2794,15 +2795,16 @@ def signing_key():
     text = os.getenv('AVARA_TICKET_SIGNING_KEY', '').strip()
     if not text:
         raise HTTPException(503, 'Activation signing is not configured on the server.')
-    if text not in _signing_cache:
-        try:
-            key = licensing.load_private_key(text)
-        except (ValueError, TypeError):
-            logger.error('AVARA_TICKET_SIGNING_KEY is not a valid Ed25519 private key')
-            raise HTTPException(503, 'Activation signing is misconfigured on the server.')
-        _signing_cache.clear()
-        _signing_cache[text] = key
-    return _signing_cache[text]
+    with _signing_lock:  # one key calculation takes 128 MB: never several at once
+        if text not in _signing_cache:
+            try:
+                key = licensing.load_private_key(text)
+            except (ValueError, TypeError):
+                logger.error('AVARA_TICKET_SIGNING_KEY is not a valid Ed25519 private key')
+                raise HTTPException(503, 'Activation signing is misconfigured on the server.')
+            _signing_cache.clear()
+            _signing_cache[text] = key
+        return _signing_cache[text]
 
 
 def offline_seconds() -> int:
@@ -6875,9 +6877,9 @@ def public_downloads_enabled() -> bool:
     return os.getenv('AVARA_PUBLIC_DOWNLOADS', default).strip().lower() == 'true'
 
 
-# AVARA's backup release key, also trusted by the desktop app (backend/update_keys.txt). The private key exists only as the owner's
-# passphrase. The first key (c0teBj...) was exposed on 28 December 2026: never add it again, everything it signed is refused.
-RELEASE_KEYS = ('rIPpiGTySHc_2ZqkDQAh3kL7kLoJq9-w9-Iv5hyaYbM',)
+# AVARA's public release keys, the same as in the desktop app (backend/update_keys.txt): the backup key and the main key made on
+# 28 December 2026. Only the owner has the private keys. The first key (c0teBj...) was exposed on 28 December 2026: never add it again, everything it signed is refused.
+RELEASE_KEYS = ('rIPpiGTySHc_2ZqkDQAh3kL7kLoJq9-w9-Iv5hyaYbM', 'J5oo_Ac3MeQIKExI4Xz61cs8aLJN9IRVIAeMN7bBPiM')
 
 
 def release_signed(entry, platform: str, edition: str = 'customer') -> bool:
@@ -7152,10 +7154,10 @@ def update_release(edition: str, platform: str, app_version: str = ''):
     entry = (feed.get('platforms') or {}).get(platform) or {}
     if not entry.get('enabled', True) or not release_signed(entry, platform, edition):
         return None, []
-    # Windows Customer in-app upgrades are offered only from the version each was verified on (release: from).
-    # Other installs must use the official website's manual download.
-    only_from = {'1.3.3': '1.2.9', '1.3.4': '1.3.3', '1.3.5': '1.3.4'}.get(str(entry.get('version') or UNIVERSAL_RELEASE.get('version') or ''))
-    if edition == 'customer' and platform == 'windows' and only_from and app_version != only_from:
+    # AVARA for Windows before 1.3.5 does not know the main release key of 28 December 2026 and would refuse the file:
+    # those installs use the website's manual download once. So 1.3.5 itself is never offered in an app, only newer ones, to 1.3.5 and later.
+    if platform == 'windows' and not (
+            re.fullmatch(r'(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}', app_version) and (1, 3, 5) <= _version_key(app_version) < _version_key(entry.get('version'))):
         return None, []
     notes = entry.get('notes') or feed.get('notes') or []
     return entry, [str(line)[:300] for line in notes if str(line).strip()][:12]

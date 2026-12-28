@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AVARA Version History | Installers and Release Notes</title>
-<meta name="description" content="Every public AVARA version with its date, supported systems and changes: 1.3.4, 1.3.3, 1.2.9 and 1.2.8. Check what your computer needs before installing.">
+<meta name="description" content="Every public AVARA version with its date, supported systems and changes: 1.3.5, 1.3.4, 1.3.3, 1.2.9 and 1.2.8. Check what your computer needs before installing.">
 <link rel="canonical" href="https://avara-storefront.onrender.com/changelog.html">
 <link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/png" sizes="192x192" href="/site3d/avara-assets/avara-doomsday-192.png">
 <style>
@@ -17,10 +17,31 @@
 </style><link rel="stylesheet" href="/site3d/theme.css?v=1"></head><body><main>
 <a href="/">Back to AVARA</a>
 <h1>AVARA changelog</h1>
-<p>Public releases of AVARA, the personal desktop AI assistant for Windows and Apple Silicon Macs. The latest public version is <strong>1.3.4</strong> for Windows and <strong>1.3.3</strong> for Apple Silicon Mac.</p>
+<p>Public releases of AVARA, the personal desktop AI assistant for Windows and Apple Silicon Macs. The latest public version is <strong>1.3.5</strong> for Windows and <strong>1.3.3</strong> for Apple Silicon Mac. The Mac download is paused for a security check. AVARA already installed on a Mac keeps working.</p>
 <h2>What your computer needs</h2>
 <ul><li>Windows: Windows 10 or 11, 64-bit.</li><li>Mac: Apple Silicon with macOS 14 or later.</li></ul>
 <p>File sizes and SHA-256 values of the current installers are on the <a href="/#installers">storefront home page</a>.</p>
+<h2>AVARA 1.3.5</h2>
+<time datetime="2026-12-28">Windows: 28 December 2026</time>
+<p>A privacy update. The design is unchanged.</p>
+<p><strong>Important: signing out and downgrading.</strong> We recommend staying on AVARA 1.3.5. Do not install an older version while sign-out is incomplete. If sign-out is interrupted or your computer is offline, keep 1.3.5 installed, reconnect to the internet, close any programs holding AVARA files, and restart AVARA to finish signing out. Confirm that your name and email are no longer displayed. An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading. Your data and subscription are not deleted by signing out.</p>
+<p><strong>Made your account inside AVARA for Windows? Confirm your email on the website.</strong> We email you a 6-digit code, but the app does not show a box for it yet. Open <a href="/account.html">Account</a> on the AVARA website, sign in with the same email and password, enter the code and choose Confirm email. The code works for 15 minutes; after that, choose Send a new code. Then return to AVARA and choose your plan again.</p>
+<p><strong>Phone calls and Phone Remote are paused for now.</strong> The plan cards in AVARA still list phone calls and remote minutes, but you cannot use them at the moment.</p>
+<ul>
+<li>The microphone opens only when you ask for it. Off means off, in every window.</li>
+<li>AVARA looks at your screen only when you clearly ask. If the window changes while it looks, it stops and sends nothing.</li>
+<li>AVARA no longer gives the titles of your open windows to the AI.</li>
+<li>Signing out also works without internet. Afterwards the line "Signed in as ..." must be gone; if your email address is still shown, sign out again. Your sign-in is stored encrypted.</li>
+</ul>
+<p><strong>Limited for now, to protect your privacy:</strong></p>
+<ul>
+<li>Your phone can't see or control the PC in this version. Calls with AVARA and connecting a new phone are paused too. Typed chat works only on a phone that is already connected, after you click Yes on the PC. Sending files over your own Wi-Fi still works.</li>
+<li>"Look at my screen" works with Chrome and with normal apps on your main screen. Other browsers are refused for now.</li>
+<li>Talking to AVARA works in the desktop app, not when AVARA is open in a browser. The Floating Companion has no microphone button for now.</li>
+<li>Signing in needs a password of 12 or more characters. If yours is shorter, write to avara.customersupport@gmail.com before you sign out.</li>
+<li>Without internet, AVARA can show "Can't check your plan right now" after signing out, instead of the sign-in screen. That is normal. If the PC is offline, AVARA tells our server as soon as it is online again. Until then this PC can still count as one of your devices.</li>
+</ul>
+<p><strong>Windows 1.3.5 is a security update.</strong> If you use AVARA 1.3.4 or earlier, it needs one manual update: the app does not offer it and may say “You're up to date”. Download it only from the official AVARA storefront at https://avara-storefront.onrender.com/. Sign in to your existing account and compare the size and SHA-256 shown on the download page with the downloaded file. If you just signed out in AVARA, let that finish first. Close AVARA, run the installer over your existing installation, then open AVARA again. Do not uninstall the old version first and do not create a second account: your account, plan and data stay. This installer does not have a Microsoft publisher signature. Windows may therefore show “Windows protected your PC” and “Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.” This notice means that Windows does not know the file. It is not a virus finding, and it is not proof that the file is safe. AVARA has its own release signature, which our website checks before it offers the download. That is not a Microsoft publisher signature, and Windows does not check it. Before you decide to open the installer, check that it came from the official AVARA storefront and that its size and SHA-256 match. If they do not match, if Windows names a virus or threat, or if you are not sure, do not run it and write to avara.customersupport@gmail.com. Never turn off Windows security. Do not take update files from messages, other websites or links. Older versions still trust a retired update key until you replace them, so do not go back to one.</p>
 <h2>AVARA 1.3.4</h2>
 <time datetime="2026-12-19">Windows: 19 December 2026</time>
 <ul>
@@ -30,7 +51,7 @@
 <li>Sign out of AVARA and switch accounts without mixing their reminders and chats.</li>
 <li>Free users can start the seven-day Pro trial under Renew or change plan.</li>
 </ul>
-<p>Updating: AVARA 1.3.3 offers this update inside the app. From an older Windows version, make a backup if you can, then download 1.3.4 from this website and install it over the old one.</p>
+<p>Updating: this version is no longer offered. Windows computers get 1.3.5 instead.</p>
 <h2>AVARA 1.3.3</h2>
 <time datetime="2026-12-13">Windows: 13 December 2026</time> · <time datetime="2026-12-16">Apple Silicon Mac: 16 December 2026</time>
 <ul>
