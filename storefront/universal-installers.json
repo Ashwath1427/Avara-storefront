@@ -51,7 +51,7 @@
         "An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading.",
         "Your data and subscription are not deleted by signing out."
       ],
-      "signature": ""
+      "signature": "6uZIxejx7cuGq21o07CFhbpsXMiB8Dxmixqfv1X4ETGOaQ-nLqHCWEc-NJZ8AUQLW8cnLheHQJQwyUXgD_d6BQ"
     },
     "mac-arm64": {
       "platform": "mac-arm64",
