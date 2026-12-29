@@ -111,5 +111,5 @@ footer { background:#060b06; }
 @keyframes eclipse { from { transform:translateY(70px); opacity:0; } }
 @media (max-width:480px) { .founders dd { font-size:.9375rem; letter-spacing:-.02em; white-space:nowrap; } }
 /* no mountain behind the small print of the hero */
-.launch::before { -webkit-mask:radial-gradient(640px 610px at 50% 0,#0000 88%,#000); mask:radial-gradient(640px 610px at 50% 0,#0000 88%,#000); }
+.launch::before { -webkit-mask:radial-gradient(800px 860px at 50% 0,#0000 86%,#000); mask:radial-gradient(800px 860px at 50% 0,#0000 86%,#000); }
 @media (max-width:640px) { .launch::before { -webkit-mask:radial-gradient(520px 690px at 50% 0,#0000 92%,#000); mask:radial-gradient(520px 690px at 50% 0,#0000 92%,#000); } }
