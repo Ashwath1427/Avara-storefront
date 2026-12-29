@@ -3,330 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#080b10">
+  <meta name="theme-color" content="#050a07">
   <meta name="description" content="AVARA is a personal AI assistant for Windows and Apple Silicon Macs. Plan your day, study, build websites and presentations, and control your desktop.">
   <meta name="google-site-verification" content="EJ07MIz7-MLJx7ISDg2V_h10CiAhQvd9xGqr5Kh5OQk" />
   <link rel="canonical" href="https://avara-storefront.onrender.com/">
   <title>AVARA | Desktop AI Assistant for Windows &amp; Mac</title>
-  <link rel="preload" href="/site3d/assets/manrope-latin-v23.woff2" as="font" type="font/woff2" crossorigin>
-  <style>
-    /* Manrope and DM Mono (SIL Open Font License 1.1), served from here so the first text never waits for another site */
-    @font-face { font-family:"DM Mono"; font-weight:400; font-display:swap; src:url(/site3d/assets/dm-mono-400-latin-v16.woff2) format("woff2"); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
-    @font-face { font-family:"DM Mono"; font-weight:500; font-display:swap; src:url(/site3d/assets/dm-mono-500-latin-v16.woff2) format("woff2"); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
-    @font-face { font-family:"Manrope"; font-weight:400 800; font-display:swap; src:url(/site3d/assets/manrope-greek-v23.woff2) format("woff2"); unicode-range:U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF; }
-    @font-face { font-family:"Manrope"; font-weight:400 800; font-display:swap; src:url(/site3d/assets/manrope-latin-ext-v23.woff2) format("woff2"); unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
-    @font-face { font-family:"Manrope"; font-weight:400 800; font-display:swap; src:url(/site3d/assets/manrope-latin-v23.woff2) format("woff2"); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
-    /* ---------- tokens (AVARA "Special" palette) ---------- */
-    :root {
-      color-scheme: dark;
-      --bg: #0a0e0a; --surface: #131913; --surface-2: #1a211a; --surface-3: #232b22;
-      --line: #ffffff1f; --line-strong: #ffffff33;
-      --text: #f8f9f6; --text-2: #dfe2da; --muted: #b9bcb2; --faint: #95998d;
-      --accent: #cfe2a8; --accent-ink: #0a160a; --accent-soft: #cfe2a81f;
-      --pass: #cadea1; --warn: #ffd486;
-      /* aliases used by reward.js */
-      --panel: var(--surface); --cyan: var(--accent);
-      --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px; --s9: 96px;
-      --r-sm: 10px; --r-md: 14px; --r-lg: 20px; --r-pill: 999px;
-      --fs-xs: .8125rem; --fs-sm: .9375rem; --fs-md: 1.0625rem; --fs-lg: clamp(1.25rem, 1.1rem + .6vw, 1.5rem);
-      --fs-xl: clamp(2rem, 1.4rem + 2.6vw, 3.25rem); --fs-2xl: clamp(2.75rem, 1.6rem + 5.2vw, 5.5rem);
-      --ease: 180ms ease;
-      --wrap: min(1180px, 100% - 2 * var(--s5));
-      font: 400 16px/1.6 Manrope, "Segoe UI", system-ui, sans-serif;
-    }
-    @media (max-width: 600px) { :root { --wrap: calc(100% - 2 * var(--s4)); } }
-
-    /* ---------- base ---------- */
-    *, *::before, *::after { box-sizing: border-box; }
-    [hidden] { display: none !important; }
-    html { scroll-behavior: smooth; scroll-padding-top: 88px; }
-    body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
-    h1, h2, h3, h4 { margin: 0; line-height: 1.12; letter-spacing: -.025em; font-weight: 800; }
-    p { margin: 0; }
-    a { color: var(--accent); text-underline-offset: .2em; }
-    button, input, select { font: inherit; }
-    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
-    .wrap { width: var(--wrap); margin-inline: auto; }
-    .eyebrow { font: 500 var(--fs-xs)/1.4 "DM Mono", ui-monospace, monospace; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
-    .fine { color: var(--muted); font-size: var(--fs-sm); }
-    .skip { position: absolute; left: var(--s4); top: -60px; background: var(--accent); color: var(--accent-ink); padding: var(--s2) var(--s4); border-radius: var(--r-sm); z-index: 10; }
-    .skip:focus { position: fixed; top: calc(72px + var(--s3)); z-index: 60; }
-
-    /* ---------- buttons ---------- */
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
-      min-height: 46px; padding: 0 var(--s5); border: 1px solid transparent; border-radius: var(--r-pill);
-      background: var(--accent); color: var(--accent-ink); font-weight: 700; text-decoration: none; cursor: pointer;
-      transition: transform var(--ease), background-color var(--ease), border-color var(--ease);
-    }
-    .btn:hover { background: #dfecc5; }
-    .btn:active { transform: translateY(1px); }
-    .btn.ghost { background: transparent; color: var(--text); border-color: var(--line-strong); }
-    .btn.ghost:hover { border-color: var(--accent); background: var(--accent-soft); }
-    .btn[aria-disabled="true"], .btn:disabled { opacity: .5; pointer-events: none; cursor: default; }
-
-    /* ---------- nav ---------- */
-    .topbar { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
-    .nav { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: 72px; }
-    .brand { display: inline-flex; align-items: center; gap: var(--s3); color: var(--text); text-decoration: none; font-weight: 800; letter-spacing: .24em; }
-    .mark { display: grid; place-items: center; width: 36px; height: 36px; border: 1.5px solid var(--accent); border-radius: 50%; color: var(--accent); letter-spacing: 0; font-size: 15px; }
-    .nav-links { display: flex; align-items: center; gap: var(--s5); }
-    .nav-links a { color: var(--muted); text-decoration: none; font-size: var(--fs-sm); font-weight: 600; }
-    .nav-links a:hover { color: var(--text); }
-    .nav-links .btn { min-height: 40px; padding: 0 var(--s4); color: var(--accent-ink); }
-    .nav-menu { display: none; position: relative; }
-    .nav-menu summary { list-style: none; cursor: pointer; display: grid; place-items: center; min-width: 44px; min-height: 44px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); color: var(--text); }
-    .nav-menu summary::-webkit-details-marker { display: none; }
-    .nav-menu[open] .menu-panel { position: absolute; right: 0; top: calc(100% + 10px); display: grid; gap: var(--s2); min-width: 210px; padding: var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); box-shadow: 0 18px 50px #0009; }
-    .menu-panel a { display: block; padding: var(--s2) var(--s3); border-radius: var(--r-sm); }
-    .menu-panel a:hover { background: var(--surface-3); }
-    @media (max-width: 860px) { .nav-links > a:not(.keep) { display: none; } .nav-menu { display: block; } }
-
-    /* ---------- sections ---------- */
-    section { padding-block: var(--s9); }
-    .section-head { display: grid; gap: var(--s3); max-width: 720px; margin-bottom: var(--s7); }
-    .section-head.center { margin-inline: auto; text-align: center; justify-items: center; }
-    .section-head :is(h1,h2) { font-size: var(--fs-xl); }
-    .section-head p { color: var(--muted); font-size: var(--fs-md); }
-    .divider { border: 0; border-top: 1px solid var(--line); margin: 0; }
-
-    /* ---------- hero ---------- */
-    .hero { padding-block: var(--s9) var(--s8); background: radial-gradient(ellipse 70% 60% at 70% 0%, #1a2219, transparent 70%); }
-    .hero-grid { display: grid; gap: var(--s7); align-items: center; grid-template-columns: minmax(0, 1fr); }
-    @media (min-width: 980px) { .hero-grid { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); } }
-    /* The first screen is the hero alone: it fills the window below the top bar, and the
-       next section starts only after scrolling. */
-    .hero { display: flex; align-items: center; min-height: calc(100vh - 73px); min-height: calc(100svh - 73px); }
-    .hero > .wrap { width: var(--wrap); }
-    .hero-copy { display: grid; gap: var(--s5); justify-items: start; }
-    .pill { display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-pill); font: 500 var(--fs-xs)/1.6 "DM Mono", monospace; letter-spacing: .12em; color: var(--text-2); }
-    .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--pass); }
-    .hero h1 { font-size: var(--fs-2xl); letter-spacing: -.04em; }
-    .hero h1 span { display: block; background: linear-gradient(100deg, var(--accent), #f5f9ec 70%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-    .hero-lead { max-width: 560px; color: var(--muted); font-size: var(--fs-lg); line-height: 1.5; }
-    .hero-actions { display: flex; flex-wrap: wrap; gap: var(--s3); }
-    .platforms { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); color: var(--faint); font-size: var(--fs-sm); }
-
-    /* app preview (pure CSS mock of the AVARA window) */
-    .preview { margin: 0; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: linear-gradient(160deg, var(--surface-2), var(--surface)); box-shadow: 0 40px 120px #0008; overflow: hidden; }
-    .preview-bar { display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); color: var(--faint); font-size: var(--fs-xs); }
-    .preview-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--surface-3); }
-    .preview-bar span { margin-inline-start: auto; font-family: "DM Mono", monospace; letter-spacing: .1em; }
-    .preview-body { display: grid; gap: var(--s4); padding: var(--s5); }
-    .orb { justify-self: center; display: grid; place-items: center; width: 112px; height: 112px; border-radius: 50%; border: 1px solid #cfe2a855; background: radial-gradient(circle at 50% 40%, #cfe2a826, transparent 65%); color: var(--accent); font-size: 34px; box-shadow: 0 0 0 14px #cfe2a80a, 0 0 0 28px #cfe2a806; }
-    .greeting { text-align: center; font-weight: 800; font-size: 1.5rem; letter-spacing: -.02em; }
-    .chat { display: grid; gap: var(--s2); }
-    .bubble { max-width: 85%; padding: var(--s3) var(--s4); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.5; }
-    .bubble.me { justify-self: end; background: var(--surface-3); border: 1px solid var(--line); }
-    .bubble.ai { background: var(--accent-soft); border: 1px solid #cfe2a833; color: var(--text-2); }
-    .plan-list { display: grid; gap: var(--s2); margin: var(--s2) 0 0; padding: 0; list-style: none; }
-    .plan-list li { display: flex; justify-content: space-between; gap: var(--s3); font-size: var(--fs-xs); color: var(--muted); }
-    .plan-list time { color: var(--accent); font-family: "DM Mono", monospace; }
-    .composer { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border: 1px solid var(--line-strong); border-radius: var(--r-pill); color: var(--faint); font-size: var(--fs-sm); }
-    .composer b { margin-inline-start: auto; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
-
-    /* ---------- steps ---------- */
-    .steps { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); counter-reset: step; margin: 0; padding: 0; list-style: none; }
-    .step { display: grid; align-content: start; gap: var(--s2); padding: var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); counter-increment: step; }
-    .step::before { content: "0" counter(step); font: 500 var(--fs-xs)/1 "DM Mono", monospace; color: var(--accent); letter-spacing: .1em; }
-    .step h3 { font-size: 1.125rem; }
-    .step p { color: var(--muted); font-size: var(--fs-sm); }
-    .step code { font-family: "DM Mono", monospace; color: var(--accent); }
-
-    /* ---------- features ---------- */
-    .features { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
-    .feature { display: grid; align-content: start; gap: var(--s3); padding: var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); background: linear-gradient(160deg, var(--surface-2), var(--surface)); transition: border-color var(--ease); }
-    .feature:hover { border-color: var(--line-strong); }
-    .feature-top { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); }
-    .feature .icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); font-size: 20px; }
-    .feature h3 { font-size: 1.1875rem; }
-    .feature p { color: var(--muted); font-size: var(--fs-sm); }
-    .tag { padding: 2px var(--s2); border: 1px solid #cfe2a855; border-radius: var(--r-pill); color: var(--accent); font: 500 .6875rem/1.6 "DM Mono", monospace; letter-spacing: .1em; text-transform: uppercase; }
-
-    /* ---------- plans ---------- */
-    .plans { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); align-items: stretch; }
-    @media (min-width: 980px) { .plans { grid-template-columns: repeat(3, minmax(0, 1fr)); } .plans[data-term-panel="six"] { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 900px; margin-inline: auto; } .plan h3 { min-height: 2.6em; } }
-    .plan { display: flex; flex-direction: column; gap: var(--s4); padding: var(--s6) var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
-    .plan.pro { border-color: #cfe2a866; background: linear-gradient(170deg, #182418, var(--surface) 60%); }
-    .plan h3 { font-size: 1.25rem; }
-    .price { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s2); font-weight: 800; font-size: clamp(2.25rem, 1.8rem + 1.6vw, 3rem); letter-spacing: -.03em; line-height: 1; }
-    .price small { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); letter-spacing: 0; }
-    .price s { font-size: 1.125rem; font-weight: 600; color: var(--faint); }
-    .plan ul { display: grid; align-content: start; gap: var(--s2); margin: 0; padding: var(--s4) 0 0; border-top: 1px solid var(--line); list-style: none; color: var(--text-2); font-size: var(--fs-sm); flex: 1; }
-    .plan li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: var(--s2); }
-    .plan li::before { content: "✓" / ""; color: var(--accent); font-weight: 800; }
-    .plan li.not-included::before { content: "–"; color: var(--muted); }
-    .plan li.planned::before { content: "○" / ""; color: var(--muted); }
-    .plan .btn { width: 100%; }
-    .plan:not(.pro) .btn { background: transparent; color: var(--text); border-color: var(--line-strong); }
-    .plan:not(.pro) .btn:hover { border-color: var(--accent); background: var(--accent-soft); }
-    .plans-note { margin-top: var(--s5); text-align: center; }
-    .plan.free { border-color: #cadea166; background: linear-gradient(170deg, #162016, var(--surface) 62%); }
-    .plan.free .price { color: var(--pass); }
-    .plan.upcoming { position: relative; }
-    /* The eyebrow already carries the release label; a second badge made cards overlap on small screens. */
-    .plan.upcoming::after { content: none; }
-    .plan .btn.secondary { background: transparent; color: var(--text); border-color: var(--line-strong); }
-    .plan .btn.secondary:hover { border-color: var(--accent); background: var(--accent-soft); }
-    .plan-status { margin: calc(var(--s2) * -1) 0 var(--s3); color: var(--muted); font-size: var(--fs-sm); }
-    .plan-status strong { color: var(--warn); }
-    .plan-switch { display: inline-flex; gap: var(--s1); padding: var(--s1); border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--surface); }
-    .plan-switch button { min-height: 42px; padding: 0 var(--s4); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font-weight: 700; cursor: pointer; }
-    .plan-switch button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
-    .start-here { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5); margin-top: var(--s6); }
-    .starter-card { display: grid; gap: var(--s3); align-content: start; padding: var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
-    .sample-quiz { display: grid; gap: var(--s2); padding: var(--s4); border-radius: var(--r-md); background: var(--bg); }
-    .sample-quiz button { width: fit-content; min-height: 40px; padding: 0 var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); cursor: pointer; }
-    .mobile-download { display: inline-flex !important; }
-    .term-heading { display: flex; align-items: end; justify-content: space-between; gap: var(--s4); margin-top: var(--s7); margin-bottom: var(--s4); }
-    .term-heading h3 { font-size: var(--fs-lg); }
-    .term-heading p { color: var(--muted); font-size: var(--fs-sm); text-align: right; }
-    .early-access { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(240px, .6fr); gap: var(--s6); align-items: center; margin-top: var(--s7); padding: var(--s6); border: 1px solid #cfe2a855; border-radius: var(--r-lg); background: linear-gradient(120deg, #162715, #131913 70%); }
-    .early-access h3 { font-size: var(--fs-lg); }
-    .early-access p { margin-top: var(--s2); color: var(--muted); }
-    .early-access-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--s3); }
-    .early-access-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); margin-top: var(--s6); padding: var(--s6); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
-    .early-access-form .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
-    .early-access-form label { min-width: 0; }
-    .early-access-form textarea, .early-access-form select { min-width: 0; max-width: 100%; min-height: 48px; padding: var(--s3) var(--s4); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font: inherit; }
-    .early-access-form textarea { min-height: 110px; resize: vertical; }
-    .early-access-form input[type="checkbox"] { min-height: auto; width: 18px; accent-color: var(--accent); }
-    .early-access-form .consent { display: flex; grid-template-columns: none; align-items: start; gap: var(--s2); }
-    .early-access-form .consent span { font-weight: 500; }
-    .early-access-form .honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
-    .early-access-form .form-status { min-height: 1.4em; color: var(--muted); }
-    .early-access-form .form-status.success { color: var(--pass); }
-    .early-access-form .form-status.error { color: var(--warn); }
-    .coming-note { display: inline-flex; align-items: center; gap: var(--s2); margin-top: var(--s3); padding: var(--s2) var(--s3); border: 1px solid #ffd48655; border-radius: var(--r-pill); color: var(--warn); font-size: var(--fs-sm); }
-    .coming-note::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
-
-    .compare { margin-top: var(--s8); }
-    .compare h3 { font-size: var(--fs-lg); margin-bottom: var(--s4); text-align: center; }
-    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
-    table { width: 100%; min-width: 620px; border-collapse: collapse; font-size: var(--fs-sm); }
-    th, td { padding: var(--s3) var(--s4); text-align: center; border-bottom: 1px solid var(--line); color: var(--text-2); }
-    th:first-child, td:first-child { text-align: left; }
-    tbody tr:last-child td { border-bottom: 0; }
-    th { color: var(--text); font-weight: 700; }
-    th small { display: block; color: var(--muted); font-weight: 500; }
-    td:last-child, th:last-child { background: #cfe2a80a; }
-    td.yes { color: var(--accent); font-weight: 700; }
-    .soon { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); font-size: .6875rem; color: var(--muted); }
-
-    /* ---------- download ---------- */
-    .download-band { background: linear-gradient(180deg, transparent, #0f150f 30%, #0f150f 70%, transparent); }
-    .downloads { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
-    .download-card { display: grid; gap: var(--s3); padding: var(--s6); border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); }
-    .download-card h3 { font-size: 1.5rem; }
-    .download-card .btn { margin-top: var(--s2); }
-    .download-card .detail { min-height: 1.4em; overflow-wrap: anywhere; }
-    .download-card .checksum, .public-release-card .checksum { font-size: .8rem; overflow-wrap: anywhere; opacity: .8; }
-    .download-card .checksum code { font-size: .78rem; }
-
-    /* ---------- FAQ ---------- */
-    .faq { display: grid; gap: var(--s3); max-width: 820px; margin: var(--s6) auto 0; }
-    #faq, #support { scroll-margin-top: var(--s3); }
-    .faq details { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
-    .faq summary { display: flex; justify-content: space-between; align-items: center; gap: var(--s4); min-height: 56px; padding: var(--s3) var(--s5); cursor: pointer; font-weight: 700; list-style: none; }
-    .faq summary::-webkit-details-marker { display: none; }
-    .faq summary::after { content: "+"; color: var(--accent); font-size: 1.4rem; font-weight: 500; transition: transform var(--ease); }
-    .faq details[open] summary::after { transform: rotate(45deg); }
-    .faq details p { padding: 0 var(--s5) var(--s5); color: var(--muted); }
-
-    /* ---------- account ---------- */
-    .account { display: grid; gap: var(--s5); max-width: 640px; margin-inline: auto; padding: var(--s6); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
-    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s1); padding: var(--s1); border-radius: var(--r-pill); background: var(--bg); border: 1px solid var(--line); }
-    .tabs button { min-height: 42px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font-weight: 700; cursor: pointer; }
-    .tabs button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
-    .form { display: grid; gap: var(--s4); }
-    #account-form { margin-top: var(--s5); }
-    label { display: grid; gap: var(--s2); color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; }
-    input { min-height: 48px; padding: 0 var(--s4); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font-size: 1rem; }
-    input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    /* a checkbox is not a text field: keep it small, on the left of its words */
-    input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; flex: none; margin: 2px 0 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
-    label.check { display: flex; align-items: flex-start; gap: var(--s3); line-height: 1.5; cursor: pointer; }
-    #signed-in-row { justify-content: flex-start; }
-    #signed-in { min-width: 0; overflow-wrap: anywhere; }
-    .form .btn { width: 100%; }
-    .block { display: grid; gap: var(--s3); padding-top: var(--s5); border-top: 1px solid var(--line); }
-    .block-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); flex-wrap: wrap; }
-    .block-head h3 { font-size: 1.25rem; }
-    .block-head .btn { min-height: 40px; padding: 0 var(--s4); }
-    .list { display: grid; gap: var(--s2); }
-    .item { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s3); padding: var(--s4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); }
-    .item > div { display: grid; gap: 2px; min-width: 0; }
-    .item strong { overflow-wrap: anywhere; }
-    .status { color: var(--accent); font-size: var(--fs-sm); font-weight: 600; }
-    .notice { padding: var(--s3) var(--s4); border: 1px solid #ffd48655; border-radius: var(--r-sm); background: #ffd4860f; color: var(--warn); }
-    .notice:empty { display: none; }
-    .signed-in { color: var(--text-2); font-weight: 600; }
-
-    /* ---------- footer ---------- */
-    footer { padding-block: var(--s7); border-top: 1px solid var(--line); color: var(--faint); }
-    .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s4); align-items: center; }
-    .foot nav { display: flex; flex-wrap: wrap; gap: var(--s4); }
-    .foot a { color: var(--muted); text-decoration: none; font-size: var(--fs-sm); }
-    .foot a:hover { color: var(--text); }
-    .foot .fine { flex: 1 1 100%; }
-
-    @media (max-width: 600px) {
-      section { padding-block: var(--s8); }
-      .hero { padding-block: var(--s8) var(--s7); }
-      .account { padding: var(--s5); }
-      .hero-actions .btn { flex: 1 1 100%; }
-      .term-heading { display: block; }
-      .term-heading p { margin-top: var(--s2); text-align: left; }
-      .early-access { grid-template-columns: 1fr; padding: var(--s5); }
-      .early-access-actions { justify-content: start; }
-      .early-access-form .form-grid { grid-template-columns: minmax(0, 1fr); }
-      .start-here { grid-template-columns: 1fr; }
-      .nav { gap: var(--s2); min-height: 64px; }
-      .nav-links { gap: var(--s2); }
-      .mobile-download { display: inline-flex !important; min-height: 40px !important; padding-inline: var(--s3) !important; }
-      .plan-switch { width: 100%; }
-      .plan-switch button { flex: 1; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      html { scroll-behavior: auto; }
-      *, *::before, *::after { transition: none !important; }
-    }
-      /* Accessible account and early-access dialogs shared by the dedicated routes. */
-    .site-modal { width:min(680px,calc(100vw - 32px)); max-width:none; max-height:calc(100dvh - 40px); margin:auto; padding:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--line-strong); border-radius:var(--r-lg); background:transparent; color:var(--text); box-shadow:0 28px 90px #000b; }
-    .site-modal::backdrop { background:#030703bd; backdrop-filter:blur(9px); }
-    .site-modal[open] { animation:avara-modal-in 180ms cubic-bezier(.2,.75,.25,1) both; }
-    .site-modal.is-closing { animation:avara-modal-out 150ms ease-in both; }
-    .modal-panel { position:relative; padding:22px 26px 24px; border-radius:inherit; background:color-mix(in srgb,var(--surface) 96%,transparent); }
-    .modal-close { position:absolute; z-index:2; top:12px; right:12px; display:grid; place-items:center; width:40px; height:40px; margin:0; border:1px solid var(--line-strong); border-radius:50%; background:var(--surface-2); color:var(--text); font-size:1.45rem; cursor:pointer; }
-    .modal-close:hover { border-color:var(--accent); color:var(--accent); }
-    .modal-heading { display:grid; gap:8px; margin:0 48px 14px 0; }
-    .modal-heading h2 { font-size:clamp(1.55rem,3vw,2rem); }
-    #account-dialog { width:min(520px,calc(100vw - 32px)); }
-    .site-modal .section-head { max-width:none; gap:7px; margin:0 48px 12px 0; }
-    .site-modal .section-head :is(h1,h2) { font-size:clamp(1.55rem,3vw,2rem); }
-    .site-modal .section-head p { font-size:.94rem; }
-    .site-modal .early-access-form { display:grid; clear:both; gap:10px; margin:0; padding:0; border:0; background:transparent; }
-    .site-modal .early-access-form > .section-head { display:none; }
-    .site-modal .early-access-form .form-grid { gap:10px; }
-    .site-modal .early-access-form textarea { min-height:70px; }
-    .site-modal .account { clear:both; max-width:none; margin:0; padding:0; border:0; background:transparent; }
-    .site-modal .tabs button { min-height:38px; }
-    .site-modal .form { gap:10px; }
-    .site-modal #account-form { margin-top:10px; }
-    .site-modal label { gap:5px; }
-    .site-modal input:not([type=checkbox]) { min-height:42px; }
-    .early-access-availability { margin-top:8px; color:var(--warn); font-size:var(--fs-sm); }
-    body.modal-open { position:fixed; inset-inline:0; width:100%; overflow:hidden; overscroll-behavior:none; }
-    @keyframes avara-modal-in { from { opacity:0; transform:translateY(10px) scale(.985); } to { opacity:1; transform:none; } }
-    @keyframes avara-modal-out { from { opacity:1; transform:none; } to { opacity:0; transform:translateY(6px) scale(.99); } }
-    @media (max-width:600px) {
-      .site-modal { width:calc(100vw - 16px); max-height:calc(100dvh - 16px); border-radius:16px; }
-      .modal-panel { padding:16px; }
-      .site-modal .early-access-form .form-grid { grid-template-columns:minmax(0, 1fr); gap:10px; }
-      .modal-heading, .site-modal .section-head { margin-right:46px; }
-    }
-    @media (prefers-reduced-motion:reduce) { .site-modal[open], .site-modal.is-closing { animation:none; } }
-  </style><link rel="stylesheet" href="/site3d/theme.css?v=1">
+  <link rel="preload" href="/site3d/assets/manrope-latin-v23.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/site3d/store/storefront.css?v=1"><script src="/site3d/store/storefront.js?v=1" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -334,18 +16,18 @@
   <nav class="nav wrap" aria-label="Main">
     <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a>
     <div class="nav-links">
-      <a href="https://avara-ai.pages.dev/#orbit">Features</a><a href="https://avara-ai.pages.dev/#workflows">Showcase</a><a href="https://avara-ai.pages.dev/#integrations">Integrations</a><a href="/classic#pricing">Pricing</a><a href="https://avara-ai.pages.dev/about">About</a><a href="/setup.html">Docs</a>
+      <a href="/#features">Features</a><a href="/classic#pricing">Pricing</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/about">About</a>
       <a class="keep" href="/account.html">Account</a><a class="btn mobile-download" href="/download">Get AVARA</a>
-      <details class="nav-menu"><summary aria-label="More navigation links">☰</summary><nav class="menu-panel" aria-label="More pages"><a href="/">Home</a><a href="https://avara-ai.pages.dev/#orbit">Features</a><a href="https://avara-ai.pages.dev/#workflows">Showcase</a><a href="https://avara-ai.pages.dev/#integrations">Integrations</a><a href="/classic#pricing">Pricing</a><a href="https://avara-ai.pages.dev/about">About and founders</a><a href="/setup.html">Setup guide</a><a href="/early-access.html#early-access-form">Early Access</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Reviews</a><a href="/classic#faq">FAQ</a><a href="/classic#support">Support</a><a href="/account.html">Account / Login</a></nav></details>
+      <details class="nav-menu"><summary aria-label="More navigation links">☰</summary><nav class="menu-panel" aria-label="More pages"><a href="/">Home</a><a href="/#features">Features</a><a href="/classic#pricing">Pricing</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Reviews</a><a href="/early-access.html#early-access-form">Early access</a><a href="/classic#faq">Questions</a><a href="/classic#support">Support</a><a href="/about">About and founders</a><a href="/account.html">Account and sign in</a></nav></details>
     </div>
   </nav>
 </header>
 
 <main id="main">
-  <div class="hero" id="home" style="min-height:0">
-    <div class="wrap hero-grid">
+  <div class="hero" id="home">
+    <div class="wrap">
       <div class="hero-copy">
-        <span class="pill">AVARA PLANS</span>
+        <span class="pill">AVARA plans</span>
         <h1>Compare every <span>AVARA plan.</span></h1>
         <p class="hero-lead">Prices, how long each plan lasts and what is included in Free, Plus, Pro and the six-month plans.</p>
         <div class="hero-actions"><a class="btn" href="#pricing">See the plans</a><a class="btn ghost" href="/download">Get AVARA</a></div>
@@ -374,7 +56,7 @@
       <div class="plan-switch" role="group" aria-label="Plan duration"><button type="button" data-term="monthly" aria-pressed="true">Monthly</button><button type="button" data-term="six" aria-pressed="false">6 months</button></div>
       <div class="plans current-plans" data-term-panel="monthly" aria-label="Monthly plans">
         <article class="plan free-plan"><span class="eyebrow">Free forever</span><h3>AVARA Free</h3><div class="price">₹0<small>/ month</small></div><ul><li>From AVARA 1.3.4: AVARA AI chat, 15 messages a week</li><li>Unlimited chat with your own AI key, or with Ollama from 1.3.4</li><li>3 website generations, 3 presentation generations and 30 screen actions per license month on 1.3.3 (from 1.3.4: 3 screen actions a week), whichever AI you use</li><li class="not-included">Not included: Google write actions or Agent Mode (phone remote: 20 minutes a month from 1.3.4, paused for now)</li></ul><a class="btn secondary" href="/download">Download AVARA Free</a></article>
-        <article class="plan"><span class="eyebrow">Plus · monthly</span><h3>AVARA Plus</h3><div class="price">₹150<small>/ month</small></div><ul><li>Desktop assistant and chat</li><li>Tasks, local calendar, reminders and day planner</li><li>Study tools, scripts and workout tracking</li><li>Phone remote: paused for now, while we improve its privacy</li><li>Standard AI usage allowance</li><li data-ai-on>AVARA AI chat: 100 messages a week; no provider key needed for chat.</li><li>From AVARA 1.3.4: 5 websites and 5 presentations a week, and 5 screen actions a day</li></ul><a class="btn secondary" href="/download">Download AVARA</a></article>
+        <article class="plan"><span class="eyebrow">Plus · monthly</span><h3>AVARA Plus</h3><div class="price">₹150<small>/ month</small></div><ul><li>Desktop assistant and chat</li><li>Tasks, local calendar, reminders and day planner</li><li>Study tools, scripts and workout tracking</li><li class="not-included">Phone remote: paused for now, while we improve its privacy</li><li>Standard AI usage allowance</li><li data-ai-on>AVARA AI chat: 100 messages a week; no provider key needed for chat.</li><li>From AVARA 1.3.4: 5 websites and 5 presentations a week, and 5 screen actions a day</li></ul><a class="btn secondary" href="/download">Download AVARA</a></article>
         <article class="plan pro"><span class="eyebrow">Pro · monthly</span><h3>AVARA Pro</h3><div class="price">₹200<small>/ month</small></div><ul><li>Everything in Plus</li><li>Google Workspace connections when configured</li><li>Higher AI and voice usage allowance</li><li>Priority support, where available</li><li>From AVARA 1.3.4: 10 websites and 10 presentations a week, and 10 screen actions a day</li><li data-ai-on>AVARA AI chat: 250 messages a week; no provider key needed for chat.</li></ul><a class="btn" href="/download">Download AVARA</a></article>
       </div>
       <div class="plans current-plans" data-term-panel="six" aria-label="Six-month plans" hidden>
@@ -414,7 +96,7 @@
   <section id="early-access" aria-labelledby="early-access-title">
     <div class="wrap">
       <div class="section-head center"><span class="eyebrow">Coming next</span><h2 id="early-access-title">Get updates on what’s next.</h2><p>Join for AVARA release updates. Joining the list does not pay for a plan, activate a trial or provide a download.</p></div>
-      <div class="early-access"><div><span class="eyebrow">Early access</span><h3>One update list. No commitment.</h3><p>We’ll use your details for AVARA early-access updates. Unsupported operating systems are interest only; this does not indicate a supported release.</p></div><div class="early-access-actions"><a class="btn" href="/early-access.html" data-early-access-trigger>Join the update list</a><p id="early-access-availability" class="form-status early-access-availability" role="status" aria-live="polite" hidden></p></div></div>
+      <div class="early-access"><div><span class="eyebrow">Early access</span><h2>One update list. No commitment.</h2><p>We’ll use your details for AVARA early-access updates. Unsupported operating systems are interest only; this does not indicate a supported release.</p></div><div class="early-access-actions"><a class="btn" href="/early-access.html" data-early-access-trigger>Join the update list</a><p id="early-access-availability" class="form-status early-access-availability" role="status" aria-live="polite" hidden></p></div></div>
       <form id="early-access-form" class="early-access-form" novalidate>
         <div class="section-head"><span class="eyebrow">Private early-access list</span><h3>Tell us where to send AVARA updates.</h3><p>We will use your details only for AVARA early-access updates and support.</p></div>
         <div class="form-grid"><label>Name<input name="name" autocomplete="name" required maxlength="100"></label><label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label>Interested in<select name="preferred_plan" required><option value="free">AVARA Free · ₹0/month</option><option value="basic-monthly">AVARA Plus · ₹150/month</option><option value="pro-monthly">AVARA Pro · ₹200/month</option><option value="basic-six-month">AVARA Plus · six months · ₹1,000</option><option value="pro-six-month">AVARA Pro · six months · ₹1,400</option><option value="pro-trial">AVARA Pro · seven-day trial</option></select></label><label>Your computer<select name="operating_system" required><option value="windows">Windows</option><option value="mac">Apple Silicon Mac</option><option value="linux">Linux (interest only)</option><option value="other">Other (interest only)</option></select></label></div>
@@ -508,8 +190,13 @@
 
 <footer>
   <div class="wrap foot">
-    <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a>
-    <nav aria-label="Footer"><a href="https://avara-ai.pages.dev/#orbit">Features</a><a href="/classic#pricing">Pricing</a><a href="https://avara-ai.pages.dev/about">About and founders</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Reviews</a><a href="/early-access.html#early-access-form">Early access</a><a href="/account.html">Account</a><a href="/classic#help">Help</a><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a></nav>
+    <div class="foot-about"><a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a><p>The official AVARA storefront. Download AVARA only from this website.</p></div>
+    <nav aria-label="Footer">
+      <div><b>Product</b><a href="/#features">Features</a><a href="/classic#pricing">Pricing</a><a href="/changelog.html">Changelog</a><a href="/early-access.html#early-access-form">Early access</a></div>
+      <div><b>Help</b><a href="/setup.html">Setup guide</a><a href="/classic#help">Questions</a><a href="/classic#support">Support</a><a href="/account.html">Account</a></div>
+      <div><b>AVARA</b><a href="/about">About and founders</a><a href="https://avara-ai.pages.dev/about">Founder story</a><a href="https://avara-ai.pages.dev/#workflows">Showcase website</a><a href="https://avara-ai.pages.dev/#integrations">Integrations</a><a href="/reviews.html">Reviews</a></div>
+      <div><b>Legal</b><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a></div>
+    </nav>
   </div>
 </footer>
 
