@@ -26,6 +26,11 @@ REMOTE_MONTH_SECONDS = {'free': 20 * 60, 'free_week': 60 * 60, 'basic': 60 * 60,
                         'pro': 3 * 60 * 60, 'pro_trial': 3 * 60 * 60}
 REMOTE_MAX_RESERVATION = max(REMOTE_MONTH_SECONDS.values())
 
+# Emergency pause, 29 December 2026: a phone can stay paired after the computer changed its account, and older laptops show
+# their screen without a Yes. On purpose no setting opens the relay; that takes a reviewed change of this line.
+RELAY_PAUSED = True
+PAUSED = 'Phone Remote is paused for now while we improve its privacy. AVARA on your computer works as before.'
+
 # installation id -> {'pc': WebSocket, 'phone': WebSocket}. shortcut: in memory, so it needs the single Render
 # instance AVARA runs on; with several instances, move this to Redis/Key Value.
 ROOMS: dict[str, dict] = {}
@@ -245,6 +250,10 @@ def install(app, store):
 
     async def relay(websocket: WebSocket, inst: str, side: str,
                     quota: tuple[str, str, int, int] | None = None, entitlement_check=None) -> None:
+        if RELAY_PAUSED:
+            if quota:
+                release_remote(quota[0])
+            return await refused(websocket, PAUSED)
         SOCKET_LOOPS[id(websocket)] = asyncio.get_running_loop()
         other = 'phone' if side == 'pc' else 'pc'
         room = ROOMS.setdefault(inst, {})
@@ -269,6 +278,9 @@ def install(app, store):
             quota_session = None
         try:
             while True:
+                if RELAY_PAUSED:
+                    await tell(websocket, {'t': 'end', 'why': 'paused'})
+                    break
                 now_mono = time.monotonic()
                 if entitlement_check and now_mono - last_plan_check >= AUTH_CHECK_SECONDS:
                     last_plan_check = now_mono
@@ -323,7 +335,7 @@ def install(app, store):
                         await tell(websocket, {'t': 'end', 'why': stop_reason})
                         break
                 peer = ROOMS.get(inst, {}).get(other)
-                if peer is not None:
+                if peer is not None and not RELAY_PAUSED:  # asked again: the checks above wait
                     await tell(peer, {'t': 'x', 'd': message['d']})
         except (WebSocketDisconnect, RuntimeError):
             pass
@@ -357,6 +369,9 @@ def install(app, store):
     @app.websocket('/api/v2/remote/pc')
     async def remote_pc(websocket: WebSocket):
         await websocket.accept()
+        if RELAY_PAUSED:
+            await first(websocket)  # not looked at: old apps show the answer only after they have sent something
+            return await refused(websocket, PAUSED)
         try:
             await asyncio.to_thread(store.rate_limit, f'remote-pc-ip:{store.client_ip(websocket)}', 30, 600)
         except Exception:
@@ -382,6 +397,9 @@ def install(app, store):
     @app.websocket('/api/v2/remote/phone')
     async def remote_phone(websocket: WebSocket):
         await websocket.accept()
+        if RELAY_PAUSED:
+            await first(websocket)  # not looked at: old apps show the answer only after they have sent something
+            return await refused(websocket, PAUSED)
         try:
             await asyncio.to_thread(store.rate_limit, f'remote-phone-ip:{store.client_ip(websocket)}', 30, 600)
         except Exception:

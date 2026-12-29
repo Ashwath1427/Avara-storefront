@@ -48,6 +48,15 @@ OFF_MESSAGE = 'AVARA calls are switched off right now.'
 PHONE_GONE = ("Your phone stopped accepting AVARA's notifications, so it was disconnected. "
               'Press New code in AVARA and connect the phone again.')
 
+# Emergency pause, 29 December 2026: a phone can stay paired after the computer changed its account, and would still get its
+# reminder notes, also with calls switched off. On purpose no setting ends the pause; that takes a reviewed change and a
+# phone bound to its account. To reopen, write the moment of reopening here (Unix time): a call booked before it never rings,
+# answers or shows again and has to be booked anew. Without that moment no call does, even if PHONE_PAUSED is changed.
+REOPENED_AT = None
+PHONE_PAUSED = REOPENED_AT is None
+PAUSED = ('Phone calls and phone notifications are paused for now while we improve their privacy. '
+          'Reminders in AVARA on your computer work as before.')
+
 SQLITE_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS call_phones (installation_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
   subscription TEXT NOT NULL, label TEXT NOT NULL, calls_on INTEGER NOT NULL DEFAULT 1, plan_text TEXT,
@@ -58,6 +67,11 @@ CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, installation_id TEXT N
   status TEXT NOT NULL, plain INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, answered_at INTEGER,
   seconds INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
 '''
+
+
+def fresh_from() -> int:
+    """Only calls booked from this moment on count; while paused, none."""
+    return REOPENED_AT or 2 ** 62
 
 
 def switch_on() -> bool:
@@ -92,7 +106,7 @@ def fcm_account() -> dict | None:
 def enabled() -> bool:
     """Real calls need the switch, the calls' own Groq key and a way to ring: web push keys and/or Firebase (the
     Android app). Gemini is an optional backup."""
-    return bool(switch_on() and keys()['groq'] and (all(vapid()) or fcm_account()))
+    return bool(not PHONE_PAUSED and switch_on() and keys()['groq'] and (all(vapid()) or fcm_account()))
 
 
 def can_ring(subscription: str) -> bool:
@@ -176,6 +190,8 @@ def push_fcm(token: str, payload: dict, ios: bool = False) -> None:
 def push(subscription: dict, payload: dict) -> None:
     """One notification (web push, or Firebase for the Android app). Raises LookupError when the phone's address no
     longer exists."""
+    if PHONE_PAUSED:  # the last door: whatever asks, nothing leaves
+        raise OSError('phone notifications are paused')
     if 'fcm' in subscription:
         return push_fcm(str(subscription['fcm']), payload, ios=subscription.get('platform') == 'ios')
     from py_vapid import Vapid02
@@ -434,10 +450,12 @@ def install(app, store):
     def ring(call_id: int, missed: bool = False, wait: bool = False, first: int = 0):
         """Send the notifications for one call (in a background thread). wait=True (Test call): the first notification
         is sent while the PC waits and a failure is raised, so the PC can say what went wrong; the rest follow."""
+        if PHONE_PAUSED:
+            return
         with database() as con:
             row = con.execute('SELECT c.kind, c.note, c.plain, c.status, p.subscription, p.calls_on, c.installation_id '
-                              'FROM calls c LEFT JOIN call_phones p ON p.installation_id=c.installation_id WHERE c.id=?',
-                              (call_id,)).fetchone()
+                              'FROM calls c LEFT JOIN call_phones p ON p.installation_id=c.installation_id WHERE c.id=? AND c.created>=?',
+                              (call_id, fresh_from())).fetchone()
             row = row if row and signed_in(con, row[6]) else None
         if not row or not row[4] or not row[5] or not can_ring(row[4]):
             if wait:
@@ -487,6 +505,10 @@ def install(app, store):
         with database() as con:
             if not ready(con):
                 return {'rung': 0, 'missed': 0}
+            # from before or during the pause: set aside, not deleted, and never rung later
+            con.execute("UPDATE calls SET status='paused' WHERE status IN ('booked','ringing') AND created<?", (fresh_from(),))
+            if PHONE_PAUSED:
+                return {'rung': 0, 'missed': 0}
             con.execute('DELETE FROM calls WHERE created<? AND next_at<?', (now - KEEP_SECONDS, now - KEEP_SECONDS))
             con.execute('UPDATE call_phones SET plan_text=NULL, plan_until=NULL WHERE plan_until<?', (now,))
             con.execute('DELETE FROM call_pairings WHERE expires<?', (now,))
@@ -532,6 +554,13 @@ def install(app, store):
                 return {'enabled': False, 'message': 'Calls are being set up on the server.'}
             if con.execute('SELECT 1 FROM app_installations WHERE id=? AND token_hash LIKE ?', (inst, store.SIGNED_OUT + '%')).fetchone():
                 raise HTTPException(401, 'This AVARA was signed out. Restart AVARA and sign in again.')
+            if PHONE_PAUSED and data.action not in ('off', 'remove', 'cancel') and (data.action != 'plan' or data.plan):
+                if data.action != 'status':
+                    raise HTTPException(409, PAUSED)
+                paired = con.execute('SELECT at FROM call_phones WHERE installation_id=?', (inst,)).fetchone()
+                # only that there is a phone, so that it can be removed; its name and notes may be from another account
+                return {'enabled': False, 'error': PAUSED, 'message': PAUSED, 'calls': [],
+                        'phone': {'label': 'Phone', 'on': False, 'since': paired[0], 'sharing_plan': False} if paired else None}
             who, plan, limit, since = account(con, inst, now)
             phone = con.execute('SELECT label, calls_on, at, plan_text IS NOT NULL FROM call_phones WHERE installation_id=?',
                                 (inst,)).fetchone()
@@ -571,8 +600,8 @@ def install(app, store):
                     raise HTTPException(422, 'Choose a time in the next 31 days.')
             if data.action == 'change':
                 changed = con.execute("UPDATE calls SET due_at=?, next_at=?, status='booked', attempts=0 WHERE id=? "
-                                      "AND installation_id=? AND status IN ('booked','ringing')",
-                                      (due, due, data.id, inst)).rowcount
+                                      "AND installation_id=? AND status IN ('booked','ringing') AND created>=?",
+                                      (due, due, data.id, inst, fresh_from())).rowcount
                 if not changed:
                     raise HTTPException(404, 'That call is no longer booked.')
                 return {'enabled': enabled(), 'id': data.id, 'message': 'Time changed.'}
@@ -627,16 +656,21 @@ def install(app, store):
         return booked
 
     # ---------------------------------------------------------------- the phone page
+    def stop_if_paused():
+        """Before anything is looked up. 409 is what the phone pages already take as "stop, microphone off"."""
+        if PHONE_PAUSED:
+            raise HTTPException(409, PAUSED)
+
     def page_file(name: str, media: str):
         return FileResponse(store.ROOT / name, media_type=media, headers={'Cache-Control': 'no-cache'})
 
     @app.get('/phone')
     def phone_page():
-        return page_file('phone.html', 'text/html')
+        return page_file('phone-paused.html' if PHONE_PAUSED else 'phone.html', 'text/html')
 
     @app.get('/phone-sw.js')
     def phone_worker():
-        return page_file('phone-sw.js', 'text/javascript')
+        return page_file('phone-paused-sw.js' if PHONE_PAUSED else 'phone-sw.js', 'text/javascript')
 
     @app.get('/phone-icon.png')
     def phone_icon():
@@ -661,6 +695,7 @@ def install(app, store):
 
     @app.post('/api/phone/pair')
     def phone_pair(data: PairRequest, request: Request):
+        stop_if_paused()
         store.rate_limit(f'phone-pair:{store.client_ip(request)}', 6, 60)  # a few tries a minute; real visitor address
         store.rate_limit(f'phone-pair-hour:{store.client_ip(request)}', 30, 3600)
         if not allowed_subscription(data.subscription):
@@ -690,22 +725,23 @@ def install(app, store):
         return row[0]
 
     def call_of(con, inst: str, call_id: int):
-        row = con.execute('SELECT kind, note, tz, status, subject, answered_at, plain FROM calls WHERE id=? AND installation_id=?',
-                          (call_id, inst)).fetchone()
+        row = con.execute('SELECT kind, note, tz, status, subject, answered_at, plain FROM calls WHERE id=? AND installation_id=? AND created>=?',
+                          (call_id, inst, fresh_from())).fetchone()
         if not row:
             raise HTTPException(404, 'That call is gone.')
         return row
 
     @app.get('/api/phone/me')
     def phone_me(request: Request, response: Response):
+        stop_if_paused()
         response.headers['Cache-Control'] = 'no-store'
         now = int(time.time())
         with database() as con:
             inst = phone_of(con, request)
             ringing = con.execute("SELECT id, kind, note FROM calls WHERE installation_id=? AND status='ringing' "
-                                  'ORDER BY due_at DESC LIMIT 1', (inst,)).fetchone()
+                                  'AND created>=? ORDER BY due_at DESC LIMIT 1', (inst, fresh_from())).fetchone()
             booked = con.execute("SELECT kind, note, due_at FROM calls WHERE installation_id=? AND status='booked' "
-                                 'AND due_at>? ORDER BY due_at LIMIT 5', (inst, now)).fetchall()
+                                 'AND due_at>? AND created>=? ORDER BY due_at LIMIT 5', (inst, now, fresh_from())).fetchall()
         return {'ringing': {'id': ringing[0], 'kind': ringing[1], 'note': ringing[2]} if ringing else None,
                 'booked': [{'kind': r[0], 'note': r[1], 'due_at': r[2]} for r in booked]}
 
@@ -721,6 +757,7 @@ def install(app, store):
     @app.post('/api/phone/token')
     def phone_token(data: TokenUpdate, request: Request):
         """The Android app got a new Firebase token: ring that one from now on."""
+        stop_if_paused()
         if 'fcm' not in data.subscription or not allowed_subscription(data.subscription):
             raise HTTPException(422, "That app token can't be used.")
         with locked() as con:
@@ -750,6 +787,7 @@ def install(app, store):
 
     @app.post('/api/phone/call')
     def phone_call(data: CallAct, request: Request):
+        stop_if_paused()
         now = int(time.time())
         if data.do == 'live':  # the page asks every 1.5 s while its microphone may be used: room for 15 calls at once behind one address
             store.rate_limit(f'phone-live:{store.client_ip(request)}', 6000, 600)
@@ -806,6 +844,7 @@ def install(app, store):
 
     def turn(data: Said, request: Request):
         """One turn of the conversation. Nothing here is stored or logged."""
+        stop_if_paused()
         now = int(time.time())
         with database() as con:
             inst, (kind, note, tz, _status, who, answered_at, _plain) = running(con, request, data.id, late=True)

@@ -25,6 +25,8 @@ class Phone:
         for name, value in {'AVARA_CALLS_ENABLED': '1', 'AVARA_CALLS_GROQ_KEY': 'made-up'}.items():
             monkeypatch.setenv(name, value)
         monkeypatch.delenv('AVARA_CALLS_GEMINI_KEY', raising=False)
+        monkeypatch.setattr(calls, 'PHONE_PAUSED', False)  # these tests are about calls after the pause
+        monkeypatch.setattr(calls, 'REOPENED_AT', 1)
         monkeypatch.setattr(calls, 'vapid', lambda: ('a', 'b'))
         monkeypatch.setattr(calls, 'push', lambda *_a: None)
         self.heard, self.while_hearing, self.while_answering, self.says = [], lambda: None, lambda: None, 'what is new'
