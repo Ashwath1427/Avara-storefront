@@ -63,6 +63,13 @@
     heads.forEach(function (head) { spy.observe(head); });
   }
 
+  // ---- download panels: the button first, then the value to compare; a system without a release leads to its status
+  document.querySelectorAll('#installers .feature').forEach(function (card) {
+    var link = card.querySelector(':scope > a'), code = card.querySelector('code');
+    if (link && code) link.after(code.closest('p'));
+    else if (link && link.href.indexOf('platform=mac') > 0) link.textContent = 'Mac download status';
+  });
+
   // ---- copy the SHA-256 of an installer
   if (navigator.clipboard) document.querySelectorAll('#installers .feature code').forEach(function (code) {
     var button = document.createElement('button');

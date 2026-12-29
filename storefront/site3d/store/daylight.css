@@ -133,3 +133,26 @@ select { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.or
 @media (max-width:1099px) { .launch .stage::before { content:""; inset:-46px 26px auto auto; width:170px; aspect-ratio:1; border-radius:50%; background:var(--sun); } .launch .hero-grid { row-gap:62px; } }
 @media (max-width:640px) { .launch::before { background:linear-gradient(#17226f 0 0) bottom/100% 252px no-repeat,url(/site3d/store/ridge.svg) center bottom 250px/1300px auto no-repeat; } }
 @media (prefers-reduced-motion:no-preference) { .launch::after { animation:sunrise 1.4s cubic-bezier(.2,.75,.25,1) both; } }
+
+/* ---------- download ---------- */
+#installers .section-head { max-width:none; } #installers h2 { font-size:clamp(2.6rem,1.2rem + 5.6vw,6.4rem); letter-spacing:-.05em; }
+#installers .features { grid-template-columns:minmax(0,2.3fr) minmax(0,1fr); gap:16px; overflow:visible; border-radius:0; }
+#installers .feature,#installers .feature:not(:has(code)) { display:flex; flex-direction:column; align-items:flex-start; gap:8px; border-radius:20px; background:#fff; } #installers .feature p { color:var(--text-2); font-size:1.0625rem; }
+#installers .feature > a,#installers .feature:has(code) > a { align-self:flex-start; margin-top:auto; } #installers .feature:not(:has(code)) h3 { margin-bottom:8px; }
+#installers .feature:has(code) { position:relative; isolation:isolate; overflow:hidden; min-height:500px; padding-right:calc(42% + 24px); background:var(--blue); color:#fff; }
+#installers .feature:has(code) h3 { margin-bottom:12px; font-size:clamp(2.2rem,1.3rem + 2.8vw,3.9rem); line-height:1; letter-spacing:-.045em; } #installers .feature:has(code) :is(p,code) { color:#fff; }
+#installers .feature:has(code) > a { min-height:60px; margin-top:28px; padding-inline:30px; font-size:1.125rem; } #installers .feature:has(code) > a:hover { background:var(--gold); color:var(--ink); }
+#installers .feature:has(code) p:has(code) { margin-top:auto; padding-top:32px; font-size:.875rem; line-height:1.6; } #installers .feature code { font-size:.8125rem; } #installers .copy { min-height:44px; margin:8px 0 0; display:block; padding-inline:18px; background:#ffffff26; color:#fff; } #installers .copy:hover { background:var(--gold); color:var(--ink); }
+/* the app icon above the peaks */
+#installers .feature:has(code)::before { content:""; position:absolute; z-index:-1; inset:0 0 0 58%; background:url(/site3d/store/ridge.svg) 52% 100%/auto 62% no-repeat,radial-gradient(circle at 50% 42%,var(--sun) 0 148px,#ff7f3f00 149px),linear-gradient(#7cc4ff,#d9efff); }
+.after-download { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:4px 40px; margin-top:20px; } .after-download summary,.after-download nav a { display:inline-flex; align-items:center; min-height:44px; color:var(--ink); font-weight:600; text-decoration:underline; text-underline-offset:.22em; cursor:pointer; } .after-download :is(summary,nav a):hover { color:var(--blue); }
+.after-download summary { list-style:none; } .after-download summary::-webkit-details-marker { display:none; } .after-download details { max-width:44rem; } .after-download details p { padding:4px 0 12px; color:var(--text-2); } .after-download nav { display:flex; flex-wrap:wrap; gap:0 28px; }
+@media (max-width:1099px) { #installers .features { grid-template-columns:minmax(0,1fr); } #installers .feature:not(:has(code)) > a { margin-top:16px; } }
+@media (max-width:700px) { #installers .feature:has(code) { min-height:0; padding:264px 24px 28px; } #installers .feature:has(code)::before { inset:0 0 auto; height:236px; background-size:max(110%,560px) auto,auto,auto; background-position:50% 100%,0 0,0 0; background-image:url(/site3d/store/ridge.svg),radial-gradient(circle at 50% 45%,var(--sun) 0 92px,#ff7f3f00 93px),linear-gradient(#7cc4ff,#d9efff); } #installers .feature > a,#installers .feature:has(code) > a { align-self:stretch; } .after-download nav { flex-direction:column; } }
+/* the download page: the same two panels */
+.download-card { gap:10px; padding:clamp(26px,3.4vw,48px); border-radius:20px; } .download-card > .eyebrow { display:none; } .download-card h3 { font-size:clamp(1.9rem,1.4rem + 1.8vw,3rem); line-height:1; letter-spacing:-.04em; } .download-card .fine { font-size:1rem; } .download-card .btn { align-self:flex-start; min-height:56px; margin-top:20px; padding-inline:28px; }
+.download-card[data-platform=windows] { background:var(--blue); color:#fff; } .download-card[data-platform=windows] :is(p,code,a:not(.btn)) { color:#fff; } @media (max-width:560px) { .download-card .btn { align-self:stretch; } }
+#installers .feature:has(code) { border-radius:20px; } #installers .section-head p { max-width:none; } #installers h2 { word-spacing:.05em; }
+#installers .feature:has(code)::after { content:""; position:absolute; z-index:-1; left:79%; top:42%; width:152px; aspect-ratio:1; translate:-50% -50%; border-radius:34px; background:url(/site3d/avara-assets/avara-doomsday-192.png) center/cover; box-shadow:0 26px 40px -14px #10174fb3; }
+@media (max-width:700px) { #installers .feature:has(code)::after { left:50%; top:106px; width:104px; border-radius:24px; } }
+@media (max-width:360px) { #installers .feature:has(code) > a { padding-inline:12px; font-size:1rem; } }
