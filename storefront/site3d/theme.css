@@ -99,3 +99,9 @@ body.has-chrome { --accent:#a4c85a; background:#060c08 !important; color:#fbfdf8
 body.has-chrome h1,body.has-chrome h2 { font-family:inherit; font-weight:540; line-height:1.03; } body.has-chrome h1 { max-width:12em; font-size:clamp(2.6rem,1.4rem + 4.6vw,5rem); letter-spacing:-.06em; } body.has-chrome h2 { font-size:clamp(1.5rem,1.3rem + .8vw,1.95rem); letter-spacing:-.04em; }
 body.has-chrome > main :is(p,li) { color:#d3dbd5; font-size:1.0625rem; } body.has-chrome .topbar .nav { background:linear-gradient(180deg,#132017e6,#0a120cf0); } body.has-chrome footer { background:#060b06; }
 body.has-chrome .nav-menu[open] .menu-panel { background:#0b120d !important; }
+body.has-chrome .topbar .brand,body.has-chrome .foot .brand { position:relative; } body.has-chrome .topbar .brand::after,body.has-chrome .foot .brand::after { content:""; position:absolute; inset:-14px -8px; }
+@media (max-width:385px) { body.has-chrome .nav-links > a.keep { display:none; } }
+@media (max-height:480px) and (orientation:landscape) { body.has-chrome .topbar { position:relative; } }
+@media (pointer:coarse) { body.has-chrome .foot nav a { min-height:44px; } }
+@media (min-width:386px) and (max-width:480px) { body.has-chrome .topbar .nav { gap:8px; padding:0 8px 0 14px; } body.has-chrome .topbar .brand { width:84px; height:15px; } body.has-chrome .nav-links { gap:10px; } body.has-chrome .nav-links .btn { padding-inline:14px !important; } }
+body.has-chrome .nav-menu summary { color:#fbfdf8; font-size:0; } body.has-chrome .nav-menu summary::before { content:""; width:18px; height:12px; background:linear-gradient(currentColor 0 0) top/100% 2px no-repeat,linear-gradient(currentColor 0 0) center/100% 2px no-repeat,linear-gradient(currentColor 0 0) bottom/100% 2px no-repeat; }

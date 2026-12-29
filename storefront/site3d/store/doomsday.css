@@ -79,7 +79,7 @@ h1,h2,.price,.founders dt { font-weight:540; letter-spacing:-.055em; line-height
 .steps { animation:none; align-items:stretch; row-gap:0; } .step { --up:44px; padding:92px clamp(18px,2vw,30px) 34px; border:0; background:var(--c); clip-path:polygon(0 var(--up),100% 0,100% 100%,0 100%); margin-top:calc(var(--k)*var(--up)); margin-right:-1px; }
 .step::after { content:none; } .step p { color:var(--t,var(--text-2)); font-size:1rem; } .step p a { color:inherit; overflow-wrap:anywhere; } .step h3 { font-size:1.4rem; } .step h3::before { content:counter(step); display:block; margin-bottom:12px; color:inherit; font-size:clamp(3rem,5vw,4.5rem); font-weight:500; line-height:1; letter-spacing:-.06em; }
 .step:nth-child(1) { --k:3; --c:#0e1811; } .step:nth-child(2) { --k:2; --c:#142819; } .step:nth-child(3) { --k:1; --c:#1d4527; } .step:nth-child(4) { --k:0; --c:var(--lime); --t:#101a0b; color:var(--on); }
-@media (min-width:901px) { .step p a { font-size:.875rem; letter-spacing:-.02em; } } @media (min-width:901px) and (max-width:1200px) { .step p a { font-size:.75rem; } }
+@media (min-width:901px) { .step p a { font-size:.875rem; letter-spacing:-.02em; } } @media (min-width:901px) and (max-width:1200px) { .step p a { font-size:.8125rem; } }
 @media (max-width:900px) { .steps { grid-template-columns:minmax(0,1fr); } .step,.step:last-child { --up:26px; margin:0 0 -26px; padding:54px 24px 56px; } .step:last-child { margin-bottom:0; padding-bottom:34px; } .step h3 { display:flex; align-items:baseline; gap:14px; } .step h3::before { margin:0; font-size:2.6rem; } }
 
 /* prices and plans */
@@ -116,3 +116,18 @@ footer { background:#060b06; }
 /* the AVARA world rises behind the last peaks */
 .last-call { padding-bottom:clamp(440px,48vw,730px); } .last-call .eclipse { bottom:clamp(110px,11vw,170px); width:clamp(270px,33vw,500px); }
 .eclipse canvas { display:block; width:100%; height:100%; } .eclipse.world { background:none; box-shadow:0 0 26px 2px #a4c85a66,0 0 110px 30px #8fc04a66,0 0 280px 100px #3f8a4759; }
+
+/* ---------- phones and tablets ---------- */
+.topbar .brand,.foot .brand { position:relative; } .topbar .brand::after,.foot .brand::after { content:""; position:absolute; inset:-14px -8px; }
+@media (max-width:385px) { .nav-links > a.keep { display:none; } }
+@media (max-height:480px) and (orientation:landscape) { .topbar { position:relative; } }
+@media (pointer:coarse) { .foot nav a { min-height:44px; } }
+@media (pointer:coarse) { .toc a { display:flex; align-items:center; min-height:44px; } }
+.work .shot picture { display:block; height:100%; }
+@media (min-width:641px) and (max-width:900px) {
+  .work { grid-template-columns:repeat(2,minmax(0,1fr)); } .work article:not(.wide),.work article:not(.wide):not(.slim),.work article:last-child:nth-child(odd) { grid-column:span 1; } .work h3 { font-size:1.75rem; } .work .wide h3 { font-size:2.4rem; } .work .words p { font-size:1.0625rem; }
+}
+@media (max-width:640px) { .work .wide .shot { aspect-ratio:5/4; } .work article:nth-child(4) .shot { aspect-ratio:16/9; } .scene-pause { margin-block:-4px; } .stage-note { margin-top:4px; } }
+@media (min-width:761px) and (max-width:1000px) { .price-list th,.price-list td { padding-right:12px; } .price-list tbody th { font-size:1.125rem; white-space:nowrap; } .price-list td { font-size:.9375rem; white-space:nowrap; } .price-list td:nth-child(2) { font-size:1.75rem; } }
+@media (max-width:1099px) { .after-download nav { margin-left:0; } }
+@media (min-width:386px) and (max-width:480px) { .topbar .nav { gap:8px; padding:0 8px 0 14px; } .topbar .brand { width:84px; height:15px; } .nav-links { gap:10px; } .nav-links .btn { padding-inline:14px !important; } }
