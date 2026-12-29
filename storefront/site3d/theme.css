@@ -51,27 +51,43 @@ body::after { content:""; position:fixed; inset:0; z-index:-1; pointer-events:no
 .plan:not(.pro) .btn,.plan .btn.secondary { background:transparent !important; color:#e8ede9 !important; border-color:#929a9655; }
 .plan:not(.pro) .btn:hover,.plan .btn.secondary:hover { background:#a4c85a1a !important; border-color:#a4c85a; }
 
-/* Shared header and footer on pages that have no storefront stylesheet of their own (terms, privacy, setup, changelog, reviews). */
-body.has-chrome .wrap { width:min(1180px,calc(100% - 32px)); margin-inline:auto; }
-body.has-chrome .topbar { position:sticky; z-index:5; }
-body.has-chrome .nav { display:flex; align-items:center; justify-content:space-between; gap:16px; }
-body.has-chrome .brand { display:inline-flex; align-items:center; color:#e8ede9; text-decoration:none; font-weight:800; }
-body.has-chrome footer .brand .mark { display:none; }
-body.has-chrome .nav-links { display:flex; align-items:center; gap:22px; }
-body.has-chrome .nav-links a { color:#aab3ac; text-decoration:none; font-size:.92rem; font-weight:600; }
-body.has-chrome .nav-links a:hover { color:#e8ede9; }
-body.has-chrome .nav-links .btn { display:inline-flex; align-items:center; min-height:40px; padding:0 16px; border-radius:999px; background:#e8ede9; color:#071006; font-weight:700; }
-body.has-chrome .nav-menu { display:none; position:relative; }
-body.has-chrome .nav-menu summary { list-style:none; cursor:pointer; display:grid; place-items:center; min-width:44px; min-height:44px; border:1px solid #929a9647; border-radius:12px; color:#e8ede9; }
+/* The Privacy Notice only: its file must stay word for word and byte for byte the approved one, so it cannot link store/storefront.css
+   and gets the same look from here. The server adds has-chrome to public reading pages, never to Owner, ASP, phone or picker pages. */
+@font-face { font-family:"AVARA Text"; font-weight:400 800; font-display:swap; src:url(/site3d/assets/manrope-latin-v23.woff2) format("woff2"); }
+body.has-chrome { isolation:isolate; --accent:#74dda3; background:#050a07 !important; color:#eef3ef; font-family:"AVARA Text","Segoe UI",system-ui,sans-serif; -webkit-font-smoothing:antialiased; overflow-x:clip; }
+body.has-chrome *, body.has-chrome *::before { box-sizing:border-box; }
+body.has-chrome::before { position:absolute; inset:0 0 auto; height:1100px; z-index:-1; opacity:.75; animation:none; background:linear-gradient(#050a0733,#050a07 96%),url(/site3d/doom/smoke.webp) center top/cover no-repeat; }
+body.has-chrome::after { content:none; }
+body.has-chrome .wrap, body.has-chrome > main { width:min(1240px,100% - 2*clamp(16px,4vw,40px)); max-width:none; margin-inline:auto; }
+body.has-chrome a { color:#74dda3; text-underline-offset:.22em; }
+body.has-chrome :focus-visible { outline:2px solid #74dda3; outline-offset:3px; border-radius:6px; }
+body.has-chrome .topbar { position:sticky; z-index:20; margin-top:10px; }
+body.has-chrome .nav { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:64px !important; padding:0 10px 0 22px; border-color:#dcefe31a; border-radius:18px; }
+body.has-chrome .brand { flex:none; display:block; width:112px; height:19px; font-size:0; background:url(/site3d/avara-assets/avara-wordmark.svg) left center/contain no-repeat; }
+body.has-chrome .brand .mark { display:none; }
+body.has-chrome .nav-links { display:flex; align-items:center; gap:clamp(14px,2.1vw,28px); }
+body.has-chrome .nav-links > a:not(.btn) { padding-block:10px; color:#cdd7d0; font-size:.9375rem; font-weight:600; text-decoration:none; white-space:nowrap; }
+body.has-chrome .nav-links > a:hover { color:#fff; }
+body.has-chrome .nav-links .btn { display:inline-flex; align-items:center; min-height:44px; padding:0 18px !important; border-radius:999px; color:#04120a; font-size:.9375rem; font-weight:700; text-decoration:none; white-space:nowrap; }
+body.has-chrome .nav-menu { position:relative; display:none; }
+body.has-chrome .nav-menu summary { display:grid; place-content:center; width:44px; height:44px; border:1px solid #dcefe333; border-radius:12px; list-style:none; cursor:pointer; }
 body.has-chrome .nav-menu summary::-webkit-details-marker { display:none; }
-body.has-chrome .nav-menu[open] .menu-panel { position:absolute; right:0; top:calc(100% + 10px); display:grid; gap:4px; min-width:210px; padding:10px; border:1px solid #929a9647; border-radius:14px; background:#0b120df5; }
-body.has-chrome .menu-panel a { display:block; padding:8px 12px; border-radius:8px; }
-body.has-chrome .menu-panel a:hover { background:#162418; }
-@media (max-width:860px) { body.has-chrome .nav-links > a:not(.keep):not(.btn) { display:none; } body.has-chrome .nav-menu { display:block; } }
-body.has-chrome main { padding-top:24px; }
-body.has-chrome footer { margin-top:48px; padding-block:40px; border-top:1px solid #929a9626; color:#929a96; }
-body.has-chrome .foot { display:flex; flex-wrap:wrap; justify-content:space-between; gap:16px; align-items:center; }
-body.has-chrome .foot nav { display:flex; flex-wrap:wrap; gap:8px 20px; }
-body.has-chrome .foot a { color:#aab3ac; text-decoration:none; font-size:.9rem; }
-body.has-chrome .foot a:hover { color:#e8ede9; }
-body.has-chrome main { overflow-wrap:anywhere; }
+body.has-chrome .nav-menu[open] .menu-panel { position:absolute; right:0; top:calc(100% + 16px); display:grid; min-width:min(280px,calc(100vw - 32px)); max-height:calc(100dvh - 110px); overflow-y:auto; padding:10px; border:1px solid #dcefe333; border-radius:18px; }
+body.has-chrome .menu-panel a { display:flex; align-items:center; min-height:44px; padding:0 14px; border-radius:10px; color:#cdd7d0; font-weight:600; text-decoration:none; }
+body.has-chrome .menu-panel a:hover { background:#18261d; color:#fff; }
+body.has-chrome > main { padding:clamp(48px,7vw,96px) 0 64px; overflow-wrap:anywhere; }
+body.has-chrome > main > * { max-width:44rem; }
+body.has-chrome h1 { max-width:16em; margin:0 0 24px; font-size:clamp(2.3rem,1.5rem + 3.2vw,4rem); font-weight:650; line-height:1.1; letter-spacing:-.045em; text-wrap:balance; }
+body.has-chrome h2 { margin:2.2em 0 .6em; color:#eef3ef; font-size:clamp(1.35rem,1.2rem + .7vw,1.7rem); font-weight:650; letter-spacing:-.028em; }
+body.has-chrome > main p { margin:0 0 1em; color:#cdd7d0; line-height:1.6; }
+body.has-chrome footer { padding-block:64px 32px; border-top:1px solid #dcefe31a; color:#a4b1a9; line-height:1.6; }
+body.has-chrome .foot { display:grid; gap:48px 32px; grid-template-columns:minmax(0,1.3fr) minmax(0,3fr); }
+body.has-chrome .foot .brand { width:132px; height:23px; }
+body.has-chrome .foot-about { display:grid; align-content:start; gap:16px; font-size:.9375rem; } body.has-chrome .foot-about p { margin:0; }
+body.has-chrome .foot nav { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:32px 24px; }
+body.has-chrome .foot nav > div { display:grid; align-content:start; } body.has-chrome .foot nav b { margin-bottom:6px; color:#eef3ef; font-size:.9375rem; font-weight:650; }
+body.has-chrome .foot nav a { display:flex; align-items:center; min-height:36px; color:#a4b1a9; font-size:.9375rem; text-decoration:none; } body.has-chrome .foot nav a:hover { color:#fff; }
+@media (max-width:980px) { body.has-chrome .nav-links > a:not(.keep):not(.btn) { display:none; } body.has-chrome .nav-menu { display:block; } }
+@media (max-width:860px) { body.has-chrome .foot { grid-template-columns:minmax(0,1fr); } body.has-chrome .foot nav { grid-template-columns:repeat(2,minmax(0,1fr)); } body.has-chrome .foot nav a { min-height:44px; } }
+@media (max-width:430px) { body.has-chrome .nav { gap:8px !important; padding:0 8px 0 14px; } body.has-chrome .topbar .brand { width:84px; height:15px; } body.has-chrome .nav-links { gap:10px !important; } body.has-chrome .nav-links .btn { padding-inline:14px !important; } }
+@media (max-width:350px) { body.has-chrome .nav-links > a.keep { display:none; } }
