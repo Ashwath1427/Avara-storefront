@@ -4,110 +4,1221 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>AVARA Owner — Order approvals</title>
+  <meta name="referrer" content="no-referrer">
+  <title>AVARA Owner</title>
+  <link rel="manifest" href="/site3d/owner.webmanifest">
+  <link rel="apple-touch-icon" href="/site3d/avara-assets/avara-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Owner">
+  <meta name="theme-color" content="#060c08">
   <style>
-    :root{color-scheme:dark;--bg:#070b12;--panel:#0c1421;--line:#1b3447;--cyan:#54eaff;--text:#edf5ff;--muted:#9aacc2}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 70% 0%,#10283a 0,transparent 38%),var(--bg);color:var(--text);font:16px/1.55 Inter,Segoe UI,Arial,sans-serif}.wrap{max-width:1100px;margin:auto;padding:28px}.eyebrow{color:var(--cyan);font:700 12px monospace;letter-spacing:.25em}h1{margin:10px 0}.panel,.order{border:1px solid var(--line);border-radius:18px;background:var(--panel);padding:22px}.login{display:flex;gap:10px;align-items:end;margin:28px 0}.login label{flex:1;color:var(--muted)}input,select{display:block;width:100%;margin-top:7px;padding:13px;border:1px solid #27455d;border-radius:10px;background:#070d16;color:var(--text);font:inherit}.btn{border:0;border-radius:10px;padding:11px 16px;background:linear-gradient(110deg,#17b9d1,#7283ff);color:white;font-weight:750;cursor:pointer}.btn.secondary{background:#14263a;border:1px solid #2d506c}.btn.danger{background:#7a2733;border:1px solid #b84a5a}.btn:disabled{opacity:.55;cursor:not-allowed}.orders{display:grid;gap:12px;margin-top:18px}.order{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,auto);gap:20px;align-items:center}.order h2{font-size:18px;margin:0 0 8px}.meta{color:var(--muted);font-size:14px}.status{color:#ffd486}.success{color:#6ff3d0}.notice{min-height:25px;color:#ffd486}.missing{color:#ff8d99;font-size:13px}.subscription{min-width:320px}.subscription-state{margin-bottom:10px;text-align:right}.controls{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}.plan-control{display:flex;gap:8px;width:100%;justify-content:flex-end}.plan-control select{width:auto;min-width:135px;margin:0;padding:10px}@media(max-width:760px){.login,.order{display:block}.login .btn,.order>.btn{margin-top:12px;width:100%}.subscription{min-width:0;margin-top:18px}.subscription-state{text-align:left}.controls,.plan-control{justify-content:flex-start}}
+    :root{color-scheme:dark;--bg:#0a0e0a;--panel:#131913;--panel2:#1a211a;--line:#ffffff1f;--line-strong:#ffffff33;--cyan:#cfe2a8;--ink:#0a160a;--text:#f8f9f6;--muted:#b9bcb2;--ok:#cadea1;--warn:#ffd486;--bad:#ff9aa5}
+    *{box-sizing:border-box}
+    body{margin:0;background:radial-gradient(ellipse 70% 50% at 70% 0%,#1a2219,transparent 70%),var(--bg);color:var(--text);font:15px/1.55 Manrope,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+    .wrap{width:min(1180px,100% - 32px);margin:auto;padding:32px 0 64px}
+    .top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+    .brand{display:inline-flex;align-items:center;gap:12px;color:var(--text);text-decoration:none;font-weight:800;letter-spacing:.24em}
+    .mark{display:grid;place-items:center;width:36px;height:36px;border:1.5px solid var(--cyan);border-radius:50%;color:var(--cyan);letter-spacing:0;font-size:15px}
+    .eyebrow{color:var(--cyan);font:500 12px/1.4 "DM Mono",ui-monospace,monospace;letter-spacing:.18em;text-transform:uppercase}
+    h1{margin:16px 0 4px;font-size:clamp(1.75rem,1.4rem + 1.4vw,2.5rem);letter-spacing:-.03em;line-height:1.1}h2{font-size:1.05rem;margin:0 0 6px;letter-spacing:-.01em}
+    .meta{color:var(--muted);font-size:13px}
+    .usage{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 16px;margin-top:10px;max-width:760px}
+    .usage .u-top{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
+    .usage .u-top b{color:var(--text);font-weight:600}
+    .usage .u-bar{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:5px}
+    .usage .u-bar span{display:block;height:100%;border-radius:99px;background:var(--ok)}
+    .usage .u-bar span.warn{background:var(--warn)}.usage .u-bar span.bad{background:var(--bad)}
+    .panel{border:1px solid var(--line);border-radius:18px;background:var(--panel);padding:20px;margin-top:16px}
+    input,select,textarea{padding:10px 14px;border:1px solid var(--line-strong);border-radius:10px;background:var(--bg);color:var(--text);font:inherit;min-height:44px}
+    textarea{min-height:120px;width:100%;resize:vertical}
+    input{width:100%}
+    input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+    .btn{display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:999px;padding:0 18px;min-height:42px;background:var(--cyan);color:var(--ink);font-weight:700;cursor:pointer;font-size:14px;transition:background-color .18s,border-color .18s}
+    .btn:hover{background:#dfecc5}
+    .btn.secondary{background:transparent;border-color:var(--line-strong);color:var(--text)}.btn.secondary:hover{border-color:var(--cyan);background:#cfe2a81f}
+    .btn.danger{background:transparent;border-color:#ff9aa566;color:var(--bad)}.btn.danger:hover{background:#ff9aa514}
+    .btn:disabled{opacity:.5;cursor:not-allowed}
+    .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    .grow{flex:1;min-width:200px}
+    .tabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:20px}
+    .tabs button{background:transparent;border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:0 16px;min-height:40px;cursor:pointer;font:600 13px Manrope,"Segoe UI",sans-serif}
+    .tabs button[aria-selected=true]{background:var(--panel2);color:var(--text);border-color:var(--line-strong)}
+    .list{display:grid;gap:10px;margin-top:14px}
+    .item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;border:1px solid var(--line);border-radius:14px;background:var(--panel2);padding:14px 16px}
+    .item .actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:560px}
+    .pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;border:1px solid currentColor;margin-left:6px}
+    .s-pending,.s-not_configured{color:var(--warn)}.s-approved,.s-active,.s-sent{color:var(--ok)}.s-rejected,.s-cancelled,.s-expired,.s-failed{color:var(--bad)}.s-superseded,.s-paused,.s-deleted,.s-off{color:var(--muted)}
+    /* Owner › Emails */
+    .ehead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}.ehead h2{font-size:1.2rem}
+    .subtabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:18px 0 20px;overflow-x:auto}
+    .subtabs button{display:inline-flex;align-items:center;gap:8px;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;color:var(--muted);padding:10px 14px;min-height:44px;font:600 14px Manrope,"Segoe UI",sans-serif;cursor:pointer;white-space:nowrap;transition:color .15s,border-color .15s}
+    .subtabs button:hover{color:var(--text)}.subtabs button[aria-selected=true]{color:var(--text);border-bottom-color:var(--cyan)}
+    .badge{font:600 11px/1 Manrope,"Segoe UI",sans-serif;color:var(--muted);background:#ffffff12;border-radius:999px;padding:4px 8px}.badge:empty{display:none}
+    .ecards{columns:2 440px;column-gap:16px}
+    .ecard{break-inside:avoid;border:1px solid var(--line);border-radius:14px;background:var(--panel2);margin:0 0 16px;overflow:hidden}
+    .ecard-head{padding:14px 18px 12px;border-bottom:1px solid var(--line)}.ecard-head h3{margin:0;font-size:14px;letter-spacing:-.005em}.ecard-head p{margin:2px 0 0}
+    .erow{display:flex;align-items:center;gap:14px;padding:12px 18px}.erow+.erow{border-top:1px solid var(--line)}
+    .erow-text{flex:1;min-width:0}.erow-name{font-weight:600;font-size:14px}.erow-text .meta{font-size:12.5px;line-height:1.45}
+    .st{position:relative;display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font:600 12px/1.3 Manrope,"Segoe UI",sans-serif;white-space:nowrap;flex:none}
+    .st::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+    .st.on{color:var(--ok);background:#cadea114}.st.off{color:var(--muted);background:#ffffff0d}.st.held{color:var(--warn);background:#ffd48614;cursor:help}
+    .st[data-tip]:hover::after,.st[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;right:0;bottom:calc(100% + 8px);width:260px;white-space:normal;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:#0f150f;color:var(--text);font-weight:500;font-size:12.5px;line-height:1.45;box-shadow:0 10px 30px #0008;z-index:5}
+    .sw{position:relative;width:44px;height:26px;border-radius:999px;border:1px solid var(--line-strong);background:#ffffff14;cursor:pointer;flex:none;transition:background-color .18s,border-color .18s}
+    .sw::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:transform .18s,background-color .18s}
+    .sw[aria-checked=true]{background:#cfe2a833;border-color:var(--cyan)}.sw[aria-checked=true]::after{transform:translateX(18px);background:var(--cyan)}
+    .sw:hover{border-color:var(--cyan)}
+    .send-grid{display:grid;grid-template-columns:300px minmax(0,1fr);gap:24px;align-items:start}
+    .asp-settings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end}
+    .send-side{display:grid;gap:12px;align-content:start;justify-items:start}.send-side .btn{width:100%}.send-side p{margin:0}
+    .fld{display:grid;gap:6px;width:100%;color:var(--muted);font-size:13px;font-weight:600}.fld select{width:100%}
+    .stat{display:flex;align-items:baseline;gap:8px}.stat-n{font:700 32px/1 Manrope,"Segoe UI",sans-serif;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+    .mail{border:1px solid var(--line-strong);border-radius:14px;background:#f8f8f7;color:#1e261e;overflow:hidden;box-shadow:0 12px 40px #0006}
+    .mail-head{display:flex;align-items:center;gap:12px;padding:16px 22px;border-bottom:1px solid #e4e6e1;background:#fff}
+    .mail-avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:#0a160a;color:var(--cyan);font-weight:700;flex:none}
+    .mail-from{display:grid;font-size:13.5px}.mail-from span{color:#606e5f;font-size:12.5px}
+    .mail-subject{margin:0;padding:18px 22px 4px;font-size:17px;letter-spacing:-.01em;color:#131913;background:#fff}
+    .mail-body{padding:10px 22px 24px;background:#fff;white-space:pre-wrap;overflow-wrap:anywhere;font:14.5px/1.65 "Segoe UI",system-ui,sans-serif;max-height:440px;overflow-y:auto}
+    .log-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}.log-tools input{flex:1;min-width:180px;width:auto}
+    .seg{display:inline-flex;gap:4px;padding:3px;border:1px solid var(--line);border-radius:999px}.seg .chip{border-color:transparent;min-height:36px}
+    .logt{table-layout:fixed;width:100%;border-collapse:separate;border-spacing:0;font-size:13.5px}
+    .logt .c-day{width:130px}.logt .c-num{width:84px}.logt .c-num2{width:96px}
+    .logt th{position:sticky;top:0;z-index:1;background:var(--panel);font-size:12px;text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--line-strong);padding:10px 12px}
+    .logt td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+    .logt tr.day-start td{border-top:1px solid var(--line-strong)}.logt tbody tr:first-child td{border-top:0}
+    .logt tbody tr:hover td{background:#ffffff05}
+    .logt .num{text-align:right;font-variant-numeric:tabular-nums}.logt td.zero{color:var(--muted)}.logt td.warn{color:var(--warn)}
+    .eday{color:var(--muted);font-size:12.5px;white-space:nowrap}
+    .ename{overflow:hidden}.ename-s,.ename-k{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ename-k{font-size:12px}
+    .logt td.empty{text-align:center;color:var(--muted);padding:36px 12px}
+    .log-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px;min-height:42px}
+    .every{margin-top:20px;border-top:1px solid var(--line);padding-top:14px}.every summary{cursor:pointer;color:var(--muted);font-weight:600;font-size:13.5px}.every[open] summary{margin-bottom:10px}
+    #confirm-dialog .reach{font:700 20px/1.3 Manrope,"Segoe UI",sans-serif;letter-spacing:-.01em;padding:12px 14px;border:1px solid var(--line-strong);border-radius:12px;background:var(--panel2)}
+    #confirm-dialog .row{justify-content:flex-end}
+    @media(max-width:860px){.send-grid{grid-template-columns:1fr}.asp-settings{grid-template-columns:repeat(2,minmax(0,1fr))}.logt .c-day{width:88px}.logt .c-num,.logt .c-num2{width:64px}.logt th,.logt td{padding:9px 8px}}
+    @media(max-width:520px){.asp-settings{grid-template-columns:1fr}.asp-settings .btn{width:100%}}
+    .code{font:500 16px "DM Mono",monospace;letter-spacing:.06em;color:var(--cyan)}
+    .who{color:var(--text);font-weight:600}
+    .notice{min-height:22px;margin-top:12px;color:var(--warn)}
+    .counts{display:flex;gap:6px;flex-wrap:wrap}
+    table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600}
+    td.detail{font-family:"DM Mono",monospace;color:var(--muted);overflow-wrap:anywhere}
+    .scroll{overflow-x:auto}
+    dialog{width:min(560px,calc(100% - 28px));border:1px solid var(--line-strong);border-radius:18px;background:var(--panel);color:var(--text);padding:22px}
+    dialog::backdrop{background:#050d05cc;backdrop-filter:blur(6px)}
+    dialog form{display:grid;gap:12px}dialog label{display:grid;gap:6px;color:var(--muted);font-size:13px;font-weight:600}
+    .filters{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;align-items:center}.chip{border:1px solid var(--line-strong);border-radius:999px;padding:0 14px;min-height:34px;background:transparent;color:var(--muted);font:600 12.5px Manrope,"Segoe UI",sans-serif;cursor:pointer}
+    .chip[aria-pressed=true]{background:#cfe2a81f;border-color:var(--cyan);color:var(--text)}
+    .item.sel{grid-template-columns:auto minmax(0,1fr) auto}.item.sel>input{width:18px;min-height:18px;margin:0}
+    .bulk{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:10px 14px;border:1px solid #ff9aa544;border-radius:12px;background:#ff9aa50d}
+    .goes{margin:4px 0 0;padding-left:20px;color:var(--text);font-size:14px;line-height:1.7}
+    .warnbox{border:1px solid #ffd48666;background:#ffd4860f;border-radius:12px;padding:12px 14px;color:var(--warn);font-size:13.5px;line-height:1.55}
+    .warnbox.calm{color:var(--muted);border-color:var(--line-strong);background:transparent}
+    .btn.danger-solid{background:#ff6b7d;color:#1a0306}.btn.danger-solid:hover{background:#ff8a99}
+    .check{display:flex!important;gap:10px;align-items:center;color:var(--text)!important}.check input{width:18px;min-height:18px;margin:0}
+    @media(max-width:760px){.item.sel{grid-template-columns:auto 1fr}}
+    [hidden]{display:none!important}
+    @media(max-width:760px){.item{grid-template-columns:1fr}.item .actions{justify-content:flex-start;max-width:none}}
+    @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+  </style><link rel="stylesheet" href="/site3d/theme.css?v=1"><link rel="stylesheet" href="/owner/pay.css">
+  <style>
+    :root{--bg:#070a08;--panel:#101511;--panel2:#151c16;--line:#dbe5d51d;--line-strong:#dbe5d538;--cyan:#b7e39a;--ink:#071008;--text:#f5f7f2;--muted:#a5b0a6;--ok:#a5e6a6;--warn:#ffcf85;--bad:#ff929f;scroll-padding-top:86px}
+    body{background:radial-gradient(ellipse 60% 34% at 80% -8%,#23332366,transparent 70%),linear-gradient(180deg,#0a0f0b 0,#070a08 370px);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    .wrap{width:min(1440px,100% - 44px);padding:24px 0 76px}.top{padding:10px 0 18px;border-bottom:1px solid var(--line)}.brand{letter-spacing:.18em}.mark{border-color:var(--cyan);color:var(--cyan);border-radius:12px;font-weight:800}
+    h1{font-size:clamp(2rem,1.2rem + 2vw,3rem);letter-spacing:-.045em}.meta{color:#a8b2a8}.tabs{position:sticky;top:0;z-index:8;padding:10px 0;background:#090e0beF;backdrop-filter:blur(22px);border-bottom:1px solid var(--line);scrollbar-width:thin}.tabs button{border-radius:12px}.tabs button[aria-selected=true]{background:#b7e39a16;color:#eaf3e4;border-bottom-color:var(--cyan)}
+    .panel{border:1px solid var(--line);border-radius:20px;background:linear-gradient(150deg,#121913ed,#0c110df7);padding:clamp(16px,2vw,26px);box-shadow:0 18px 60px #0003}.item{border-color:var(--line);border-radius:16px;background:#151c16;padding:16px}.item:hover{border-color:#b7e39a48}.btn{min-height:44px;border-radius:12px;background:linear-gradient(135deg,#d4e8c4,#a9d78c);color:#0a1309;font-weight:750}.btn.secondary,.btn.danger{background:#151d16;color:var(--text);border:1px solid var(--line-strong)}.btn.danger{color:var(--bad)}input,select,textarea{min-height:44px;border-radius:11px}.stat-n{font-variant-numeric:tabular-nums}.notice{border-radius:10px}
+    @media(max-width:760px){.wrap{width:calc(100% - 24px);padding-top:12px}.tabs{overflow-x:auto;gap:4px}.tabs button{min-height:44px;padding-inline:12px;white-space:nowrap}.panel{padding:15px;border-radius:16px}.row>*{max-width:100%}}
+    @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
   </style>
 </head>
-<body><main class="wrap"><div class="eyebrow">PRIVATE OWNER CONTROL</div><h1>AVARA order approvals</h1><p class="meta">Enter the private owner key configured in Render. Never share this key or place it in public source code.</p>
-  <section class="panel"><div class="login"><label>Owner key<input id="owner-key" type="password" autocomplete="current-password" minlength="24"></label><button class="btn" id="load" type="button">Open orders</button></div><div class="notice" id="notice" role="status"></div><div class="orders" id="orders"></div></section>
-</main><script>
-const keyInput=document.getElementById('owner-key'),notice=document.getElementById('notice'),orders=document.getElementById('orders'),loadButton=document.getElementById('load');
-keyInput.value=sessionStorage.getItem('avara-owner-key')||'';
-async function ownerApi(path,method='GET',body){
-  const key=keyInput.value.trim();
-  if(key.length<24)throw new Error('Enter the private owner key.');
-  const headers={Authorization:'Bearer '+key};
-  if(body) headers['Content-Type']='application/json';
-  const response=await fetch(path,{method,cache:'no-store',headers,body:body?JSON.stringify(body):undefined});
-  const data=await response.json().catch(()=>({}));
-  if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Request failed.');
-  sessionStorage.setItem('avara-owner-key',key);
+<body><main class="wrap">
+  <div class="top"><a class="brand" href="/" aria-label="AVARA website"><span class="mark" aria-hidden="true">Λ</span>AVARA</a><span class="eyebrow">PRIVATE OWNER CONTROL</span></div>
+  <h1>Business Command Centre</h1>
+  <p class="meta">A private operational view of AVARA. Every administrative change is recorded in the audit log.</p>
+
+  <section class="panel" id="login-panel" hidden>
+    <h2>Sign in</h2>
+    <p class="meta">Enter the private owner key configured in Render. It is sent once; afterwards a secure session cookie is used. Never share it.</p>
+    <!-- Its own "username", so the browser keeps the owner key apart from customer account passwords on this same site
+         (without it, a saved website-account password was auto-filled here and rejected). -->
+    <form class="row" id="login-form"><input type="text" name="username" autocomplete="username" value="AVARA owner key" hidden aria-hidden="true" tabindex="-1"><input class="grow" id="owner-key" name="owner-key" type="password" autocomplete="current-password" minlength="24" required placeholder="Owner key (paste it, don't use a saved account password)"><button class="btn" type="submit">Sign in</button></form>
+  </section>
+
+  <section id="dashboard" hidden>
+    <div class="row" style="justify-content:space-between;margin-top:12px"><span class="meta" id="who"></span><button class="btn secondary" id="logout" type="button">Sign out</button></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="codes" aria-selected="true">Codes &amp; orders</button>
+      <button role="tab" data-tab="accounts" aria-selected="false">Accounts</button>
+      <button role="tab" data-tab="installs" aria-selected="false">Installations</button>
+      <button role="tab" data-tab="reviews" aria-selected="false">Reviews</button>
+      <button role="tab" data-tab="asp" aria-selected="false">ASP partner</button>
+      <button role="tab" data-tab="emails" aria-selected="false">Emails</button>
+      <button role="tab" data-tab="ai" aria-selected="false">AI</button>
+      <button role="tab" data-tab="calls" aria-selected="false">Calls</button>
+      <button role="tab" data-tab="lock" aria-selected="false">Number lock</button>
+      <button role="tab" data-tab="audit" aria-selected="false">Audit log</button>
+      <button role="tab" data-tab="archive" aria-selected="false">Archive</button>
+    </nav>
+    <div class="notice" id="notice" role="status" aria-live="polite"></div>
+
+    <section class="panel" data-panel="codes">
+      <h2>Review a plan request</h2>
+      <p class="meta">Review the payment in its original channel before granting access. AVARA does not yet maintain a verified receipt/refund ledger; an approval, note or plan price is not recorded as verified revenue.</p>
+      <form class="row" id="approve-form">
+        <input class="grow" id="approve-code" autocomplete="off" spellcheck="false" maxlength="40" placeholder="AVR-XXXX-XXXX" required>
+        <input class="grow" id="approve-ref" autocomplete="off" maxlength="120" placeholder="Payment note (optional, e.g. UPI ref)">
+        <button class="btn" type="submit">Find order</button>
+      </form>
+      <div class="row" style="margin-top:16px">
+        <input class="grow" id="code-search" placeholder="Search by code, customer email, order # or installation id" maxlength="254">
+        <select id="code-status" aria-label="Status"><option value="recent">Waiting + decided today</option><option value="pending">Waiting for approval</option><option value="all">All</option><option value="approved">Approved</option><option value="expired">Expired</option><option value="rejected">Rejected</option><option value="superseded">Replaced</option></select>
+        <button class="btn secondary" id="code-refresh" type="button">Refresh</button>
+      </div>
+      <div class="counts meta" id="code-counts" style="margin-top:10px"></div>
+      <div class="list" id="code-list"></div>
+      <p class="meta">This list refreshes every 10 seconds.</p>
+    </section>
+
+    <section class="panel" data-panel="accounts" hidden>
+      <p class="meta" id="account-summary"></p>
+      <div class="row"><input class="grow" id="account-search" placeholder="Filter by name or email" maxlength="254"><label class="meta"><input type="checkbox" id="account-active-only" style="width:auto;min-height:0;margin-right:6px">Seen recently only</label><button class="btn secondary" id="account-refresh" type="button">Refresh</button></div>
+      <div class="filters" id="account-filters"><span class="meta">Find unwanted:</span><button type="button" class="chip" data-filter="nopc" aria-pressed="false">No PC linked</button><button type="button" class="chip" data-filter="noplan" aria-pressed="false">No plan</button><button type="button" class="chip" data-filter="idle" aria-pressed="false">Not active in 30 days</button><button type="button" class="chip" data-filter="clear" aria-pressed="false">Clear filters</button></div>
+      <div class="bulk" id="account-bulk" hidden><span><b id="account-selected-count"></b> <span class="meta" id="account-selected-names"></span></span><span class="row"><button class="btn secondary" type="button" id="account-select-all">Select all shown</button><button class="btn secondary" type="button" id="account-select-none">Clear selection</button><button class="btn danger" type="button" id="account-delete-selected">Delete selected</button></span></div>
+      <div class="list" id="account-list"></div>
+    </section>
+
+    <section class="panel" data-panel="installs" hidden>
+      <div class="row"><input class="grow" id="install-search" placeholder="Search by code, customer email, number or installation id" maxlength="254"><button class="btn secondary" id="install-refresh" type="button">Refresh</button></div>
+      <div class="list" id="install-list"></div>
+      <h3>Computers sharing AVARA Free</h3>
+      <p class="meta">Up to three accounts per computer share one allowance. Release a place only for a genuine computer replacement: it is recorded in the audit log and never resets used allowance or the Pro trial.</p>
+      <div class="list" id="free-computer-list"></div>
+    </section>
+
+    <section class="panel" data-panel="legacy" hidden>
+      <p class="meta">Orders placed on the old website flow. New customers choose their plan inside AVARA instead. Existing activations from these orders appear under Installations, where you can pause, resume, cancel, change plan or extend them.</p>
+      <div class="row"><label class="meta"><input type="checkbox" id="show-deleted" style="width:auto;min-height:0;margin-right:6px">Show deleted orders</label><button class="btn secondary" id="legacy-refresh" type="button">Refresh</button><button class="btn secondary" id="sync-releases" type="button">Sync release catalog</button></div>
+      <div class="list" id="legacy-list"></div>
+    </section>
+
+    <section class="panel" data-panel="reviews" hidden><div class="list" id="review-list"></div></section>
+
+    <section class="panel" data-panel="archive" hidden>
+      <h2>Protected archive</h2><p class="meta">Archived records remain intact in source tables. Restoring an archive entry changes only its visibility metadata; payments and entitlements are not rewritten.</p>
+      <div class="row"><input class="grow" id="archive-search" placeholder="Search archived record ID, type or reason" maxlength="100"><button class="btn secondary" id="archive-refresh" type="button">Refresh</button></div>
+      <div class="list" id="archive-list"></div>
+    </section>
+
+    <section class="panel" data-panel="asp" hidden>
+      <div class="ehead"><div><h2>ASP partners</h2><p class="meta">Private partner targets, referral review, and confirmed commission. Only available in this Owner dashboard.</p></div><button class="btn secondary" id="asp-refresh" type="button">Refresh</button></div>
+      <label class="fld">Partner<select id="asp-partner"></select></label>
+      <div class="stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:18px 0">
+        <article class="panel" style="margin:0"><span class="meta">Verified joins</span><div class="stat-n" id="asp-joined">0</div></article>
+        <article class="panel" style="margin:0"><span class="meta">Confirmed income</span><div class="stat-n" id="asp-income">₹0</div></article>
+        <article class="panel" style="margin:0"><span class="meta">Pending review</span><div class="stat-n" id="asp-pending">0</div></article>
+      </div>
+      <h3>Monthly targets and commission</h3>
+      <form class="asp-settings" id="asp-target-form">
+        <label class="fld">Verified join target<input id="asp-join-target" type="number" min="0" max="100000" required></label>
+        <label class="fld">Income target (₹)<input id="asp-income-target" type="number" min="0" max="100000000" step="1" required></label>
+        <label class="fld">Plus commission (₹)<input id="asp-basic-commission" type="number" min="0" max="10000000" step="1" required></label>
+        <label class="fld">Pro commission (₹)<input id="asp-pro-commission" type="number" min="0" max="10000000" step="1" required></label>
+        <button class="btn" type="submit">Save monthly settings</button>
+      </form>
+      <h3 style="margin-top:24px">Review referrals</h3>
+      <p class="meta">Confirm a real join first. Confirm a paid plan only after payment is verified. Partner email follow-up requires contact consent.</p>
+      <div class="scroll"><table><thead><tr><th>Person</th><th>Email</th><th>Plan</th><th>Status</th><th>Contact permission</th><th>Commission</th><th>Review</th></tr></thead><tbody id="asp-referrals"></tbody></table></div>
+    </section>
+
+    <section class="panel" data-panel="emails" hidden>
+      <div class="ehead"><div><h2>Emails</h2><p class="meta" id="email-config"></p></div><button class="btn secondary" id="email-new" type="button">Write an email</button></div>
+      <div class="subtabs" role="tablist" aria-label="Emails">
+        <button type="button" role="tab" id="etab-switches" data-etab="switches" aria-controls="epanel-switches" aria-selected="true">Switches <span class="badge" id="etab-switches-count"></span></button>
+        <button type="button" role="tab" id="etab-send" data-etab="send" aria-controls="epanel-send" aria-selected="false" tabindex="-1">Send update</button>
+        <button type="button" role="tab" id="etab-log" data-etab="log" aria-controls="epanel-log" aria-selected="false" tabindex="-1">Email log</button>
+      </div>
+
+      <div id="epanel-switches" role="tabpanel" aria-labelledby="etab-switches" data-epanel="switches">
+        <p class="warnbox" id="switch-master" hidden></p>
+        <div class="ecards" id="switch-list"></div>
+      </div>
+
+      <div id="epanel-send" role="tabpanel" aria-labelledby="etab-send" data-epanel="send" hidden>
+        <div class="send-grid">
+          <div class="send-side">
+            <label class="fld">Version<select id="send-version"></select></label>
+            <p class="meta">Only the release that is out now can be announced.</p>
+            <div class="stat"><span class="stat-n" id="send-count">&mdash;</span><span class="meta">people would get it now</span></div>
+            <span class="st off" id="send-state"></span>
+            <button class="btn" id="send-open" type="button" disabled>Send&hellip;</button>
+            <p class="meta">Each customer gets it once per version. Nothing is sent until you confirm.</p>
+            <p class="meta" id="send-master" hidden>Sending by hand works even while Render holds the automatic update email off.</p>
+          </div>
+          <article class="mail" aria-labelledby="send-subject">
+            <header class="mail-head">
+              <span class="mail-avatar" aria-hidden="true">&Lambda;</span>
+              <div class="mail-from"><b>Team AVARA</b><span>to each customer, greeted by name</span></div>
+            </header>
+            <h3 class="mail-subject" id="send-subject"></h3>
+            <div class="mail-body" id="send-body"></div>
+          </article>
+        </div>
+      </div>
+
+      <div id="epanel-log" role="tabpanel" aria-labelledby="etab-log" data-epanel="log" hidden>
+        <div class="log-tools">
+          <div class="seg" role="group" aria-label="Period"><button type="button" class="chip" data-days="7" aria-pressed="false">7 days</button><button type="button" class="chip" data-days="30" aria-pressed="true">30 days</button><button type="button" class="chip" data-days="90" aria-pressed="false">90 days</button></div>
+          <input type="search" id="log-search" placeholder="Search by email name or address" aria-label="Search by email name or address" autocomplete="off">
+          <button class="btn secondary" id="emails-refresh" type="button">Refresh</button>
+        </div>
+        <table class="logt">
+          <colgroup><col class="c-day"><col><col class="c-num"><col class="c-num2"></colgroup>
+          <thead><tr><th scope="col">Day</th><th scope="col">Email</th><th scope="col" class="num">Sent</th><th scope="col" class="num">Not sent</th></tr></thead>
+          <tbody id="email-summary"></tbody>
+        </table>
+        <div class="log-foot"><span class="meta" id="log-count"></span><button class="btn secondary" id="log-more" type="button" hidden>Show more</button></div>
+        <details class="every" id="every-emails">
+          <summary>Every email, with addresses</summary>
+          <p class="meta" id="every-config"></p>
+          <div class="row" id="email-tools"><button class="btn secondary" id="emails-view" type="button">Show bin</button><button class="btn secondary" id="emails-move" type="button">Move selected to bin</button><button class="btn secondary" id="emails-failed" type="button">Bin all failed</button><button class="btn secondary" id="emails-restore" type="button" hidden>Restore selected</button><button class="btn danger" id="emails-empty" type="button" hidden>Empty bin</button></div>
+          <div class="scroll"><table><thead><tr><th><input type="checkbox" id="email-all" aria-label="Select all emails" style="width:auto;min-height:0"></th><th>Time</th><th>To</th><th>Type</th><th>Subject</th><th>Status</th></tr></thead><tbody id="email-body"></tbody></table></div>
+        </details>
+      </div>
+    </section>
+
+    <section class="panel" data-panel="lock" hidden>
+      <h2>Website number lock</h2>
+      <p class="meta">The code a visitor must crack from two hints. It changes after every opening. Never share it.</p>
+      <p style="font:700 2rem/1.2 ui-monospace,monospace;letter-spacing:.3em;margin:14px 0" id="lock-code" aria-label="Current lock code">······</p>
+      <ol class="meta" id="lock-hints"></ol>
+      <div class="row"><span class="meta grow" id="lock-opened"></span><button class="btn secondary" id="lock-refresh" type="button">Refresh</button><button class="btn danger" id="lock-reset" type="button">Reset lock</button></div>
+    </section>
+
+    <section class="panel" data-panel="ai" hidden>
+      <div class="row"><button class="btn secondary" id="ai-refresh" type="button">Refresh</button></div>
+      <p id="ai-state" role="status"></p>
+      <h3>My computers</h3>
+      <p>In AVARA open Settings › AI &amp; voice, copy the ID shown under AVARA AI, and add it here once per computer.</p>
+      <div class="row"><input id="ai-computer-id" placeholder="ins_…" aria-label="Computer ID" maxlength="28"><input id="ai-computer-label" placeholder="Name, e.g. My laptop" aria-label="Computer name" maxlength="60"><button class="btn" id="ai-computer-add" type="button">Add my computer</button></div>
+      <div class="scroll"><table><thead><tr><th>Name</th><th>Computer ID</th><th></th></tr></thead><tbody id="ai-computers"></tbody></table></div>
+      <h3>This week</h3>
+      <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Messages</th><th>Model calls</th><th>Last used</th></tr></thead><tbody id="ai-body"></tbody></table></div>
+    </section>
+
+    <section class="panel" data-panel="calls" hidden>
+      <div class="row"><button class="btn secondary" id="calls-refresh" type="button">Refresh</button></div>
+      <p id="calls-state" role="status"></p>
+      <p class="meta">Counts only: call notes and words are never shown. Your own computers (AI tab) have no limit.</p>
+      <div class="scroll"><table><thead><tr><th>Day (UTC)</th><th>Calls</th><th>Answered</th><th>Missed</th><th>Failed</th><th>Minutes</th></tr></thead><tbody id="calls-body"></tbody></table></div>
+    </section>
+
+    <section class="panel" data-panel="audit" hidden>
+      <div class="row"><button class="btn secondary" id="audit-refresh" type="button">Refresh</button></div>
+      <div class="scroll"><table><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead><tbody id="audit-body"></tbody></table></div>
+    </section>
+  </section>
+  <dialog id="email-dialog" aria-labelledby="email-dialog-title">
+    <form method="dialog" id="email-form">
+      <h2 id="email-dialog-title">Email customer</h2>
+      <label>To<input id="email-address" type="email" maxlength="254" required placeholder="name@example.com" autocomplete="off"></label>
+      <label>Name (optional)<input id="email-name" maxlength="120" autocomplete="off" placeholder="Used in the greeting"></label>
+      <label>Subject<input id="email-subject" maxlength="150" required></label>
+      <label>Message<textarea id="email-message" maxlength="5000" required></textarea></label>
+      <div class="row"><button class="btn" id="email-send" value="send" type="submit">Send email</button><button class="btn secondary" value="cancel" type="button" id="email-cancel">Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <form method="dialog" style="gap:14px">
+      <h2 id="confirm-title"></h2>
+      <p class="meta" id="confirm-text" style="margin:0"></p>
+      <div class="reach" id="confirm-reach"></div>
+      <div class="row"><button class="btn secondary" value="cancel" id="confirm-cancel">Cancel</button><button class="btn" value="ok" id="confirm-ok">OK</button></div>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <form method="dialog" id="delete-form" style="gap:14px">
+      <h2 id="delete-title" style="color:var(--bad)"></h2>
+      <p class="meta" id="delete-who" style="margin:0"></p>
+      <div class="warnbox" id="delete-money" hidden></div>
+      <div><b>What gets deleted:</b><ul class="goes" id="delete-goes"></ul></div>
+      <div><b>What happens to their computers:</b><ul class="goes" id="delete-pcs"></ul></div>
+      <div class="warnbox calm" id="delete-note"></div>
+      <label>Type DELETE to confirm<input id="delete-typed" autocomplete="off" spellcheck="false" maxlength="20"></label>
+      <label class="check" id="delete-paid-row" hidden><input type="checkbox" id="delete-paid">I understand this customer paid and the account can't be brought back.</label>
+      <div class="row"><button class="btn danger-solid" type="button" id="delete-go" disabled></button><button class="btn secondary" type="button" id="delete-cancel">Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="decide-dialog" aria-labelledby="decide-title">
+    <form method="dialog" id="decide-form">
+      <h2 id="decide-title">Order</h2>
+      <p class="meta" id="decide-help"></p>
+      <label>Reason (finishes the sentence "…because")<input id="decide-reason" maxlength="300" autocomplete="off"></label>
+      <label data-for="hold">What you need from them (optional)<input id="decide-need" maxlength="300" autocomplete="off" placeholder="e.g. your UPI reference / the remaining ₹50"></label>
+      <label data-for="cancel">Refund amount (leave empty if they didn't pay)<input id="decide-refund-amount" maxlength="40" autocomplete="off" placeholder="e.g. ₹200"></label>
+      <label data-for="cancel">Refund to<input id="decide-refund-to" maxlength="120" autocomplete="off" placeholder="e.g. your UPI ID / in cash"></label>
+      <label data-for="cancel">Refund by<input id="decide-refund-by" maxlength="60" autocomplete="off" placeholder="e.g. 25 November"></label>
+      <label>Email preview<textarea id="decide-preview" readonly rows="12"></textarea></label>
+      <div class="row"><button class="btn" id="decide-send" value="send" type="submit">Send</button><button class="btn secondary" value="cancel" type="button" id="decide-close">Close</button></div>
+    </form>
+  </dialog>
+</main><script src="/plan-time.js"></script>
+<script src="/owner/plans.js"></script>
+<script src="/owner/pay.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let csrf = '', activeTab = 'codes', liveTimer = null, plans = [];
+const planNames = {basic: 'Plus', pro: 'Pro', six_month_basic: '6-Month Plus', six_month_pro: '6-Month Pro', owner: 'Owner'};
+const when = s => s ? new Date(s * 1000).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '—';
+const inr = v => '₹' + Number(v || 0).toLocaleString('en-IN');
+const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
+function notice(text) { $('notice').textContent = text || ''; }
+function pill(status) { return el('span', 'pill s-' + status, status); }
+async function archiveOwnerRecord(source_type, record_id, refresh) {
+  const reason = prompt('Reason for archiving this record (minimum 5 characters):');
+  if (reason === null) return;
+  notice((await api('/api/owner/archives', 'POST', {source_type, record_id: String(record_id), reason})).message);
+  if (refresh) refresh();
+}
+async function loadArchives() {
+  try {
+    const q = $('archive-search').value.trim();
+    const data = await api('/api/owner/archives' + (q ? '?q=' + encodeURIComponent(q) : ''));
+    const list = $('archive-list'); list.replaceChildren();
+    if (!data.archives.length) { list.append(el('p', 'meta', 'No active archive entries match.')); return; }
+    for (const entry of data.archives) {
+      const card = el('article', 'item'), info = el('div');
+      info.append(el('h2', '', entry.source_type.replaceAll('_', ' ') + ' · #' + entry.record_id),
+        el('div', 'meta', entry.reason), el('div', 'meta', 'Archived ' + when(entry.archived_at) + ' by ' + entry.archived_by));
+      card.append(info, button('Restore', 'secondary', async () => {
+        notice((await api('/api/owner/archives/' + encodeURIComponent(entry.id) + '/restore', 'POST', {})).message); loadArchives();
+      }));
+      list.append(card);
+    }
+  } catch (error) { notice(error.message); }
+}
+
+async function api(path, method = 'GET', body) {
+  const headers = {};
+  if (method !== 'GET') headers['X-CSRF-Token'] = csrf;
+  if (body) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {method, cache: 'no-store', credentials: 'same-origin', headers, body: body ? JSON.stringify(body) : undefined});
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) { showLogin(); }
+  if (response.status === 428) return AvaraPay.decide(path, body || {}, 'This changes plans, money, accounts or what customers receive, so it needs your passkey.', method);
+  if (!response.ok) { const error = new Error(typeof data.detail === 'string' ? data.detail : (data.detail?.message || 'Request failed.')); error.detail = data.detail; error.status = response.status; throw error; }
   return data;
 }
-function renderOrder(order){
-  const card=document.createElement('article');card.className='order';
-  const info=document.createElement('div');
-  const title=document.createElement('h2');title.textContent='Order #'+order.id+' · '+order.plan;
-  const customer=document.createElement('div');customer.className='meta';customer.textContent=order.name+' · '+order.email;
-  const addon=document.createElement('div');addon.className='meta';addon.textContent='Add-on: '+order.addon;
-  const status=document.createElement('div');status.className=order.status==='approved'?'success':'status';status.textContent='Status: '+order.status+' · Customer email: '+order.delivery_email_status;
-  info.append(title,customer,addon,status);card.append(info);
-  const action=document.createElement('div');
-  if(order.activation_expires){
-    const expiry=new Date(order.activation_expires*1000);
-    action.className='subscription';
-    const state=document.createElement('div');state.className='subscription-state';
-    const currentState=order.activation_state||'active';
-    state.textContent=(currentState==='active'&&expiry<=Date.now()?'Expired':currentState[0].toUpperCase()+currentState.slice(1))+' · '+(order.activation_plan||'').toUpperCase()+' · until '+expiry.toLocaleDateString();
-    state.className+=' '+(currentState==='active'&&expiry>Date.now()?'success':'status');
-    const controls=document.createElement('div');controls.className='controls';
-    if(currentState==='active') controls.append(controlButton('Pause','pause',order.id,'secondary'));
-    else controls.append(controlButton('Continue','resume',order.id,''));
-    controls.append(controlButton('Add 30 days','renew',order.id,'secondary'));
-    if(currentState!=='cancelled') controls.append(controlButton('Cancel','cancel',order.id,'danger'));
-    const planControl=document.createElement('div');planControl.className='plan-control';
-    const select=document.createElement('select');select.setAttribute('aria-label','Change activation plan');
-    const selectedPlan=order.plan.startsWith('AVARA 6-Month Plus')?'six_month_plus':order.activation_plan;
-    for(const [value,label] of [['basic','Basic'],['pro','Pro'],['six_month_plus','6-Month Plus']]){const option=document.createElement('option');option.value=value;option.textContent=label;option.selected=value===selectedPlan;select.append(option);}
-    const change=document.createElement('button');change.className='btn secondary';change.type='button';change.textContent='Change plan';
-    change.onclick=()=>subscriptionChange(order.id,'change_plan',change,select.value);
-    planControl.append(select,change);controls.append(planControl);action.append(state,controls);
-  }else if(order.status==='approved'){
-    const form=document.createElement('form');
-    const label=document.createElement('label');
-    label.textContent='One-time activation code';
-    const input=document.createElement('input');
-    input.required=true;
-    input.maxLength=80;
-    input.autocomplete='off';
-    input.spellcheck=false;
-    input.placeholder='Paste the customer’s AVARA code';
-    label.append(input);
-    const button=document.createElement('button');
-    button.className='btn';
-    button.textContent='Activate installation';
-    form.append(label,button);
-    form.onsubmit=async event=>{
-      event.preventDefault();
-      button.disabled=true;
-      try{
-        const result=await ownerApi('/api/admin/order/'+order.id+'/activate','POST',{code:input.value});
-        await loadOrders();
-        notice.textContent=result.message;
-      }catch(error){notice.textContent=error.message;}
-      finally{button.disabled=false;}
+function button(label, style, handler) { const b = el('button', 'btn ' + (style || ''), label); b.type = 'button'; b.onclick = async () => { b.disabled = true; try { await handler(); } catch (error) { notice(error.message); } finally { b.disabled = false; } }; return b; }
+
+function showLogin() { clearInterval(liveTimer); $('dashboard').hidden = true; $('login-panel').hidden = false; csrf = ''; }
+async function showDashboard(info) {
+  csrf = info.csrf || csrf; AvaraPay.connect(csrf, {onExpired: showLogin}); ownerSign = info.signature || ownerSign; $('who').textContent = 'Signed in · session ' + (info.actor || '').split(':').pop();
+  $('login-panel').hidden = true; $('dashboard').hidden = false; selectTab(activeTab);
+  clearInterval(liveTimer); liveTimer = setInterval(() => { if (activeTab === 'codes' && !document.hidden) loadCodes(true); }, 10000);
+}
+$('login-form').onsubmit = async event => {
+  event.preventDefault(); notice('Signing in…');
+  try {
+    const result = await fetch('/api/owner/login', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key: $('owner-key').value.trim()})});
+    const data = await result.json().catch(() => ({}));
+    if (!result.ok) {
+      let message = typeof data.detail === 'string' ? data.detail : 'Sign-in failed.';
+      // The local test store (used by "AVARA Test") has its own key; the real website key never works here.
+      if (result.status === 401 && ['127.0.0.1', 'localhost'].includes(location.hostname))
+        message += ' This is the LOCAL TEST store: use the test key e2e-owner-key-0123456789abcdefghij (shown in the "AVARA Test Server" window), not your real website key.';
+      throw new Error(message);
+    }
+    $('owner-key').value = ''; notice('');
+    await showDashboard(await api('/api/owner/session'));
+  } catch (error) { notice(error.message); }
+};
+$('logout').onclick = async () => { try { await api('/api/owner/logout', 'POST'); } catch {} showLogin(); notice('Signed out.'); };
+
+function selectTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
+  document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== tab);
+  notice('');
+  ({codes: loadCodes, accounts: loadAccounts, installs: loadInstalls, legacy: loadLegacy, reviews: loadReviews, asp: loadAsp, emails: loadEmailsTab, lock: loadLock, audit: loadAudit, ai: loadAi, calls: loadCalls, archive: loadArchives})[tab]();
+}
+document.querySelectorAll('nav.tabs [role=tab]').forEach(t => t.onclick = () => selectTab(t.dataset.tab));
+$('archive-refresh').onclick = loadArchives;
+$('archive-search').onkeydown = event => { if (event.key === 'Enter') loadArchives(); };
+
+// --------------------------------------------------------------- ASP partner
+const aspMoney = paise => '₹' + (Number(paise || 0) / 100).toLocaleString('en-IN', {maximumFractionDigits: 0});
+let selectedAsp = 'lavith';
+let aspLoadVersion = 0;
+async function loadAsp() {
+  const version = ++aspLoadVersion;
+  const save = $('asp-target-form').querySelector('button[type="submit"]');
+  save.disabled = true;
+  let loaded = false;
+  try {
+    const data = await api('/api/owner/asp/dashboard?partner_id=' + encodeURIComponent(selectedAsp));
+    if (version !== aspLoadVersion) return;
+    loaded = true;
+    const selector = $('asp-partner'); selector.replaceChildren();
+    for (const partner of data.partners) {
+      const option = document.createElement('option'); option.value = partner.id;
+      option.textContent = partner.name + (partner.active ? '' : ' · inactive'); selector.append(option);
+    }
+    selector.value = data.partner_id;
+    $('asp-joined').textContent = data.joined;
+    $('asp-income').textContent = aspMoney(data.income_paise);
+    $('asp-pending').textContent = data.pending;
+    $('asp-join-target').value = data.settings.join_target;
+    $('asp-income-target').value = Math.round(data.settings.income_target_paise / 100);
+    $('asp-basic-commission').value = Math.round(data.settings.basic_commission_paise / 100);
+    $('asp-pro-commission').value = Math.round(data.settings.pro_commission_paise / 100);
+    const body = $('asp-referrals'); body.replaceChildren();
+    if (!data.referrals.length) { const row = body.insertRow(); const cell = row.insertCell(); cell.colSpan = 7; cell.className = 'meta'; cell.textContent = 'No referrals have been submitted yet.'; return; }
+    for (const referral of data.referrals) {
+      const row = body.insertRow(); row.dataset.id = referral.id; row.dataset.plan = referral.plan;
+      for (const value of [referral.name, referral.email, referral.plan_name, referral.status,
+        referral.contact_ok ? 'Consent recorded' : 'No contact consent']) row.insertCell().textContent = value;
+      const commission = row.insertCell(); commission.textContent = referral.status === 'paid' ? aspMoney(referral.commission_paise) : '—';
+      const actions = row.insertCell(); actions.className = 'row';
+      if (referral.status === 'pending') {
+        actions.append(button('Confirm joined', '', () => reviewAsp(referral.id, 'joined')),
+          button('Decline', 'secondary', () => reviewAsp(referral.id, 'not_qualified')));
+      } else if (referral.status === 'joined') {
+        const amount = el('input'); amount.type = 'number'; amount.min = '0'; amount.max = '10000000'; amount.step = '1';
+        amount.placeholder = 'Commission ₹'; amount.setAttribute('aria-label', 'Confirmed commission in rupees'); amount.style.width = '145px';
+        const save = button('Confirm paid', '', () => amount.value === '' ? notice('Enter the verified commission amount first.') : reviewAsp(referral.id, 'paid', Math.round(Number(amount.value) * 100)));
+        actions.append(amount, save);
+      }
+    }
+  } catch (error) { if (version === aspLoadVersion) notice(error.message); }
+  finally { if (version === aspLoadVersion) save.disabled = !loaded; }
+}
+async function reviewAsp(id, status, commission_paise = null) {
+  if (status === 'paid' && (!Number.isFinite(commission_paise) || commission_paise < 0)) return notice('Enter the verified commission amount first.');
+  await api(`/api/owner/asp/referrals/${id}`, 'PATCH', {status, commission_paise});
+  notice(status === 'paid' ? 'Paid plan and commission confirmed.' : status === 'joined' ? 'Join confirmed.' : 'Referral declined.');
+  await loadAsp();
+}
+$('asp-refresh').onclick = loadAsp;
+$('asp-partner').onchange = event => { selectedAsp = event.target.value; loadAsp(); };
+$('asp-target-form').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    await api('/api/owner/asp/settings', 'PUT', {
+      partner_id: selectedAsp, join_target: Number($('asp-join-target').value), income_target_paise: Number($('asp-income-target').value) * 100,
+      basic_commission_paise: Number($('asp-basic-commission').value) * 100,
+      pro_commission_paise: Number($('asp-pro-commission').value) * 100
+    });
+    notice('ASP monthly targets and commission settings saved.'); await loadAsp();
+  } catch (error) { notice(error.message); }
+};
+
+// ---------------------------------------------------------------- codes & orders
+async function loadCodes(quiet) {
+  const params = new URLSearchParams({status: $('code-status').value, q: $('code-search').value.trim()});
+  try {
+    const result = await api('/api/owner/license-orders?' + params);
+    const counts = $('code-counts'); counts.textContent = '';
+    for (const [name, label] of [['pending', 'waiting'], ['approved', 'approved'], ['expired', 'expired'], ['rejected', 'rejected']]) counts.append(el('span', 'pill s-' + name, (result.counts[name] || 0) + ' ' + label));
+    const list = $('code-list'); list.textContent = '';
+    if (!result.orders.length) list.append(el('p', 'meta', 'No orders match.'));
+    for (const order of result.orders) list.append(renderCode(order, result.server_time));
+  } catch (error) { if (!quiet) notice(error.message); }
+}
+function renderCode(order, now) {
+  const card = el('article', 'item'), info = el('div');
+  const web = order.source === 'website';
+  const title = el('h2', '', 'Order #' + order.id + (web ? ' (website)' : '') + ' · ' + order.plan_name + (order.price_inr != null ? ' · ' + inr(order.price_inr) : '')); title.append(pill(order.status));
+  const code = el('div', 'code', order.code_hint);
+  const left = order.code_expires - now;
+  const timing = el('div', 'meta', 'Created ' + when(order.created) + (order.status === 'pending' ? ' · code expires in ' + Math.max(0, Math.floor(left / 3600)) + ' h ' + Math.max(0, Math.floor(left % 3600 / 60)) + ' min' : '') + (order.decided_at ? ' · decided ' + when(order.decided_at) : ''));
+  const device = el('div', 'meta', (order.platform === 'mac' ? 'Mac' : order.platform === 'windows' ? 'Windows' : order.platform) + (web ? '' : ' · app ' + (order.app_version || '?')) + (order.installation_id ? ' · ' + order.installation_id : '') + (order.payment_reference ? ' · payment: ' + order.payment_reference : '') + (order.note ? ' · note: ' + order.note : ''));
+  const who = el('div', 'who', order.customer_email ? (order.customer_name || '') + ' · ' + order.customer_email : 'No account linked');
+  info.append(title, who, code, timing, device);
+  if (order.entitlement_state) info.append(el('div', 'meta', 'Current plan: ' + (planNames[order.entitlement_plan_id] || order.entitlement_plan_id) + ' · ' + order.entitlement_state + (order.entitlement_plan_id === 'owner' ? '' : ' until ' + when(order.entitlement_expires))));
+  const actions = el('div', 'actions');
+  actions.append(button('Email', 'secondary', () => openEmail(order.customer_email && !web ? {installation_id: order.installation_id} : null, order.customer_name, order.customer_email, 'Your AVARA order #' + order.id)));
+  if (order.status === 'pending' && !web) {
+    actions.append(button('Grant plan', '', async () => {
+      if (!confirm('Grant plan access for order #' + order.id + ' (' + order.plan_name + ', ' + inr(order.price_inr) + ')? Verify payment independently first. This records an entitlement decision, not a verified receipt.')) return;
+      const result = await api('/api/owner/license-orders/approve', 'POST', {order_id: order.id}); notice(result.message + (result.emailed ? ' The customer was emailed.' : '')); loadCodes(true);
+    }));
+    actions.append(button('Put on hold', 'secondary', async () => openDecision('hold', order)));
+    actions.append(button('Cancel order', 'danger', async () => openDecision('cancel', order)));
+  }
+  if (order.deletable) actions.append(button('Archive', 'secondary', () => archiveOwnerRecord(web ? 'website_order' : 'app_order', order.id, () => loadCodes(true))));
+  card.append(info, actions); return card;
+}
+$('approve-form').onsubmit = async event => {
+  event.preventDefault();
+  const code = $('approve-code').value.trim();
+  try {
+    const found = await api('/api/owner/license-orders?' + new URLSearchParams({status: 'all', q: code}));
+    const order = found.orders[0];
+    if (!order) throw new Error('No order uses this code. Check it with the customer.');
+    if (order.status !== 'pending') throw new Error('This code is ' + order.status + ' and cannot be approved.');
+    if (!confirm('Grant ' + order.plan_name + ' access for ' + inr(order.price_inr) + ' (order #' + order.id + ')? Verify payment independently first. This records an entitlement decision, not a verified receipt.')) return;
+    const result = await api('/api/owner/license-orders/approve', 'POST', {code, payment_reference: $('approve-ref').value.trim() || null});
+    $('approve-code').value = ''; $('approve-ref').value = ''; notice(result.message + (result.emailed ? ' The customer was emailed.' : ''));
+    if ($('code-status').value === 'pending') $('code-status').value = 'recent';
+    loadCodes(true);
+  } catch (error) { notice(error.message); }
+};
+$('code-refresh').onclick = () => loadCodes();
+$('code-status').onchange = () => loadCodes();
+$('code-search').onkeydown = event => { if (event.key === 'Enter') { if ($('code-search').value.trim()) $('code-status').value = 'all'; loadCodes(); } };
+
+// ---------------------------------------------------------------- accounts
+let accountRows = [];
+async function loadAccounts() {
+  try {
+    const result = await api('/api/owner/accounts');
+    accountRows = result.accounts; accountNow = result.server_time || accountNow;
+    const s = result.summary;
+    $('account-summary').textContent = s.accounts + ' account' + (s.accounts === 1 ? '' : 's') + ' · ' + s.active + ' seen in the last '
+      + s.active_days + ' days · ' + s.with_active_plan + ' with an active plan · ' + s.no_pc_linked + ' without a linked PC'
+      + (s.signup_dates ? '' : ' · sign-up dates unavailable (Supabase not reachable)')
+      + ' · Google connected: ' + (s.google_connected || 0) + ' / ' + (s.google_limit || 100) + ' (Google’s limit until the app is verified)';
+    renderAccounts();
+  } catch (error) { notice(error.message); }
+}
+const accountFilters = new Set(), selectedAccounts = new Set();
+let accountNow = Math.floor(Date.now() / 1000);
+const IDLE_SECONDS = 30 * 86400;
+const accountTests = {nopc: a => !a.pcs.length, noplan: a => !a.plan, idle: a => !a.last_active || accountNow - a.last_active > IDLE_SECONDS};
+function renderAccounts() {
+  const q = $('account-search').value.trim().toLowerCase(), activeOnly = $('account-active-only').checked;
+  const list = $('account-list'); list.textContent = '';
+  for (const chip of document.querySelectorAll('#account-filters [data-filter]')) {
+    const test = accountTests[chip.dataset.filter];
+    chip.setAttribute('aria-pressed', String(accountFilters.has(chip.dataset.filter)));
+    if (test) chip.textContent = chip.textContent.replace(/ \(\d+\)$/, '') + ' (' + accountRows.filter(test).length + ')';
+  }
+  const rows = accountRows.filter(a => (!q || (a.name + ' ' + a.email).toLowerCase().includes(q)) && (!activeOnly || a.active)
+    && [...accountFilters].every(f => accountTests[f](a)));
+  if (!rows.length) list.append(el('p', 'meta', accountRows.length ? 'No account matches.' : 'No customer accounts yet.'));
+  for (const a of rows) {
+    const card = el('article', 'item sel'), info = el('div');
+    const box = el('input'); box.type = 'checkbox'; box.checked = selectedAccounts.has(a.id); box.setAttribute('aria-label', 'Select ' + a.name);
+    box.onchange = () => { box.checked ? selectedAccounts.add(a.id) : selectedAccounts.delete(a.id); renderBulk(rows); };
+    const title = el('h2', '', a.name + ' · ' + a.email);
+    title.append(el('span', 'pill ' + (a.active ? 's-active' : 's-not'), a.active ? 'Seen recently' : 'Not seen in 7 days'));
+    if (a.plan) title.append(pill(a.plan.state));  // the plan's own status: active / paused / expired / cancelled
+    const plan = a.plan ? a.plan.name + (a.plan.expires_at ? ', until ' + when(a.plan.expires_at) : '') : 'No plan';
+    const pcs = a.pcs.length ? a.pcs.map(pc => (pc.platform || 'computer') + (pc.app_version ? ' ' + pc.app_version : '') + ' · seen ' + when(pc.last_seen)).join('  |  ')
+      : 'No PC linked yet (signed up on the website)';
+    info.append(title, el('div', 'meta', 'Plan: ' + plan),
+      el('div', 'meta', 'Signed up: ' + (a.signed_up_at ? when(a.signed_up_at) : 'unknown')),
+      el('div', 'meta', 'Last active: ' + when(a.last_active) + ' · app ' + when(a.app_last_seen) + ' · website sign-in ' + when(a.last_web_sign_in)),
+      el('div', 'meta', 'Computers (' + a.pcs.length + '): ' + pcs + (a.first_pc_at ? ' · first linked ' + when(a.first_pc_at) : '')));
+    for (const u of a.unlinked_plans || []) {  // bought through a website order, but its PC isn't on this account
+      const warn = el('div', 'meta');
+      warn.append(el('span', 'pill s-pending', 'Plan not linked to account'),
+        ' #' + u.entitlement_id + ' ' + u.plan_name + ' on ' + (u.platform || 'a computer') + ' ' + u.installation_id
+        + (u.linked_to ? ' (that PC belongs to ' + u.linked_to + ')' : ' '));
+      if (!u.linked_to) warn.append(button('Link', 'secondary', async () => {
+        if (!confirm('Link the ' + (u.platform || 'computer') + ' running plan #' + u.entitlement_id + ' to ' + a.name + ' (' + a.email + ')?\n\nThe plan doesn’t change. AVARA on that computer will show this account as signed in, and it gets update emails.')) return;
+        try { notice((await api('/api/owner/accounts/link-plan', 'POST', {entitlement_id: u.entitlement_id})).message); loadAccounts(); }
+        catch (error) { notice(error.message); }
+      }));
+      info.append(warn);
+    }
+    const actions = el('div', 'actions');
+    actions.append(button('Email', 'secondary', () => openEmail(null, a.name, a.email, 'About your AVARA account')),
+      button('Delete', 'danger', () => openDelete([a.id])));
+    card.append(box, info, actions);
+    list.append(card);
+  }
+  renderBulk(rows);
+}
+function renderBulk(shown) {
+  const known = new Map(accountRows.map(a => [a.id, a]));
+  for (const id of [...selectedAccounts]) if (!known.has(id)) selectedAccounts.delete(id);  // deleted or gone
+  $('account-bulk').hidden = !selectedAccounts.size && !accountFilters.size;
+  $('account-selected-count').textContent = selectedAccounts.size + ' selected';
+  const names = [...selectedAccounts].map(id => known.get(id).name);
+  $('account-selected-names').textContent = names.length ? '· ' + names.slice(0, 4).join(', ') + (names.length > 4 ? ' +' + (names.length - 4) : '') : '';
+  $('account-delete-selected').textContent = 'Delete selected (' + selectedAccounts.size + ')';
+  $('account-delete-selected').disabled = !selectedAccounts.size;
+  $('account-select-all').onclick = () => { shown.forEach(a => selectedAccounts.add(a.id)); renderAccounts(); };
+}
+$('account-filters').onclick = event => {
+  const chip = event.target.closest('[data-filter]');
+  if (!chip) return;
+  if (chip.dataset.filter === 'clear') accountFilters.clear();
+  else accountFilters.has(chip.dataset.filter) ? accountFilters.delete(chip.dataset.filter) : accountFilters.add(chip.dataset.filter);
+  renderAccounts();
+};
+$('account-select-none').onclick = () => { selectedAccounts.clear(); renderAccounts(); };
+$('account-delete-selected').onclick = () => openDelete([...selectedAccounts]).catch(error => notice(error.message));
+
+// ---- delete confirmation (no undo: the server re-checks the typed DELETE and the paid confirmation)
+let deleteIds = [], deleteMoney = false;
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+async function openDelete(ids) {
+  const preview = await api('/api/owner/accounts/delete-preview', 'POST', {ids});
+  const accounts = preview.accounts, total = key => accounts.reduce((sum, a) => sum + a[key], 0), single = accounts.length === 1;
+  deleteIds = accounts.map(a => a.id); deleteMoney = preview.has_money;
+  $('delete-title').textContent = (single ? 'Delete ' + accounts[0].name : 'Delete ' + accounts.length + ' accounts') + "? This can't be undone.";
+  $('delete-who').textContent = accounts.map(a => a.name + ' (' + a.email + ')').join(', ');
+  const money = accounts.filter(a => a.has_money), anon = accounts.filter(a => a.outcome === 'anonymized');
+  const box = $('delete-money'); box.hidden = !money.length; box.textContent = '';
+  if (money.length) {
+    box.append(el('b', '', '⚠ ' + (single ? 'This account has' : money.length + ' of these accounts have') + ' a paid plan or orders.'));
+    for (const a of money) {
+      const bits = [];
+      if (a.paid_plan) bits.push(a.paid_plan.name + ', active until ' + when(a.paid_plan.expires_at));
+      if (a.web_orders.length) bits.push(plural(a.web_orders.length, 'website order', 'website orders') + ' (' + a.web_orders.map(o => o.plan + ' ' + o.status + ' ' + when(o.created)).join('; ') + ')');
+      if (a.app_orders.length) bits.push(plural(a.app_orders.length, 'app order', 'app orders') + ' (' + a.app_orders.map(o => o.plan + ' ' + inr(o.price_inr) + ' ' + o.status).join('; ') + ')');
+      box.append(el('div', '', a.name + ': ' + bits.join(' · ')));
+    }
+    box.append(el('div', '', 'Order records are never deleted: they stay under an anonymous "Deleted user" record (plan, date, status), and their details are copied into the audit log. Each PC keeps its plan until it ends.'));
+  }
+  const goes = $('delete-goes'); goes.textContent = '';
+  goes.append(el('li', '', (single ? 'The account' : 'The ' + accounts.length + ' accounts') + ": name, email and password. They can't sign in again (they could sign up again as new)."));
+  goes.append(el('li', '', plural(total('sessions'), 'website sign-in session', 'website sign-in sessions')));
+  goes.append(el('li', '', plural(total('emails'), 'email-log entry', 'email-log entries')));
+  if (total('reviews')) goes.append(el('li', '', plural(total('reviews'), 'review', 'reviews')));
+  if (total('rewards')) goes.append(el('li', '', plural(total('rewards'), 'number-lock entry', 'number-lock entries')));
+  goes.append(el('li', '', 'Their copy in Supabase (storefront_accounts)'));
+  if (anon.length) goes.append(el('li', '', plural(anon.length, 'account', 'accounts') + ' with website orders: the name and email become "Deleted user"; the order rows stay.'));
+  const pcs = accounts.flatMap(a => a.pcs), pcList = $('delete-pcs'); pcList.textContent = '';
+  pcList.append(el('li', '', pcs.length ? plural(pcs.length, 'PC', 'PCs') + ' (' + pcs.map(p => (p.platform || 'computer') + (p.app_version ? ' ' + p.app_version : '')).join(', ') + ') unlinked from the account'
+    : '0 linked PCs, so nothing to unlink'));
+  $('delete-note').textContent = (money.length ? '' : single ? 'This account has no plan and no orders. ' : 'None of these accounts has a plan or an order. ')
+    + 'The deletion is written to the audit log (you, the time, each email).';
+  $('delete-typed').value = ''; $('delete-paid').checked = false; $('delete-paid-row').hidden = !deleteMoney;
+  $('delete-go').textContent = single ? (deleteMoney ? 'Delete paid account' : 'Delete account') : 'Delete ' + accounts.length + ' accounts';
+  syncDeleteButton();
+  $('delete-dialog').showModal();
+  $('delete-typed').focus();
+}
+function syncDeleteButton() { $('delete-go').disabled = $('delete-typed').value.trim() !== 'DELETE' || (deleteMoney && !$('delete-paid').checked); }
+$('delete-typed').oninput = syncDeleteButton;
+$('delete-paid').onchange = syncDeleteButton;
+$('delete-cancel').onclick = () => $('delete-dialog').close();
+$('delete-go').onclick = async () => {
+  $('delete-go').disabled = true;
+  try {
+    const result = await api('/api/owner/accounts/delete', 'POST', {ids: deleteIds, typed: $('delete-typed').value.trim(), paid_confirmed: $('delete-paid').checked});
+    $('delete-dialog').close();
+    deleteIds.forEach(id => selectedAccounts.delete(id));
+    const parts = [];
+    if (result.deleted.length) parts.push('Deleted ' + result.deleted.join(', ') + '.');
+    if (result.anonymized.length) parts.push('Anonymized (orders kept) ' + result.anonymized.join(', ') + '.');
+    if (result.supabase_failed.length) parts.push('Their Supabase copy could not be removed for ' + result.supabase_failed.join(', ') + ': delete those rows in Supabase › avara_store.storefront_accounts.');
+    notice(parts.join(' '));
+    await loadAccounts();
+  } catch (error) { notice(error.message); syncDeleteButton(); }
+};
+$('account-refresh').onclick = loadAccounts;
+$('account-search').oninput = renderAccounts;
+$('account-active-only').onchange = renderAccounts;
+
+// ---------------------------------------------------------------- installations
+async function loadInstalls() {
+  try {
+    const result = await api('/api/owner/entitlements?' + new URLSearchParams({q: $('install-search').value.trim()}));
+    plans = result.plans; AvaraTime.sync(result.server_time);
+    const list = $('install-list'); list.textContent = '';
+    if (!result.entitlements.length) list.append(el('p', 'meta', 'No activated installations yet.'));
+    for (const item of result.entitlements) list.append(renderInstall(item));
+    await loadFreeComputers();
+  } catch (error) { notice(error.message); }
+}
+
+async function loadFreeComputers() {
+  const result = await api('/api/owner/free-computers'), list = $('free-computer-list'); list.textContent = '';
+  if (!result.computers.length) list.append(el('p', 'meta', result.ready ? 'No computer uses AVARA Free yet.' : 'Shared AVARA Free is not set up on this server yet.'));
+  for (const computer of result.computers) {
+    const card = el('article', 'item'), f = computer.features;
+    card.append(el('strong', '', `Computer ${computer.computer} · ${computer.accounts} of ${computer.max_accounts} places`));
+    card.append(el('div', 'meta', `Shared by every account on this computer. Used: websites ${f.website.used}/${f.website.limit} · presentations ${f.presentation.used}/${f.presentation.limit} · screen ${f.screen.used}/${f.screen.limit} · AI ${f.ai.used}/${f.ai.limit} · remote ${f.remote_minutes.used}/${f.remote_minutes.limit} min`));
+    for (const place of computer.places) {
+      const row = el('div', 'meta', `${place.name || 'Deleted account'}${place.email ? ' · ' + place.email : ''} · last used ${when(place.last_used)}${place.opens ? ' · given up, opens ' + when(place.opens) : ''} `);
+      row.append(button('Release place', 'secondary', async () => {
+        const reason = prompt('Why is this place being released? (kept in the audit log)');
+        if (!reason) return;
+        await api('/api/owner/free-computers/release', 'POST', {user_id: place.user_id, reason}); notice('Place released.'); loadInstalls();
+      }));
+      card.append(row);
+    }
+    list.append(card);
+  }
+}
+// Usage: plan time left, then each Plus allowance (used / limit / left). Pro has no limits.
+function usageBar(label, detail, fraction) {
+  const box = el('div'), top = el('div', 'u-top'), bar = el('div', 'u-bar'), fill = el('span');
+  top.append(el('b', '', label), el('span', '', detail));
+  const pct = Math.max(0, Math.min(1, fraction));
+  fill.style.width = (pct * 100).toFixed(1) + '%';
+  if (pct >= 1) fill.className = 'bad'; else if (pct >= .7) fill.className = 'warn';
+  bar.append(fill); bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', label + ': ' + detail);
+  bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-valuenow', Math.round(pct * 100));
+  box.append(top, bar); return box;
+}
+function usageBars(item) {
+  const wrap = el('div'), grid = el('div', 'usage');
+  for (const u of (item.usage && item.usage.items) || []) {
+    grid.append(u.limit === null ? usageBar(u.label, 'Unlimited on 1.3.3 · limits start with 1.3.4', 0)
+      : usageBar(u.label, u.used + ' of ' + u.limit + ' used · ' + u.left + ' left', u.limit ? u.used / u.limit : 1));
+  }
+  const usage = item.usage || {};
+  if (usage.shared_computer) {
+    wrap.append(el('div', 'meta', `Shared allowance of computer ${usage.shared_computer} (${usage.accounts} of ${usage.max_accounts} places): these are the totals of all its Free accounts, not of this installation alone.`), grid);
+    return wrap;
+  }
+  const own = item.plan_id === 'free' ? 'Counted by this installation only. ' : '';
+  wrap.append(grid, el('div', 'meta', own + (usage.reported_at ? 'Usage as of ' + when(usage.reported_at) : 'Usage not reported yet (it arrives with AVARA 1.2.5 or newer).')));
+  return wrap;
+}
+function renderInstall(item) {
+  const card = el('article', 'item'), info = el('div');
+  info.append(el('h2', '', '#' + item.id + ' · ' + (item.customer_name || 'No account')), AvaraPlans.summary(item),
+    el('div', 'meta', (item.installation_id || 'old app (not yet updated)') + (item.platform ? ' · ' + item.platform : '') + (item.first_seen ? ' · first signed in ' + when(item.first_seen) : '') + (item.last_seen ? ' · last seen ' + when(item.last_seen) : '')),
+    el('div', 'meta', item.origin + (item.customer_name ? ' · ' + item.customer_name + ' · ' + item.customer_email : '')),
+    usageBars(item));
+  const actions = el('div', 'actions');
+  if (item.customer_email && item.installation_id) actions.append(button('Email', 'secondary', () => openEmail({installation_id: item.installation_id}, item.customer_name, item.customer_email, 'About your AVARA plan')));
+  else actions.append(button('Email', 'secondary', () => openEmail(null, item.customer_name, item.customer_email, 'About your AVARA plan')));
+  actions.append(AvaraPlans.controls(item, plans, api, message => { notice(message); loadInstalls(); }));
+  if (item.state === 'cancelled') actions.append(button('Archive', 'secondary', () => archiveOwnerRecord('entitlement', item.id, loadInstalls)));
+  card.append(info, actions); return card;
+}
+$('install-refresh').onclick = loadInstalls;
+$('install-search').onkeydown = event => { if (event.key === 'Enter') loadInstalls(); };
+
+// ---------------------------------------------------------------- legacy website orders
+async function loadLegacy() {
+  try {
+    const result = await api('/api/admin/orders?include_deleted=' + $('show-deleted').checked);
+    const list = $('legacy-list'); list.textContent = '';
+    if (!result.orders.length) list.append(el('p', 'meta', 'No website orders.'));
+    for (const order of result.orders) list.append(renderLegacy(order));
+  } catch (error) { notice(error.message); }
+}
+function renderLegacy(order) {
+  const card = el('article', 'item'), info = el('div');
+  const title = el('h2', '', 'Order #' + order.id + ' · ' + order.plan); title.append(pill(order.owner_archive_id ? 'archived' : order.deleted_at ? 'legacy archived' : order.status));
+  info.append(title, el('div', 'meta', order.name + ' · ' + order.email), el('div', 'meta', (order.platform === 'mac' ? 'Mac' : 'Windows') + ' · add-on: ' + order.addon + ' · customer email: ' + order.delivery_email_status));
+  if (order.activation_expires) info.append(el('div', 'meta', 'Installation: ' + (order.activation_plan || '').toUpperCase() + ' · ' + (order.activation_state || 'active') + ' until ' + when(order.activation_expires) + ' (manage under Installations)'));
+  const actions = el('div', 'actions');
+  if (!order.deleted_at && order.status === 'approved' && !order.activation_expires) {
+    const input = el('input'); input.placeholder = 'Old app code (BASIC-…)'; input.maxLength = 80; input.style.minWidth = '240px';
+    const activate = async replace => {
+      try { notice((await api('/api/admin/order/' + order.id + '/activate', 'POST', {code: input.value, replace_existing: replace})).message); loadLegacy(); }
+      catch (error) { if (!replace && error.detail?.code === 'installation_already_linked' && confirm(error.message)) return activate(true); notice(error.message); }
     };
-    action.append(form);
+    actions.append(input, button('Activate old app', '', () => activate(false)));
+  } else if (!order.deleted_at && order.status === 'pending') {
+    actions.append(button('Approve and email customer', '', async () => { if (!confirm('Approve order #' + order.id + ' and email the customer?')) return; notice((await api('/api/admin/order/' + order.id + '/approve', 'POST', {})).message); loadLegacy(); }));
   }
-  else{
-    const button=document.createElement('button');button.className='btn';button.type='button';button.textContent='Approve and email customer';button.disabled=!order.bundle_ready;
-    button.onclick=()=>approve(order.id,button);action.append(button);
-    if(!order.bundle_ready){const missing=document.createElement('div');missing.className='missing';missing.textContent='Plan ZIP is missing';action.append(missing);}
+  if (order.owner_archive_id) actions.append(button('Restore archive entry', 'secondary', async () => {
+    notice((await api('/api/owner/archives/' + encodeURIComponent(order.owner_archive_id) + '/restore', 'POST', {})).message); loadLegacy();
+  }));
+  else if (order.deleted_at) actions.append(button('Restore legacy archived order', 'secondary', async () => {
+    notice((await api('/api/admin/order/' + order.id + '/restore', 'POST')).message); loadLegacy();
+  }));
+  else if (order.status !== 'pending') actions.append(button('Archive', 'secondary', () => archiveOwnerRecord('website_order', order.id, loadLegacy)));
+  card.append(info, actions); return card;
+}
+$('legacy-refresh').onclick = loadLegacy;
+$('show-deleted').onchange = loadLegacy;
+$('sync-releases').onclick = async () => { notice('Checking installer parts and syncing releases…'); try { notice((await api('/api/admin/releases/publish-catalog', 'POST')).message); } catch (error) { notice(error.message); } };
+
+// ---------------------------------------------------------------- reviews & audit
+async function loadReviews() {
+  try {
+    const result = await api('/api/admin/reviews');
+    const list = $('review-list'); list.textContent = '';
+    if (!result.reviews.length) list.append(el('p', 'meta', 'No submitted reviews yet.'));
+    for (const review of result.reviews) {
+      const card = el('article', 'item'), info = el('div'), body = el('p', '', review.body);
+      body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0';
+      const title = el('h2', '', review.name); title.append(pill(review.status));
+      info.append(title, body);
+      const actions = el('div', 'actions');
+      for (const [label, status] of [['Approve', 'approved'], ['Hide', 'rejected']]) actions.append(button(label, 'secondary', async () => { await api('/api/admin/review/' + review.id, 'POST', {status}); notice('Review ' + status + '.'); loadReviews(); }));
+      card.append(info, actions); list.append(card);
+    }
+  } catch (error) { notice(error.message); }
+}
+async function loadAi() {
+  try {
+    const result = await api('/api/owner/ai');
+    $('ai-state').textContent = 'AVARA AI is ' + (result.enabled ? 'ON' : 'OFF (set AVARA_AI_ENABLED=1 on Render)')
+      + (result.beta_only ? ' (beta list only)' : ' (everyone with a plan)')
+      + ' · Groq key ' + (result.keys.groq ? 'set' : 'MISSING') + ' · Gemini backup ' + (result.keys.gemini ? 'ON' : 'off' + (result.gemini_saved ? ' (a key is saved; it needs AVARA_AI_GEMINI=1)' : ''))
+      + (result.ready ? '' : ' · database tables not added yet')
+      + ' · this week: ' + result.messages + ' messages, ' + result.calls + ' model calls · limits: free week '
+      + result.limits.free_week + ', Plus ' + result.limits.basic + ', Pro ' + result.limits.pro;
+    const computers = $('ai-computers'); computers.textContent = '';
+    for (const row of result.computers) {
+      const tr = document.createElement('tr');
+      tr.append(el('td', '', row.label), el('td', '', row.id));
+      const td = el('td', ''); td.append(button('Remove', 'secondary', () => setAiComputer(row.id, '', false))); tr.append(td);
+      computers.append(tr);
+    }
+    const body = $('ai-body'); body.textContent = '';
+    for (const row of result.accounts) {
+      const tr = document.createElement('tr');
+      for (const value of [row.name, row.email, row.messages, row.calls, new Date(row.last * 1000).toLocaleString()]) {
+        const td = document.createElement('td'); td.textContent = value; tr.append(td);
+      }
+      body.append(tr);
+    }
+  } catch (error) { notice(error.message); }
+}
+async function setAiComputer(installation_id, label, add) {
+  const result = await api('/api/owner/ai/computer', 'POST', {installation_id, label, add});
+  await loadAi();
+  notice(result.message);
+}
+$('ai-computer-add').onclick = async () => {
+  try { await setAiComputer($('ai-computer-id').value.trim(), $('ai-computer-label').value.trim(), true); $('ai-computer-id').value = ''; }
+  catch (error) { notice(error.message); }
+};
+$('ai-refresh').onclick = loadAi;
+
+async function loadCalls() {
+  try {
+    const r = await api('/api/owner/calls');
+    const set = ok => ok ? 'set' : 'MISSING';
+    $('calls-state').textContent = 'Calls are ' + (r.enabled ? 'ON' : 'OFF') + ' · switch ' + (r.switch ? 'on' : 'off (AVARA_CALLS_ENABLED=1)')
+      + ' · calls Groq key ' + set(r.groq) + ' · Gemini backup ' + (r.gemini ? 'ON' : 'off' + (r.gemini_saved ? ' (a key is saved; it needs AVARA_CALLS_GEMINI=1)' : '')) + ' · push keys ' + set(r.push)
+      + ' · Android app ' + (r.android ? 'on' : 'off (AVARA_FCM_SERVICE_ACCOUNT)') + ' · scheduler secret ' + set(r.scheduler) + (r.ready ? '' : ' · database tables not added yet')
+      + ' · ' + r.phones + ' phones connected, ' + r.waiting + ' calls waiting · a month: free week ' + r.limits.free_week
+      + ', Plus ' + r.limits.basic + ', Pro ' + r.limits.pro;
+    const body = $('calls-body'); body.textContent = '';
+    for (const d of r.days) {
+      const tr = el('tr');
+      for (const value of [d.day, d.calls, d.answered, d.missed, d.failed, d.minutes]) tr.append(el('td', '', String(value)));
+      body.append(tr);
+    }
+  } catch (error) { notice(error.message); }
+}
+$('calls-refresh').onclick = loadCalls;
+
+async function loadAudit() {
+  try {
+    const result = await api('/api/owner/audit?limit=300');
+    const body = $('audit-body'); body.textContent = '';
+    for (const entry of result.entries) {
+      const row = el('tr');
+      row.append(el('td', '', when(entry.at)), el('td', '', entry.actor), el('td', '', entry.action), el('td', '', entry.target || ''), el('td', 'detail', entry.detail ? JSON.stringify(entry.detail) : ''));
+      body.append(row);
+    }
+  } catch (error) { notice(error.message); }
+}
+$('audit-refresh').onclick = loadAudit;
+
+// ---------------------------------------------------------------- website number lock
+async function loadLock(reset = false) {
+  try {
+    const lock = await api(reset ? '/api/owner/reward-lock/reset' : '/api/owner/reward-lock', reset ? 'POST' : 'GET');
+    if (reset) notice(`Lock reset: a new code is set and ${lock.cleared} past winner${lock.cleared === 1 ? '' : 's'} cleared.`);
+    $('lock-code').textContent = lock.code;
+    $('lock-hints').replaceChildren(...lock.hints.map(hint => el('li', '', hint)));
+    $('lock-opened').textContent = `Opened ${lock.opened} time${lock.opened === 1 ? '' : 's'} so far.`;
+  } catch (error) { notice(error.message); }
+}
+$('lock-refresh').onclick = () => loadLock();
+$('lock-reset').onclick = () => { if (confirm('Reset the number lock? Every past winner and their reward code is deleted, and a new code is set.')) loadLock(true); };
+
+// ---------------------------------------------------------------- customer emails
+let emailTarget = null;
+// target {installation_id} sends to the account linked to that computer; otherwise the typed address is used.
+function openEmail(target, name, email, subject) {
+  emailTarget = target;
+  $('email-address').value = email || '';
+  $('email-address').readOnly = Boolean(target);
+  $('email-name').value = name || '';
+  $('email-name').closest('label').hidden = Boolean(target);
+  $('email-subject').value = subject || '';
+  $('email-message').value = '';
+  $('email-dialog').showModal();
+  (email ? $('email-message') : $('email-address')).focus();
+}
+// "Put on hold" / "Cancel order": the owner's email templates, previewed exactly as the customer will get them.
+let decision = null, ownerSign = 'Ashwath';
+const SIGN = 'AVARA · Your desktop. Your AI.';
+const clause = text => String(text || '').trim().replace(/\.+$/, '');
+function decisionPreview() {
+  if (!decision) return '';
+  const {mode, order} = decision, name = order.customer_name || 'there', code = order.code_hint;
+  const reason = clause($('decide-reason').value), need = clause($('decide-need').value);
+  if (mode === 'hold') return 'Subject: Your AVARA order ' + code + ' is on hold\n\nHi ' + name + ',\n\n' +
+    "Thanks for your order! I've put it on hold for now because " + (reason || '[reason]') + '.\n\n' +
+    "Nothing is lost. Once this is sorted, I'll approve it and AVARA will unlock straight away.\n\n" +
+    (need ? 'What I need from you: ' + need + '.\n\n' : '') +
+    'Please note: your code expires 48 hours after it was created. If it runs out, just choose your plan again in AVARA to get a new code.\n\n' +
+    'Thanks for your patience,\n' + decision.sign + '\n' + SIGN;
+  const amount = $('decide-refund-amount').value.trim(), to = clause($('decide-refund-to').value), by = clause($('decide-refund-by').value);
+  return 'Subject: Your AVARA order ' + code + ' has been cancelled\n\nHi ' + name + ',\n\n' +
+    'Your AVARA order ' + code + ' for the ' + order.plan_name + ' plan has been cancelled' + (reason ? ' because ' + reason : '') + '.\n\n' +
+    (amount ? 'Your payment of ' + amount + ' will be refunded' + (to ? ' to ' + to : '') + (by ? ' by ' + by : '') + '.\n\n' : '') +
+    "If you'd like to order again, just open AVARA and choose your plan to get a new code.\n\n" +
+    "If you think this was a mistake, reply to this email and I'll help.\n\nThanks,\n" + decision.sign + '\n' + SIGN;
+}
+function openDecision(mode, order) {
+  decision = {mode, order, sign: ownerSign};
+  $('decide-form').reset();
+  $('decide-title').textContent = (mode === 'hold' ? 'Put order #' : 'Cancel order #') + order.id + ' · ' + order.plan_name + ' · ' + inr(order.price_inr);
+  $('decide-help').textContent = mode === 'hold'
+    ? 'The order stays waiting, so you can still approve it later. ' + (order.customer_email ? 'This email goes to ' + order.customer_email + '.' : 'No customer email is linked, so no email is sent.')
+    : 'Cancelling is final for this code; the customer can order again for a new one. ' + (order.customer_email ? 'This email goes to ' + order.customer_email + '.' : 'No customer email is linked, so no email is sent.');
+  $('decide-reason').required = mode === 'hold';
+  $('decide-reason').placeholder = mode === 'hold' ? "I'm still checking your payment" : "payment wasn't received (optional)";
+  for (const label of document.querySelectorAll('#decide-form [data-for]')) label.hidden = label.dataset.for !== mode;
+  $('decide-send').textContent = mode === 'hold' ? 'Put on hold and email' : 'Cancel order and email';
+  $('decide-send').className = 'btn' + (mode === 'cancel' ? ' danger' : '');
+  $('decide-preview').value = decisionPreview();
+  $('decide-dialog').showModal(); $('decide-reason').focus();
+}
+$('decide-form').oninput = () => { $('decide-preview').value = decisionPreview(); };
+$('decide-close').onclick = () => $('decide-dialog').close();
+$('decide-form').onsubmit = async event => {
+  event.preventDefault();
+  const {mode, order} = decision;
+  const body = mode === 'hold' ? {reason: $('decide-reason').value.trim(), need: $('decide-need').value.trim()}
+    : {reason: $('decide-reason').value.trim(), refund_amount: $('decide-refund-amount').value.trim(),
+       refund_to: $('decide-refund-to').value.trim(), refund_by: $('decide-refund-by').value.trim()};
+  $('decide-send').disabled = true;
+  try {
+    const result = await api('/api/owner/license-orders/' + order.id + '/' + (mode === 'hold' ? 'hold' : 'reject'), 'POST', body);
+    $('decide-dialog').close(); notice(result.message); loadCodes(true);
+  } catch (error) { notice(error.message); } finally { $('decide-send').disabled = false; }
+};
+$('email-new').onclick = () => openEmail(null, '', '', 'A message from AVARA');
+$('email-cancel').onclick = () => $('email-dialog').close();
+$('email-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  $('email-send').disabled = true;
+  try {
+    const target = emailTarget ? {...emailTarget, email: $('email-address').value} : {email: $('email-address').value.trim(), name: $('email-name').value.trim() || null};
+    const result = await api('/api/owner/email', 'POST', {...target, subject: $('email-subject').value, message: $('email-message').value});
+    $('email-dialog').close();
+    notice(result.message);
+    if (activeTab === 'emails') loadEmails();
+  } catch (error) { notice(error.message); $('email-dialog').close(); }
+  finally { $('email-send').disabled = false; }
+});
+let emailBin = false;
+const people = n => n + (n === 1 ? ' person' : ' people');
+// Owner › Emails: three inner tabs (Switches · Send update · Email log). All sending rules live on the server.
+const EMAIL_WHEN = {
+  update_released: 'When a new AVARA version is published',
+  setup_guide: 'Right after someone starts a download',
+  setup_followup: 'A day after the setup guide, if no PC is linked yet',
+  trial_welcome: 'When a free week starts',
+  trial_reminder: 'About a day before a free week ends',
+  order_received: 'When a customer places an order, with their order code',
+  approved: 'When you approve an order',
+  on_hold: 'When you put an order on hold',
+  rejected: 'When you cancel an order',
+  paused: 'When you pause a plan',
+  resumed: 'When you resume a paused plan',
+  cancelled: 'When you cancel a plan',
+  plan_changed: 'When you change someone’s plan',
+  extended: 'When you extend a plan',
+  owner_new_order: 'To the owners, for every new order',
+  crash_report: 'To the owners, when a customer sends a crash report',
+  legacy_order: 'Only from the old order form, no longer linked on the site',
+};
+const EMAIL_GROUPS = {
+  'Updates': 'Telling customers a new version is out.',
+  'Setup': 'Helping people install AVARA.',
+  'Free week': 'The 7-day free trial.',
+  'Orders and plans': 'Sent when an order or a plan changes.',
+  'To the owners': 'Alerts for you, not for customers.',
+  'Old website checkout': 'The retired order form.',
+};
+const HELD_TIP = 'AVARA_UPDATE_EMAILS=off on Render holds this email off, whatever this switch says. Remove that setting on Render to let the switch decide.';
+const BATCH_KINDS = ['update_released', 'trial_reminder', 'setup_followup'];  // the ones AVARA_UPDATE_EMAILS=off holds
+let masterOff = false;
+const kindLabels = {};
+const kindLabel = kind => kindLabels[kind] || kind.replace(/_/g, ' ');
+let emailTab = localStorage.getItem('owner-emails-tab') || 'switches';
+if (!['switches', 'send', 'log'].includes(emailTab)) emailTab = 'switches';
+
+function confirmBox({title, text, reach, ok}) {
+  const box = $('confirm-dialog');
+  $('confirm-title').textContent = title; $('confirm-text').textContent = text;
+  $('confirm-reach').textContent = reach || ''; $('confirm-reach').hidden = !reach;
+  $('confirm-ok').textContent = ok;
+  box.returnValue = '';
+  box.showModal(); $('confirm-cancel').focus();
+  return new Promise(resolve => box.addEventListener('close', () => resolve(box.returnValue === 'ok'), {once: true}));
+}
+
+function selectEmailTab(tab, focus) {
+  emailTab = tab; localStorage.setItem('owner-emails-tab', tab);
+  document.querySelectorAll('[data-etab]').forEach(b => {
+    const on = b.dataset.etab === tab;
+    b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
+    if (on && focus) b.focus();
+  });
+  document.querySelectorAll('[data-epanel]').forEach(p => p.hidden = p.dataset.epanel !== tab);
+  const load = {switches: loadSwitches, send: loadSend, log: loadLog}[tab];
+  load().catch(error => notice(error.message));
+}
+document.querySelectorAll('[data-etab]').forEach(b => {
+  b.onclick = () => selectEmailTab(b.dataset.etab);
+  b.onkeydown = event => {
+    const tabs = [...document.querySelectorAll('[data-etab]')], at = tabs.indexOf(b);
+    const next = {ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectEmailTab(tabs[(next + tabs.length) % tabs.length].dataset.etab, true);
+  };
+});
+function loadEmailsTab() { selectEmailTab(emailTab); if (emailTab !== 'switches') loadSwitches(true).catch(() => {}); }
+
+async function loadSwitches(quiet) {
+  const r = await api('/api/owner/email-switches');
+  $('email-config').textContent = r.configured ? 'Automatic emails, the update announcement, and a log of what went out.'
+    : 'Email sending is not set up on Render, so nothing is delivered. Add BREVO_API_KEY there to send.';
+  for (const s of r.switches) kindLabels[s.kind] = s.label;
+  $('etab-switches-count').textContent = r.switches.filter(s => s.sending).length + ' on';
+  masterOff = r.master_off;
+  if (quiet === true) return;
+  $('switch-master').hidden = !r.master_off;
+  $('switch-master').textContent = 'AVARA_UPDATE_EMAILS=off on Render holds the update email, free-week reminders and “stuck installing?” follow-ups off, whatever their switch says.';
+  const list = $('switch-list'); list.textContent = '';
+  const cards = {};
+  for (const s of r.switches) {
+    if (!cards[s.group]) {
+      const card = el('section', 'ecard'), head = el('header', 'ecard-head');
+      const id = 'eg-' + Object.keys(cards).length;
+      const title = el('h3', '', s.group === 'Old website checkout' ? 'Old checkout' : s.group); title.id = id;
+      head.append(title, el('p', 'meta', EMAIL_GROUPS[s.group] || ''));
+      card.setAttribute('aria-labelledby', id); card.append(head); list.append(card); cards[s.group] = card;
+    }
+    const row = el('div', 'erow'), text = el('div', 'erow-text');
+    const reach = s.kind === 'update_released' ? people(s.would_send) + ' per new version' : 'about ' + people(s.would_send) + ' a month';
+    text.append(el('div', 'erow-name', s.label), el('div', 'meta', (EMAIL_WHEN[s.kind] || '') + ' · ' + reach));
+    const state = s.sending ? ['on', 'On'] : s.held_by_master ? ['held', 'Held off by Render'] : ['off', 'Off'];
+    const pill = el('span', 'st ' + state[0], state[1]);
+    if (state[0] === 'held') { pill.dataset.tip = HELD_TIP; pill.tabIndex = 0; pill.setAttribute('aria-label', 'Held off by Render. ' + HELD_TIP); }
+    const sw = el('button', 'sw'); sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', String(s.on));
+    sw.setAttribute('aria-label', s.label + (s.on ? ': on' : ': off'));
+    sw.onclick = () => flipSwitch(s);
+    row.append(text, pill, sw); cards[s.group].append(row);
   }
-  card.append(action);return card;
 }
-function controlButton(label,action,id,style){
-  const button=document.createElement('button');button.className='btn '+style;button.type='button';button.textContent=label;
-  button.onclick=()=>subscriptionChange(id,action,button);return button;
+async function flipSwitch(s) {
+  const on = !s.on, update = s.kind === 'update_released';
+  const ok = await confirmBox({
+    title: (on ? 'Turn on ' : 'Turn off ') + '“' + s.label + '”?',
+    text: on ? 'Nothing old is sent: it starts with new events from now on' + (update ? ', from the version after the one out now.' : '.')
+      + (masterOff && BATCH_KINDS.includes(s.kind) ? ' Render’s AVARA_UPDATE_EMAILS=off still holds it off until that setting is removed.' : '')
+      : 'No more of these emails go out until you turn it back on.',
+    reach: on ? 'Would reach about ' + people(s.would_send) + (update ? ' per new version' : ' a month') : '',
+    ok: on ? 'Turn on' : 'Turn off'});
+  if (!ok) return;
+  try { notice((await api('/api/owner/email-switches', 'POST', {kind: s.kind, on})).message); } catch (error) { notice(error.message); }
+  loadSwitches().catch(error => notice(error.message));
 }
-async function subscriptionChange(id,action,button,plan){
-  if(action==='cancel'&&!confirm('Cancel this AVARA installation? You can restore it later with Continue.'))return;
-  button.disabled=true;notice.textContent='Updating installation…';
-  try{const result=await ownerApi('/api/admin/order/'+id+'/subscription','POST',{action,plan:plan||null});await loadOrders();notice.textContent=result.message;}
-  catch(error){notice.textContent=error.message;button.disabled=false;}
+
+let updatePreview = null;
+async function loadSend() {
+  const p = updatePreview = await api('/api/owner/update-emails/preview');
+  const pick = $('send-version'); pick.textContent = '';
+  const option = el('option', '', p.version ? 'AVARA ' + p.version + ' — the current release' : 'No release'); option.value = p.version; pick.append(option);
+  $('send-subject').textContent = p.subject || '—';
+  $('send-body').textContent = p.body || '';
+  $('send-count').textContent = String(p.would_send);
+  const already = !p.would_send && p.emailed > 0;
+  $('send-state').className = 'st ' + (already ? 'on' : p.emailed ? 'held' : 'off');
+  $('send-state').textContent = already ? 'Already sent for this version' : p.emailed ? people(p.emailed) + ' already emailed' : 'Not sent yet';
+  $('send-open').textContent = p.would_send ? 'Send to ' + people(p.would_send) + '…' : already ? 'Already sent' : 'Nobody to send to';
+  $('send-open').disabled = !p.would_send;
+  $('send-master').hidden = !p.master_off;
 }
-async function loadOrders(){
-  loadButton.disabled=true;notice.textContent='Loading orders…';orders.textContent='';
-  try{const result=await ownerApi('/api/admin/orders');result.orders.forEach(order=>orders.append(renderOrder(order)));if(!result.orders.length)orders.textContent='No orders yet.';notice.textContent='';}
-  catch(error){notice.textContent=error.message;}
-  finally{loadButton.disabled=false;}
+$('send-open').onclick = async () => {
+  const p = updatePreview; if (!p || !p.would_send) return;
+  const ok = await confirmBox({title: 'Send the update email?',
+    text: '“' + p.subject + '” goes out now. Each customer gets it once for AVARA ' + p.version + '.',
+    reach: 'Goes to ' + people(p.would_send), ok: 'Send to ' + people(p.would_send)});
+  if (!ok) return;
+  $('send-open').disabled = true;
+  try {
+    await api('/api/owner/update-emails/send', 'POST', {version: p.version, preview: p.confirm});
+    notice('Sending the update email to ' + people(p.would_send) + '. The Email log shows it as it goes.');
+  } catch (error) { notice(error.message); }
+  setTimeout(() => loadSend().catch(() => {}), 2500);
+};
+
+const LOG_PAGE = 25;
+let logDays = 30, logRows = [], logShown = LOG_PAGE;
+async function loadLog() {
+  document.querySelectorAll('[data-days]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.days) === logDays)));
+  logRows = (await api('/api/owner/email-log?days=' + logDays)).log;
+  logShown = LOG_PAGE; renderLog();
 }
-async function approve(id,button){
-  if(!confirm('Approve order #'+id+' and email the customer?'))return;
-  button.disabled=true;notice.textContent='Approving order and preparing the customer email…';
-  try{const result=await ownerApi('/api/admin/order/'+id+'/approve','POST');notice.textContent=result.message;await loadOrders();}
-  catch(error){notice.textContent=error.message;button.disabled=false;}
+function renderLog() {
+  const query = $('log-search').value.trim().toLowerCase();
+  const rows = logRows.filter(g => !query || g.subject.toLowerCase().includes(query) || kindLabel(g.kind).toLowerCase().includes(query) || (g.to || []).some(t => t.email.toLowerCase().includes(query)));
+  const body = $('email-summary'); body.textContent = '';
+  let day = '';
+  for (const g of rows.slice(0, logShown)) {
+    const row = el('tr', g.day !== day ? 'day-start' : '');
+    const date = new Date(g.day + 'T00:00:00').toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short'});
+    const name = el('td', 'ename'); name.title = g.subject;
+    name.append(el('span', 'ename-s', g.subject), el('span', 'meta ename-k', kindLabel(g.kind)));
+    for (const t of g.to || []) {
+      const who = el('div', 'meta', 'To ' + t.email + (t.sent ? '' : ' (not sent)')); who.style.cssText = 'margin-top:6px;white-space:normal;overflow-wrap:anywhere';
+      name.append(who);
+      if (t.body) {
+        const d = el('details'), text = el('div', '', t.body);
+        text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;font-weight:400';
+        d.append(el('summary', 'meta', 'Read message'), text); name.append(d);
+      } else name.append(el('div', 'meta', 'Message text was not saved for this one.'));
+    }
+    row.append(el('td', 'eday', g.day !== day ? date : ''), name, el('td', 'num' + (g.sent ? '' : ' zero'), String(g.sent)), el('td', 'num' + (g.not_sent ? ' warn' : ' zero'), String(g.not_sent)));
+    day = g.day; body.append(row);
+  }
+  if (!rows.length) {
+    const row = el('tr'), cell = el('td', 'empty', query ? 'No emails match “' + $('log-search').value.trim() + '” in this period.' : 'No emails sent in this period.');
+    cell.colSpan = 4; row.append(cell); body.append(row);
+  }
+  $('log-more').hidden = rows.length <= logShown;
+  $('log-count').textContent = rows.length ? 'Showing ' + Math.min(logShown, rows.length) + ' of ' + rows.length : '';
 }
-loadButton.onclick=loadOrders;keyInput.onkeydown=event=>{if(event.key==='Enter')loadOrders();};
+document.querySelectorAll('[data-days]').forEach(b => b.onclick = () => { logDays = Number(b.dataset.days); loadLog().catch(error => notice(error.message)); });
+$('log-search').oninput = () => { logShown = LOG_PAGE; renderLog(); };
+$('log-more').onclick = () => { logShown += LOG_PAGE; renderLog(); };
+$('every-emails').addEventListener('toggle', () => { if ($('every-emails').open) loadEmails(); });
+async function loadEmails() {
+  try {
+    const result = await api('/api/owner/emails?bin=' + emailBin);
+    $('every-config').textContent = emailBin ? 'Bin: emails you removed. Restore them, or empty the bin to delete failed ones for good.'
+      : result.configured ? 'Customer emails are sent automatically for orders, approvals and plan changes.'
+      : 'Email sending is not set up yet: add RESEND_API_KEY (and a verified sender in AVARA_STORE_EMAIL_FROM) on Render. Emails below were not delivered.';
+    $('emails-view').textContent = emailBin ? 'Back to emails' : 'Show bin' + (result.in_bin ? ' (' + result.in_bin + ')' : '');
+    for (const id of ['emails-move', 'emails-failed']) $(id).hidden = emailBin;
+    for (const id of ['emails-restore', 'emails-empty']) $(id).hidden = !emailBin;
+    $('email-all').checked = false;
+    const body = $('email-body'); body.textContent = '';
+    for (const entry of result.emails) {
+      const row = el('tr'), status = el('td'), pick = el('td'), box = el('input');
+      box.type = 'checkbox'; box.className = 'email-pick'; box.value = entry.id; box.style.cssText = 'width:auto;min-height:0';
+      box.setAttribute('aria-label', 'Select email to ' + entry.to); pick.append(box);
+      status.append(pill(entry.status));
+      if (entry.error) status.append(el('div', 'meta', entry.error));
+      row.append(pick, el('td', '', when(entry.at)), el('td', '', entry.to), el('td', '', entry.kind.replace('_', ' ')), el('td', '', entry.subject), status);
+      body.append(row);
+    }
+    if (!result.emails.length) { const row = el('tr'), cell = el('td', 'meta', emailBin ? 'The bin is empty.' : 'No emails yet.'); cell.colSpan = 6; row.append(cell); body.append(row); }
+  } catch (error) { notice(error.message); }
+}
+const pickedEmails = () => [...document.querySelectorAll('.email-pick:checked')].map(box => Number(box.value));
+async function emailAction(path, body) { notice((await api(path, 'POST', body)).message); loadEmails(); }
+$('email-all').onchange = () => document.querySelectorAll('.email-pick').forEach(box => { box.checked = $('email-all').checked; });
+$('emails-view').onclick = () => { emailBin = !emailBin; loadEmails(); };
+$('emails-move').onclick = () => { const ids = pickedEmails(); if (!ids.length) return notice('Tick the emails to move first.'); emailAction('/api/owner/emails/bin', {ids}); };
+$('emails-failed').onclick = () => { if (confirm('Move every failed or unsent email to the bin?')) emailAction('/api/owner/emails/bin', {failed: true}); };
+$('emails-restore').onclick = () => { const ids = pickedEmails(); if (!ids.length) return notice('Tick the emails to restore first.'); emailAction('/api/owner/emails/restore', {ids}); };
+$('emails-empty').onclick = () => { if (confirm('Empty the bin? Failed and unsent emails are deleted for good. Sent ones stay hidden here, so no customer gets the same email twice.')) emailAction('/api/owner/emails/bin/empty'); };
+$('emails-refresh').onclick = () => { loadLog().catch(error => notice(error.message)); if ($('every-emails').open) loadEmails(); };
+
+api('/api/owner/session').then(showDashboard).catch(showLogin);
 </script></body></html>

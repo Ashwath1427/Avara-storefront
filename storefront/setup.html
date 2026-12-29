@@ -1,11 +1,71 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AVARA Setup Guide</title><style>body{max-width:860px;margin:40px auto;padding:22px;background:#080d16;color:#eaf3ff;font:16px/1.75 Segoe UI,Arial}h1,h2{color:#54eaff}a{color:#54eaff}.note{padding:16px;border:1px solid #2b6075;border-radius:12px;background:#0c1825}code{color:#8df1ff}</style></head><body>
-<a href="/">← Back to AVARA</a><h1>AVARA Setup Guide</h1><p>This guide explains what you need before running your approved AVARA download.</p>
-<div class="note"><strong>AI requirement:</strong> AVARA needs either <a href="https://ollama.com/" target="_blank" rel="noopener">Ollama</a> running locally or compatible AI-provider API keys. AVARA can open without every provider, but features that depend on an unconfigured AI service will not work.</div>
-<h2>1. Download your approved plan</h2><p>Sign in on the AVARA website using the same account used for your cash order. In <strong>Your orders</strong>, choose <strong>Download AVARA</strong>. The download is available only after approval.</p>
-<h2>2. Choose local AI or provider APIs</h2><p>For private local use, install Ollama and download the model recommended in the release notes included with your ZIP. Alternatively, configure API keys for the AI providers you choose to use. Provider charges are separate from the AVARA plan.</p>
-<h2>3. Keep credentials private</h2><p>Enter API keys only in AVARA's local settings or approved environment configuration. Never email keys, paste them into the storefront, or place them in screenshots. Google and other integrations require their own authorization.</p>
-<h2>4. Install and start</h2><p>Extract the ZIP into a folder you control. Read the included release README, then use the installer or launcher included in that release. Allow Windows permissions only when you recognize the AVARA release you downloaded.</p>
-<h2>5. Verify the basics</h2><p>Confirm AVARA starts, the selected AI connection reports online, and a simple chat works. Then configure optional phone remote, Google integrations, voice, or other plan features.</p>
-<h2>Troubleshooting</h2><p>If a download is missing after approval, refresh the order status and sign in again. If an AI feature is offline, confirm Ollama is running or that the relevant API key is valid. Contact AVARA support with your order number—never with your password or API keys.</p>
-<p><a href="/AVARA_SETUP_GUIDE.md">Download this guide as a file</a></p></body></html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="How to install and set up AVARA, the personal desktop AI assistant, on Windows or an Apple Silicon Mac: choose a plan, add your AI, connect Google and fix common problems."><link rel="canonical" href="https://avara-storefront.onrender.com/setup.html"><title>AVARA Setup Guide | Install AVARA on Windows and Mac</title><style>
+    :root { color-scheme:dark; font:16px/1.7 "Segoe UI",system-ui,sans-serif }
+    body { margin:0; background:#0a0e0a; color:#f7f8f4 }
+    main { max-width:52rem; margin:auto; padding:clamp(1.25rem,5vw,4rem) }
+    h1,h2 { line-height:1.1; letter-spacing:-.035em }
+    h1 { font-size:clamp(2.35rem,6vw,4rem); margin:.8em 0 .45em }
+    h2 { margin:1.8em 0 .5em; color:#e1edca }
+    p { color:#c6cbbb }
+    strong { color:#f7f8f4 }
+    a { color:#dbeabe; text-underline-offset:.22em }
+    :focus-visible { outline:2px solid #dbeabe; outline-offset:4px }
+    .note { padding:1rem; border-radius:.75rem; border:1px solid #445344; background:#172017; color:#d9dfcc }
+  </style><link rel="stylesheet" href="/site3d/theme.css?v=1"></head><body><main><a href="/">Back to AVARA</a><h1>AVARA setup guide</h1>
+<h2>Download and install</h2>
+<ul>
+<li>Download AVARA from the <a href="/download-page.html">download page</a>. There is one installer per system and it is the same for every plan. Sign in, or create a free account, to start the download. To check your file, run <code>Get-FileHash &lt;file&gt;</code> in PowerShell (Windows) or <code>shasum -a 256 &lt;file&gt;</code> in Terminal (Apple Silicon Mac) and compare.</li>
+<li><strong>Windows:</strong> run <code>AVARA-…-windows-setup.exe</code> and follow the installer. It installs for your Windows user only.</li>
+<li><strong>Mac:</strong> the current release is for Apple Silicon and macOS 14 or later (Apple menu → About This Mac). Open the DMG, drag AVARA to Applications, eject the disk image, and open the installed app. The Apple Silicon release is 1.3.3 and has its own feature set; do not assume Windows 1.3.5 capabilities. The Mac download is paused for a security check. AVARA already installed on a Mac keeps working.</li>
+<li>When AVARA opens it shows <strong>Choose your plan</strong>. Start with AVARA Free or the 7-day Pro trial (no code needed), or pick Plus, Pro, 6-Month Plus or 6-Month Pro. For a paid plan, AVARA shows a one-time code such as <code>AVR-7F3K-92QD</code>.</li>
+<li><strong>Made your account inside AVARA for Windows? Confirm your email on the website.</strong> We email you a 6-digit code, but the app does not show a box for it yet. Open <a href="/account.html">Account</a> on the AVARA website, sign in with the same email and password, enter the code and choose Confirm email. The code works for 15 minutes; after that, choose Send a new code. Then return to AVARA and choose your plan again.</li>
+<li><strong>Phone calls and Phone Remote are paused for now.</strong> The plan cards in AVARA still list phone calls and remote minutes, but you cannot use them at the moment.</li>
+<li>Email that code to the AVARA owner at {{CONTACT_LINK}} and pay by cash or UPI. Keep AVARA open and online; it unlocks by itself once the owner approves and shows your plan and expiry date.</li>
+<li>The code works once, only on this computer, and expires after 48 hours if it is not approved. You can change the plan before approval; AVARA then shows a new code and the old one stops working.</li>
+</ul>
+<p><strong>Important: signing out and downgrading.</strong> We recommend staying on AVARA 1.3.5. Do not install an older version while sign-out is incomplete. If sign-out is interrupted or your computer is offline, keep 1.3.5 installed, reconnect to the internet, close any programs holding AVARA files, and restart AVARA to finish signing out. Confirm that your name and email are no longer displayed. An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading. Your data and subscription are not deleted by signing out.</p>
+<p>The packaged app includes Python and its application dependencies. You do not need to install Python or Node.js separately for the EXE/DMG release. Ollama is a separate optional installation if you choose local AI. A Windows installer cannot run on macOS, and a Mac DMG cannot run on Windows.</p>
+<h2>AI in AVARA</h2><p><strong>Windows AVARA 1.3.5 includes built-in AVARA AI.</strong> AVARA Free includes 15 messages a week without a provider key. The current Apple Silicon Mac release is 1.3.3 and has a separate feature set; its Free plan uses your own AI key. Check the plan and release notes for the version installed on your computer. If you prefer your own AI, add one of these:</p>
+<ul>
+<li><strong>Groq:</strong> create a key at <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq API Keys</a>.</li>
+<li><strong>Gemini:</strong> create a key at <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Google AI Studio</a>.</li>
+<li><strong>Local AI:</strong> install <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a>, download a compatible model from its <a href="https://ollama.com/library" target="_blank" rel="noopener">model library</a>, and keep Ollama running.</li>
+</ul>
+<p>Use the welcome setup or <strong>Settings → AI &amp; voice</strong> to choose your provider, save its key or model, and test a simple chat. You need only one AI option. Groq/Gemini require internet and have their own limits or charges. Local models need sufficient computer resources. Optional voice, image, video, Google, and other integrations have separate setup requirements.</p>
+<p>Enter API keys only in AVARA&#x27;s local setup/settings. Never send passwords, activation tokens, or API keys in public messages or screenshots.</p>
+<h2>Talk to AVARA (hands-free)</h2>
+<p><strong>Quick commands</strong> are done instantly:</p>
+<ul>
+<li>&ldquo;Open ChatGPT and make an image of an apple&rdquo; or &ldquo;ask ChatGPT &hellip;&rdquo;: your request is sent to ChatGPT. Sign in to ChatGPT in your browser once.</li>
+<li>&ldquo;Search Google for &hellip;&rdquo;, &ldquo;search YouTube for &hellip;&rdquo;, &ldquo;open my Downloads folder&rdquo;.</li>
+<li>&ldquo;Open Notepad and type &hellip;&rdquo;. Add &ldquo;and save it on my desktop&rdquo; to save it as a file.</li>
+</ul>
+<p><strong>Dictation:</strong></p>
+<ul>
+<li>Click into any box and say <strong>&ldquo;AVARA, type&rdquo;</strong>. Each phrase is typed as you pause.</li>
+<li>While dictating: &ldquo;new line&rdquo;, &ldquo;full stop&rdquo;, &ldquo;comma&rdquo;, &ldquo;question mark&rdquo;, &ldquo;delete that&rdquo;, &ldquo;select all&rdquo;, &ldquo;send it&rdquo;.</li>
+<li>Say <strong>&ldquo;stop typing&rdquo;</strong> to finish.</li>
+<li>AVARA never types into a password box, and pauses if you switch windows.</li>
+</ul>
+<p><strong>Longer tasks</strong> (&ldquo;open Gemini and make a video&hellip;&rdquo;) are done step by step on your screen. They take a few minutes, and stop with a clear reason if a login, paywall or pop-up blocks them. Some sites need their own paid plan, for example video in Gemini.</p>
+<p><strong>AVARA just does what you ask.</strong> It asks first only before <strong>spending money</strong>, or before a <strong>public or permanent step your command did not ask for</strong>.</p>
+<p>Say <strong>&ldquo;stop&rdquo;</strong> at any time to stop a task.</p>
+<h2>Approval and subscriptions</h2><p>AVARA Free has no subscription charge and has usage limits, shared by up to three Free accounts on one computer (from version 1.3.4). You can try Pro free for 7 days (once per account and computer). Monthly Plus is ₹150 and monthly Pro is ₹200. Six-month Plus is ₹1,000 and six-month Pro is ₹1,400. Plans last 30 or 180 days from approval. Renewing early adds the new term to your current expiry.</p>
+<p>AVARA checks your plan online and keeps a signed copy of the last answer, so it keeps working offline for a while (up to 7 days, never past your plan's expiry). Then it needs to re-check online. The owner can pause, continue, renew, cancel, change or extend a plan. To renew or change your plan, open AVARA's plan screen and choose a plan to get a new code.</p>
+<p id="update"><strong>Windows 1.3.5 is a security update.</strong> If you use AVARA 1.3.4 or earlier, it needs one manual update: the app does not offer it and may say “You're up to date”. Download it only from the official AVARA storefront at https://avara-storefront.onrender.com/. Sign in to your existing account and compare the size and SHA-256 shown on the download page with the downloaded file. If you just signed out in AVARA, let that finish first. Close AVARA, run the installer over your existing installation, then open AVARA again. Do not uninstall the old version first and do not create a second account: your account, plan and data stay. This installer does not have a Microsoft publisher signature. Windows may therefore show “Windows protected your PC” and “Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.” This notice means that Windows does not know the file. It is not a virus finding, and it is not proof that the file is safe. AVARA has its own release signature, which our website checks before it offers the download. That is not a Microsoft publisher signature, and Windows does not check it. Before you decide to open the installer, check that it came from the official AVARA storefront and that its size and SHA-256 match. If they do not match, if Windows names a virus or threat, or if you are not sure, do not run it and write to avara.customersupport@gmail.com. Never turn off Windows security. Do not take update files from messages, other websites or links. Older versions still trust a retired update key until you replace them, so do not go back to one. Do not remove AVARA's data folder or use third-party cleanup tools. Contact support if something is unclear.</p>
+<h2>Source ZIPs only</h2>
+<p>Older source ZIPs require 64-bit Python 3.11 or newer. Use the <a href="https://www.python.org/downloads/windows/" target="_blank" rel="noopener">Windows</a> or <a href="https://www.python.org/downloads/macos/" target="_blank" rel="noopener">macOS</a> Python download page. Use a Python version supported by the release dependencies; the newest version is not automatically compatible with every package. On Windows enable Add Python to PATH. Extract the entire ZIP and follow START_HERE.txt or the supplied START_AVARA_WINDOWS.bat / START_AVARA_MAC.command launcher. These steps do not apply to packaged EXE/DMG downloads.</p>
+<h2>Mac permissions and testing</h2>
+<p>Screen understanding, microphone, camera, and app control may need the corresponding macOS permissions. Review each request yourself. Windows-specific automation is not guaranteed on macOS.</p>
+<h2>Troubleshooting and uninstall</h2>
+<ul>
+<li>Download not available: sign in first. If you are signed in, the release may still be uploading or the download is busy; try again in a minute, or contact the owner.</li>
+<li>Mac compatibility: the current release requires Apple Silicon and macOS 14 or later.</li>
+<li>Plan check cannot connect: confirm internet access and wait a minute for the service to wake. If it persists, send the owner your code and a redacted log.</li>
+<li>AI offline: test your chosen provider, key, quota, or running Ollama model.</li>
+<li>Startup failure: read AVARA&#x27;s log under Local AppData/AVARA/logs on Windows or Library/Application Support/AVARA/logs on Mac. Share only a redacted error excerpt.</li>
+<li>“Windows protected your PC”: the installer does not have a Microsoft publisher signature. Download AVARA only from this website and compare its size and SHA-256 before you decide. Stop if the source is uncertain; do not disable system protection.</li>
+<li>Windows packaged install: use Settings → Apps → Installed apps and the AVARA uninstaller if provided by your release. Mac: quit AVARA and remove its app from Applications. Saved user data may remain.</li>
+<li>Older source ZIPs: use the included UNINSTALL_AVARA_WINDOWS.bat/UNINSTALL_AVARA.ps1 only for that installation. Do not remove shared Python, Node.js, or Ollama just to uninstall AVARA.</li>
+</ul>
+<p>Before relying on optional features, verify them in Settings/Diagnostics and perform a small real action. A successful app launch does not prove every connected service works.</p><p><a href="/AVARA_SETUP_GUIDE.md">Download this guide as a file</a></p></main></body></html>

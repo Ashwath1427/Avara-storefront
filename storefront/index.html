@@ -3,354 +3,923 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#070b12">
-  <title>AVARA — Your personal intelligence</title>
+  <meta name="theme-color" content="#080b10">
+  <meta name="description" content="AVARA is a personal AI assistant for Windows and Apple Silicon Macs. Plan your day, study, build websites and presentations, and control your desktop.">
+  <meta name="google-site-verification" content="EJ07MIz7-MLJx7ISDg2V_h10CiAhQvd9xGqr5Kh5OQk" />
+  <link rel="canonical" href="https://avara-storefront.onrender.com/">
+  <title>AVARA | Desktop AI Assistant for Windows &amp; Mac</title>
+  <link rel="preload" href="/site3d/assets/manrope-latin-v23.woff2" as="font" type="font/woff2" crossorigin>
   <style>
+    /* Manrope and DM Mono (SIL Open Font License 1.1), served from here so the first text never waits for another site */
+    @font-face { font-family:"DM Mono"; font-weight:400; font-display:swap; src:url(/site3d/assets/dm-mono-400-latin-v16.woff2) format("woff2"); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+    @font-face { font-family:"DM Mono"; font-weight:500; font-display:swap; src:url(/site3d/assets/dm-mono-500-latin-v16.woff2) format("woff2"); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+    @font-face { font-family:"Manrope"; font-weight:400 800; font-display:swap; src:url(/site3d/assets/manrope-greek-v23.woff2) format("woff2"); unicode-range:U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF; }
+    @font-face { font-family:"Manrope"; font-weight:400 800; font-display:swap; src:url(/site3d/assets/manrope-latin-ext-v23.woff2) format("woff2"); unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+    @font-face { font-family:"Manrope"; font-weight:400 800; font-display:swap; src:url(/site3d/assets/manrope-latin-v23.woff2) format("woff2"); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+    /* ---------- tokens (AVARA "Special" palette) ---------- */
     :root {
       color-scheme: dark;
-      --bg:#080a10; --panel:#11151e; --line:#29313e; --cyan:#a9ffdf;
-      --text:#f2f5fa; --muted:#aab6c8; --violet:#c7b8ff; --blue:var(--violet);
-      font:16px/1.6 "Segoe UI", system-ui, sans-serif;
+      --bg: #0a0e0a; --surface: #131913; --surface-2: #1a211a; --surface-3: #232b22;
+      --line: #ffffff1f; --line-strong: #ffffff33;
+      --text: #f8f9f6; --text-2: #dfe2da; --muted: #b9bcb2; --faint: #95998d;
+      --accent: #cfe2a8; --accent-ink: #0a160a; --accent-soft: #cfe2a81f;
+      --pass: #cadea1; --warn: #ffd486;
+      /* aliases used by reward.js */
+      --panel: var(--surface); --cyan: var(--accent);
+      --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px; --s9: 96px;
+      --r-sm: 10px; --r-md: 14px; --r-lg: 20px; --r-pill: 999px;
+      --fs-xs: .8125rem; --fs-sm: .9375rem; --fs-md: 1.0625rem; --fs-lg: clamp(1.25rem, 1.1rem + .6vw, 1.5rem);
+      --fs-xl: clamp(2rem, 1.4rem + 2.6vw, 3.25rem); --fs-2xl: clamp(2.75rem, 1.6rem + 5.2vw, 5.5rem);
+      --ease: 180ms ease;
+      --wrap: min(1180px, 100% - 2 * var(--s5));
+      font: 400 16px/1.6 Manrope, "Segoe UI", system-ui, sans-serif;
     }
-    * { box-sizing:border-box }
-    [hidden] { display:none !important }
-    body { margin:0; color:var(--text); background:var(--bg) }
-    a { color:var(--cyan); text-underline-offset:.22em }
-    button,input,select { font:inherit }
-    button:disabled { opacity:.65; cursor:wait }
-    :focus-visible { outline:2px solid var(--cyan); outline-offset:4px }
-    .wrap { width:min(100% - 3rem, 76rem); margin:auto }
-    .nav { display:flex; justify-content:space-between; align-items:center; gap:1.25rem; min-height:5.25rem; border-bottom:1px solid var(--line) }
-    .brand { display:inline-flex; align-items:center; gap:.7rem; color:var(--text); text-decoration:none; font-size:1rem; letter-spacing:.26em; font-weight:800 }
-    .mark { display:grid; place-items:center; width:2.4rem; height:2.4rem; border:1px solid #465761; border-radius:.7rem; background:#19262a; color:var(--cyan); font-size:1.42rem; letter-spacing:0 }
-    .nav-links { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem clamp(.75rem,2vw,1.6rem) }
-    .nav-links a { color:var(--muted); text-decoration:none; font-size:.9rem }
-    .nav-links a:hover { color:var(--text) }
-    .nav-links #bag-link { color:var(--text); border:1px solid var(--line); border-radius:.6rem; padding:.42rem .75rem }
-    .hero { display:grid; grid-template-columns:1.02fr 1fr; align-items:center; gap:clamp(1.75rem,5vw,5rem); min-height:35rem; padding:clamp(3rem,7vw,7rem) 0 }
-    .eyebrow { color:var(--cyan); font:700 .78rem/1.45 ui-monospace, Consolas, monospace; letter-spacing:.13em }
-    .hero h1 { max-width:12ch; font-size:clamp(3rem,6.5vw,6.15rem); line-height:.98; margin:.25em 0; letter-spacing:-.071em }
-    .hero h1 span { color:var(--cyan) }
-    .hero-copy>p { max-width:36ch; color:var(--muted); font-size:clamp(1rem,1.55vw,1.22rem); margin:1.5rem 0 }
-    .hero-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem }
-    .btn { display:inline-flex; justify-content:center; align-items:center; padding:.7rem 1.1rem; min-height:2.85rem; border:1px solid transparent; border-radius:.6rem; background:var(--cyan); color:#0d2220; font-size:.95rem; font-weight:750; text-decoration:none; cursor:pointer }
-    .btn:hover:not(:disabled) { background:#cbffed }
-    .btn.secondary,#refresh-orders { background:#171d29; border-color:#3b4556; color:var(--text) }
-    .btn.secondary:hover,#refresh-orders:hover { background:#242c3d }
-    .preview { margin:0; min-width:0; border:1px solid #354350; border-radius:1.25rem; background:#10151f; box-shadow:0 1.2rem 4rem #0007, 0 0 4rem #9b8aff14 }
-    .preview figcaption { display:flex; justify-content:space-between; gap:.75rem; padding:.85rem 1.15rem; color:var(--muted); border-bottom:1px solid var(--line); font-size:.83rem }
-    .preview figcaption strong { color:var(--text) }
-    .preview-stage { display:grid; place-items:center; padding:1.6rem 1rem 1.3rem; background:radial-gradient(ellipse at 50% 42%,#284447 0,transparent 59%),radial-gradient(ellipse at 80% 72%,#242749 0,transparent 58%) }
-    .preview-orb { display:grid; place-items:center; font-size:3.8rem; color:var(--cyan); width:min(52%,10rem); aspect-ratio:1; border-radius:50%; background:radial-gradient(circle,#b6ffde40,transparent 63%); border:1px solid #a2ffdf7d; box-shadow:0 0 2rem #6fffc745,inset 0 0 2rem #6fffc72b,0 0 0 .45rem #82ffd72a,0 0 0 1rem #82ffd715; margin:1.2rem }
-    .preview-prompt { width:100%; margin:.6rem 0 0; padding:.7rem .85rem; border:1px solid #425761; border-radius:.6rem; color:var(--text); background:#121a25; font-size:.9rem }
-    .preview-tasks { list-style:none; margin:0; padding:.4rem 1.1rem .85rem }
-    .preview-tasks li { display:flex; align-items:baseline; justify-content:space-between; gap:.75rem; padding:.55rem 0; color:var(--muted); font-size:.88rem }
-    .preview-tasks li+li { border-top:1px solid var(--line) }
-    .preview-tasks time { color:var(--violet); white-space:nowrap }
-    #plans { padding:clamp(2.7rem,6vw,5rem) 0; border-top:1px solid var(--line) }
-    .section-title,.formbox h2 { margin:.35rem 0 1.25rem; letter-spacing:-.045em; font-size:clamp(2rem,4.7vw,3.6rem); line-height:1.06 }
-    .plans { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem }.formgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem }
-    .card { display:flex; flex-direction:column; padding:clamp(1.25rem,3.5vw,2.5rem); border:1px solid var(--line); border-radius:1rem; background:var(--panel) }
-    .card.featured { border-color:#7667a6; background:linear-gradient(145deg,#221d37,var(--panel) 72%) }
-    .card.featured .eyebrow { color:var(--violet) }
-    .price { font-size:clamp(2.2rem,4.8vw,3.65rem); font-weight:800; letter-spacing:-.045em; margin:.4rem 0 0 }
-    .price small,.old-price { color:var(--muted); font-size:.95rem; font-weight:500; letter-spacing:0 }
-    .old-price { text-decoration:line-through }
-    .card ul { padding-left:1.2rem; margin:.65rem 0 1.5rem; color:var(--muted) }
-    .card li { margin:.4rem 0 }
-    .card li::marker { color:var(--cyan) }
-    .card .btn { margin-top:auto; align-self:flex-start }
-    .card.featured .btn { background:var(--violet); color:#201932 }
-    .card.featured .btn:hover { background:#e0d7ff }
-    .fine { font-size:.9rem; color:var(--muted) }
-    .comparison { margin-top:2.5rem }
-    .comparison-heading h3,.orders-top h3 { margin:0; font-size:1.35rem }
-    .comparison-wrap { overflow-x:auto; border:1px solid var(--line); border-radius:.85rem; background:var(--panel) }
-    .comparison-table { width:100%; min-width:36rem; border-collapse:collapse }
-    .comparison-table :is(th,td) { padding:.8rem 1rem; border-bottom:1px solid var(--line); text-align:left }
-    .comparison-table :is(th,td):first-child { width:42% }
-    .comparison-table thead { background:#191f2b }
-    .comparison-table thead th:last-child { color:var(--violet) }
-    .comparison-table tbody td { color:var(--muted) }
-    .comparison-table td.yes { color:var(--cyan) }
-    .status-soon { display:inline-block; color:var(--violet); font-size:.75rem; margin-left:.25rem }
-    .formbox { padding:clamp(1.25rem,4vw,3rem); background:var(--panel); border:1px solid var(--line); border-radius:1.15rem; margin:0 0 3.75rem }
-    .order-layout { display:grid; grid-template-columns:minmax(0,.75fr) minmax(0,1fr); gap:clamp(1rem,4vw,4rem) }
-    .order-intro p { max-width:34ch }
-    .auth-tabs { display:inline-flex; flex-wrap:wrap; gap:.25rem; margin:0 0 1rem; padding:.25rem; border-radius:.75rem; background:#080c13; border:1px solid var(--line) }
-    .auth-tabs .btn { min-height:2.35rem; padding:.35rem .9rem }
-    .auth-tabs [aria-pressed="false"] { color:var(--muted); background:transparent }
-    .auth-tabs [aria-pressed="false"]:hover:not(:disabled) { background:#232b39; color:var(--text) }
-    label { display:block; color:var(--text); font-size:.9rem }
-    input,select { display:block; width:100%; margin-top:.35rem; border:1px solid #414d60; border-radius:.55rem; background:#0a0e16; color:var(--text); padding:.7rem; min-height:2.85rem }
-    input[type="checkbox"] { display:inline-block; width:1.05rem; min-height:0; height:1.05rem; margin:0 .35rem 0 0; vertical-align:middle; accent-color:var(--cyan) }
-    .formbox form>button { margin-top:1rem }
-    .terms { margin:1rem 0 }
-    .notice { display:none; margin-top:1rem; padding:.8rem; color:#ffe3bb; background:#231a12; border:1px solid #785838; border-radius:.55rem }
-    #signed-in { color:var(--cyan); margin:0 0 1rem; overflow-wrap:anywhere }
-    .customer-orders { border-top:1px solid var(--line); margin-top:1.7rem; padding-top:1.25rem }
-    .orders-top,.order-card { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.7rem }
-    .orders-list { display:grid; gap:.65rem }
-    .order-card { padding:.9rem; border:1px solid var(--line); border-radius:.6rem; background:#0b121c }
-    .order-card strong,.order-card span { display:block }
-    .order-status { color:var(--cyan) }
-    footer { border-top:1px solid var(--line); padding:1.5rem 0; color:var(--muted) }
-    @media (max-width:800px) {
-      .hero,.order-layout { grid-template-columns:1fr }
-      .hero { min-height:auto }
-      .preview { width:min(100%,36rem) }
+    @media (max-width: 600px) { :root { --wrap: calc(100% - 2 * var(--s4)); } }
+
+    /* ---------- base ---------- */
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { scroll-behavior: smooth; scroll-padding-top: 88px; }
+    body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+    h1, h2, h3, h4 { margin: 0; line-height: 1.12; letter-spacing: -.025em; font-weight: 800; }
+    p { margin: 0; }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    button, input, select { font: inherit; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+    .wrap { width: var(--wrap); margin-inline: auto; }
+    .eyebrow { font: 500 var(--fs-xs)/1.4 "DM Mono", ui-monospace, monospace; letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
+    .fine { color: var(--muted); font-size: var(--fs-sm); }
+    .skip { position: absolute; left: var(--s4); top: -60px; background: var(--accent); color: var(--accent-ink); padding: var(--s2) var(--s4); border-radius: var(--r-sm); z-index: 10; }
+    .skip:focus { position: fixed; top: calc(72px + var(--s3)); z-index: 60; }
+
+    /* ---------- buttons ---------- */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+      min-height: 46px; padding: 0 var(--s5); border: 1px solid transparent; border-radius: var(--r-pill);
+      background: var(--accent); color: var(--accent-ink); font-weight: 700; text-decoration: none; cursor: pointer;
+      transition: transform var(--ease), background-color var(--ease), border-color var(--ease);
     }
-    @media (max-width:540px) {
-      .wrap { width:calc(100% - 2rem) }
-      .nav { align-items:flex-start; flex-direction:column; padding:.85rem 0 }
-      .plans,.formgrid { grid-template-columns:1fr }
-      .comparison-wrap::after { content:""; display:block }
+    .btn:hover { background: #dfecc5; }
+    .btn:active { transform: translateY(1px); }
+    .btn.ghost { background: transparent; color: var(--text); border-color: var(--line-strong); }
+    .btn.ghost:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .btn[aria-disabled="true"], .btn:disabled { opacity: .5; pointer-events: none; cursor: default; }
+
+    /* ---------- nav ---------- */
+    .topbar { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
+    .nav { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: 72px; }
+    .brand { display: inline-flex; align-items: center; gap: var(--s3); color: var(--text); text-decoration: none; font-weight: 800; letter-spacing: .24em; }
+    .mark { display: grid; place-items: center; width: 36px; height: 36px; border: 1.5px solid var(--accent); border-radius: 50%; color: var(--accent); letter-spacing: 0; font-size: 15px; }
+    .nav-links { display: flex; align-items: center; gap: var(--s5); }
+    .nav-links a { color: var(--muted); text-decoration: none; font-size: var(--fs-sm); font-weight: 600; }
+    .nav-links a:hover { color: var(--text); }
+    .nav-links .btn { min-height: 40px; padding: 0 var(--s4); color: var(--accent-ink); }
+    .nav-menu { display: none; position: relative; }
+    .nav-menu summary { list-style: none; cursor: pointer; display: grid; place-items: center; min-width: 44px; min-height: 44px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); color: var(--text); }
+    .nav-menu summary::-webkit-details-marker { display: none; }
+    .nav-menu[open] .menu-panel { position: absolute; right: 0; top: calc(100% + 10px); display: grid; gap: var(--s2); min-width: 210px; padding: var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); box-shadow: 0 18px 50px #0009; }
+    .menu-panel a { display: block; padding: var(--s2) var(--s3); border-radius: var(--r-sm); }
+    .menu-panel a:hover { background: var(--surface-3); }
+    @media (max-width: 860px) { .nav-links > a:not(.keep) { display: none; } .nav-menu { display: block; } }
+
+    /* ---------- sections ---------- */
+    section { padding-block: var(--s9); }
+    .section-head { display: grid; gap: var(--s3); max-width: 720px; margin-bottom: var(--s7); }
+    .section-head.center { margin-inline: auto; text-align: center; justify-items: center; }
+    .section-head :is(h1,h2) { font-size: var(--fs-xl); }
+    .section-head p { color: var(--muted); font-size: var(--fs-md); }
+    .divider { border: 0; border-top: 1px solid var(--line); margin: 0; }
+
+    /* ---------- hero ---------- */
+    .hero { padding-block: var(--s9) var(--s8); background: radial-gradient(ellipse 70% 60% at 70% 0%, #1a2219, transparent 70%); }
+    .hero-grid { display: grid; gap: var(--s7); align-items: center; grid-template-columns: minmax(0, 1fr); }
+    @media (min-width: 980px) { .hero-grid { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); } }
+    /* The first screen is the hero alone: it fills the window below the top bar, and the
+       next section starts only after scrolling. */
+    .hero { display: flex; align-items: center; min-height: calc(100vh - 73px); min-height: calc(100svh - 73px); }
+    .hero > .wrap { width: var(--wrap); }
+    .hero-copy { display: grid; gap: var(--s5); justify-items: start; }
+    .pill { display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s1) var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-pill); font: 500 var(--fs-xs)/1.6 "DM Mono", monospace; letter-spacing: .12em; color: var(--text-2); }
+    .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--pass); }
+    .hero h1 { font-size: var(--fs-2xl); letter-spacing: -.04em; }
+    .hero h1 span { display: block; background: linear-gradient(100deg, var(--accent), #f5f9ec 70%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .hero-lead { max-width: 560px; color: var(--muted); font-size: var(--fs-lg); line-height: 1.5; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: var(--s3); }
+    .platforms { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); color: var(--faint); font-size: var(--fs-sm); }
+
+    /* app preview (pure CSS mock of the AVARA window) */
+    .preview { margin: 0; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: linear-gradient(160deg, var(--surface-2), var(--surface)); box-shadow: 0 40px 120px #0008; overflow: hidden; }
+    .preview-bar { display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); color: var(--faint); font-size: var(--fs-xs); }
+    .preview-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--surface-3); }
+    .preview-bar span { margin-inline-start: auto; font-family: "DM Mono", monospace; letter-spacing: .1em; }
+    .preview-body { display: grid; gap: var(--s4); padding: var(--s5); }
+    .orb { justify-self: center; display: grid; place-items: center; width: 112px; height: 112px; border-radius: 50%; border: 1px solid #cfe2a855; background: radial-gradient(circle at 50% 40%, #cfe2a826, transparent 65%); color: var(--accent); font-size: 34px; box-shadow: 0 0 0 14px #cfe2a80a, 0 0 0 28px #cfe2a806; }
+    .greeting { text-align: center; font-weight: 800; font-size: 1.5rem; letter-spacing: -.02em; }
+    .chat { display: grid; gap: var(--s2); }
+    .bubble { max-width: 85%; padding: var(--s3) var(--s4); border-radius: var(--r-md); font-size: var(--fs-sm); line-height: 1.5; }
+    .bubble.me { justify-self: end; background: var(--surface-3); border: 1px solid var(--line); }
+    .bubble.ai { background: var(--accent-soft); border: 1px solid #cfe2a833; color: var(--text-2); }
+    .plan-list { display: grid; gap: var(--s2); margin: var(--s2) 0 0; padding: 0; list-style: none; }
+    .plan-list li { display: flex; justify-content: space-between; gap: var(--s3); font-size: var(--fs-xs); color: var(--muted); }
+    .plan-list time { color: var(--accent); font-family: "DM Mono", monospace; }
+    .composer { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border: 1px solid var(--line-strong); border-radius: var(--r-pill); color: var(--faint); font-size: var(--fs-sm); }
+    .composer b { margin-inline-start: auto; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+
+    /* ---------- steps ---------- */
+    .steps { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); counter-reset: step; margin: 0; padding: 0; list-style: none; }
+    .step { display: grid; align-content: start; gap: var(--s2); padding: var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); counter-increment: step; }
+    .step::before { content: "0" counter(step); font: 500 var(--fs-xs)/1 "DM Mono", monospace; color: var(--accent); letter-spacing: .1em; }
+    .step h3 { font-size: 1.125rem; }
+    .step p { color: var(--muted); font-size: var(--fs-sm); }
+    .step code { font-family: "DM Mono", monospace; color: var(--accent); }
+
+    /* ---------- features ---------- */
+    .features { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+    .feature { display: grid; align-content: start; gap: var(--s3); padding: var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); background: linear-gradient(160deg, var(--surface-2), var(--surface)); transition: border-color var(--ease); }
+    .feature:hover { border-color: var(--line-strong); }
+    .feature-top { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); }
+    .feature .icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); font-size: 20px; }
+    .feature h3 { font-size: 1.1875rem; }
+    .feature p { color: var(--muted); font-size: var(--fs-sm); }
+    .tag { padding: 2px var(--s2); border: 1px solid #cfe2a855; border-radius: var(--r-pill); color: var(--accent); font: 500 .6875rem/1.6 "DM Mono", monospace; letter-spacing: .1em; text-transform: uppercase; }
+
+    /* ---------- plans ---------- */
+    .plans { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); align-items: stretch; }
+    @media (min-width: 980px) { .plans { grid-template-columns: repeat(3, minmax(0, 1fr)); } .plans[data-term-panel="six"] { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 900px; margin-inline: auto; } .plan h3 { min-height: 2.6em; } }
+    .plan { display: flex; flex-direction: column; gap: var(--s4); padding: var(--s6) var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+    .plan.pro { border-color: #cfe2a866; background: linear-gradient(170deg, #182418, var(--surface) 60%); }
+    .plan h3 { font-size: 1.25rem; }
+    .price { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s2); font-weight: 800; font-size: clamp(2.25rem, 1.8rem + 1.6vw, 3rem); letter-spacing: -.03em; line-height: 1; }
+    .price small { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); letter-spacing: 0; }
+    .price s { font-size: 1.125rem; font-weight: 600; color: var(--faint); }
+    .plan ul { display: grid; align-content: start; gap: var(--s2); margin: 0; padding: var(--s4) 0 0; border-top: 1px solid var(--line); list-style: none; color: var(--text-2); font-size: var(--fs-sm); flex: 1; }
+    .plan li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: var(--s2); }
+    .plan li::before { content: "✓" / ""; color: var(--accent); font-weight: 800; }
+    .plan li.not-included::before { content: "–"; color: var(--muted); }
+    .plan li.planned::before { content: "○" / ""; color: var(--muted); }
+    .plan .btn { width: 100%; }
+    .plan:not(.pro) .btn { background: transparent; color: var(--text); border-color: var(--line-strong); }
+    .plan:not(.pro) .btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .plans-note { margin-top: var(--s5); text-align: center; }
+    .plan.free { border-color: #cadea166; background: linear-gradient(170deg, #162016, var(--surface) 62%); }
+    .plan.free .price { color: var(--pass); }
+    .plan.upcoming { position: relative; }
+    /* The eyebrow already carries the release label; a second badge made cards overlap on small screens. */
+    .plan.upcoming::after { content: none; }
+    .plan .btn.secondary { background: transparent; color: var(--text); border-color: var(--line-strong); }
+    .plan .btn.secondary:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .plan-status { margin: calc(var(--s2) * -1) 0 var(--s3); color: var(--muted); font-size: var(--fs-sm); }
+    .plan-status strong { color: var(--warn); }
+    .plan-switch { display: inline-flex; gap: var(--s1); padding: var(--s1); border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--surface); }
+    .plan-switch button { min-height: 42px; padding: 0 var(--s4); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font-weight: 700; cursor: pointer; }
+    .plan-switch button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+    .start-here { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5); margin-top: var(--s6); }
+    .starter-card { display: grid; gap: var(--s3); align-content: start; padding: var(--s5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+    .sample-quiz { display: grid; gap: var(--s2); padding: var(--s4); border-radius: var(--r-md); background: var(--bg); }
+    .sample-quiz button { width: fit-content; min-height: 40px; padding: 0 var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); cursor: pointer; }
+    .mobile-download { display: inline-flex !important; }
+    .term-heading { display: flex; align-items: end; justify-content: space-between; gap: var(--s4); margin-top: var(--s7); margin-bottom: var(--s4); }
+    .term-heading h3 { font-size: var(--fs-lg); }
+    .term-heading p { color: var(--muted); font-size: var(--fs-sm); text-align: right; }
+    .early-access { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(240px, .6fr); gap: var(--s6); align-items: center; margin-top: var(--s7); padding: var(--s6); border: 1px solid #cfe2a855; border-radius: var(--r-lg); background: linear-gradient(120deg, #162715, #131913 70%); }
+    .early-access h3 { font-size: var(--fs-lg); }
+    .early-access p { margin-top: var(--s2); color: var(--muted); }
+    .early-access-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--s3); }
+    .early-access-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); margin-top: var(--s6); padding: var(--s6); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+    .early-access-form .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
+    .early-access-form label { min-width: 0; }
+    .early-access-form textarea, .early-access-form select { min-width: 0; max-width: 100%; min-height: 48px; padding: var(--s3) var(--s4); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font: inherit; }
+    .early-access-form textarea { min-height: 110px; resize: vertical; }
+    .early-access-form input[type="checkbox"] { min-height: auto; width: 18px; accent-color: var(--accent); }
+    .early-access-form .consent { display: flex; grid-template-columns: none; align-items: start; gap: var(--s2); }
+    .early-access-form .consent span { font-weight: 500; }
+    .early-access-form .honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+    .early-access-form .form-status { min-height: 1.4em; color: var(--muted); }
+    .early-access-form .form-status.success { color: var(--pass); }
+    .early-access-form .form-status.error { color: var(--warn); }
+    .coming-note { display: inline-flex; align-items: center; gap: var(--s2); margin-top: var(--s3); padding: var(--s2) var(--s3); border: 1px solid #ffd48655; border-radius: var(--r-pill); color: var(--warn); font-size: var(--fs-sm); }
+    .coming-note::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+
+    .compare { margin-top: var(--s8); }
+    .compare h3 { font-size: var(--fs-lg); margin-bottom: var(--s4); text-align: center; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+    table { width: 100%; min-width: 620px; border-collapse: collapse; font-size: var(--fs-sm); }
+    th, td { padding: var(--s3) var(--s4); text-align: center; border-bottom: 1px solid var(--line); color: var(--text-2); }
+    th:first-child, td:first-child { text-align: left; }
+    tbody tr:last-child td { border-bottom: 0; }
+    th { color: var(--text); font-weight: 700; }
+    th small { display: block; color: var(--muted); font-weight: 500; }
+    td:last-child, th:last-child { background: #cfe2a80a; }
+    td.yes { color: var(--accent); font-weight: 700; }
+    .soon { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); font-size: .6875rem; color: var(--muted); }
+
+    /* ---------- download ---------- */
+    .download-band { background: linear-gradient(180deg, transparent, #0f150f 30%, #0f150f 70%, transparent); }
+    .downloads { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+    .download-card { display: grid; gap: var(--s3); padding: var(--s6); border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); }
+    .download-card h3 { font-size: 1.5rem; }
+    .download-card .btn { margin-top: var(--s2); }
+    .download-card .detail { min-height: 1.4em; overflow-wrap: anywhere; }
+    .download-card .checksum, .public-release-card .checksum { font-size: .8rem; overflow-wrap: anywhere; opacity: .8; }
+    .download-card .checksum code { font-size: .78rem; }
+
+    /* ---------- FAQ ---------- */
+    .faq { display: grid; gap: var(--s3); max-width: 820px; margin: var(--s6) auto 0; }
+    #faq, #support { scroll-margin-top: var(--s3); }
+    .faq details { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+    .faq summary { display: flex; justify-content: space-between; align-items: center; gap: var(--s4); min-height: 56px; padding: var(--s3) var(--s5); cursor: pointer; font-weight: 700; list-style: none; }
+    .faq summary::-webkit-details-marker { display: none; }
+    .faq summary::after { content: "+"; color: var(--accent); font-size: 1.4rem; font-weight: 500; transition: transform var(--ease); }
+    .faq details[open] summary::after { transform: rotate(45deg); }
+    .faq details p { padding: 0 var(--s5) var(--s5); color: var(--muted); }
+
+    /* ---------- account ---------- */
+    .account { display: grid; gap: var(--s5); max-width: 640px; margin-inline: auto; padding: var(--s6); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s1); padding: var(--s1); border-radius: var(--r-pill); background: var(--bg); border: 1px solid var(--line); }
+    .tabs button { min-height: 42px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); font-weight: 700; cursor: pointer; }
+    .tabs button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+    .form { display: grid; gap: var(--s4); }
+    #account-form { margin-top: var(--s5); }
+    label { display: grid; gap: var(--s2); color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; }
+    input { min-height: 48px; padding: 0 var(--s4); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font-size: 1rem; }
+    input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    /* a checkbox is not a text field: keep it small, on the left of its words */
+    input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; flex: none; margin: 2px 0 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+    label.check { display: flex; align-items: flex-start; gap: var(--s3); line-height: 1.5; cursor: pointer; }
+    #signed-in-row { justify-content: flex-start; }
+    #signed-in { min-width: 0; overflow-wrap: anywhere; }
+    .form .btn { width: 100%; }
+    .block { display: grid; gap: var(--s3); padding-top: var(--s5); border-top: 1px solid var(--line); }
+    .block-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); flex-wrap: wrap; }
+    .block-head h3 { font-size: 1.25rem; }
+    .block-head .btn { min-height: 40px; padding: 0 var(--s4); }
+    .list { display: grid; gap: var(--s2); }
+    .item { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s3); padding: var(--s4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); }
+    .item > div { display: grid; gap: 2px; min-width: 0; }
+    .item strong { overflow-wrap: anywhere; }
+    .status { color: var(--accent); font-size: var(--fs-sm); font-weight: 600; }
+    .notice { padding: var(--s3) var(--s4); border: 1px solid #ffd48655; border-radius: var(--r-sm); background: #ffd4860f; color: var(--warn); }
+    .notice:empty { display: none; }
+    .signed-in { color: var(--text-2); font-weight: 600; }
+
+    /* ---------- footer ---------- */
+    footer { padding-block: var(--s7); border-top: 1px solid var(--line); color: var(--faint); }
+    .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s4); align-items: center; }
+    .foot nav { display: flex; flex-wrap: wrap; gap: var(--s4); }
+    .foot a { color: var(--muted); text-decoration: none; font-size: var(--fs-sm); }
+    .foot a:hover { color: var(--text); }
+    .foot .fine { flex: 1 1 100%; }
+
+    @media (max-width: 600px) {
+      section { padding-block: var(--s8); }
+      .hero { padding-block: var(--s8) var(--s7); }
+      .account { padding: var(--s5); }
+      .hero-actions .btn { flex: 1 1 100%; }
+      .term-heading { display: block; }
+      .term-heading p { margin-top: var(--s2); text-align: left; }
+      .early-access { grid-template-columns: 1fr; padding: var(--s5); }
+      .early-access-actions { justify-content: start; }
+      .early-access-form .form-grid { grid-template-columns: minmax(0, 1fr); }
+      .start-here { grid-template-columns: 1fr; }
+      .nav { gap: var(--s2); min-height: 64px; }
+      .nav-links { gap: var(--s2); }
+      .mobile-download { display: inline-flex !important; min-height: 40px !important; padding-inline: var(--s3) !important; }
+      .plan-switch { width: 100%; }
+      .plan-switch button { flex: 1; }
     }
-  </style>
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition: none !important; }
+    }
+      /* Accessible account and early-access dialogs shared by the dedicated routes. */
+    .site-modal { width:min(680px,calc(100vw - 32px)); max-width:none; max-height:calc(100dvh - 40px); margin:auto; padding:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--line-strong); border-radius:var(--r-lg); background:transparent; color:var(--text); box-shadow:0 28px 90px #000b; }
+    .site-modal::backdrop { background:#030703bd; backdrop-filter:blur(9px); }
+    .site-modal[open] { animation:avara-modal-in 180ms cubic-bezier(.2,.75,.25,1) both; }
+    .site-modal.is-closing { animation:avara-modal-out 150ms ease-in both; }
+    .modal-panel { position:relative; padding:22px 26px 24px; border-radius:inherit; background:color-mix(in srgb,var(--surface) 96%,transparent); }
+    .modal-close { position:absolute; z-index:2; top:12px; right:12px; display:grid; place-items:center; width:40px; height:40px; margin:0; border:1px solid var(--line-strong); border-radius:50%; background:var(--surface-2); color:var(--text); font-size:1.45rem; cursor:pointer; }
+    .modal-close:hover { border-color:var(--accent); color:var(--accent); }
+    .modal-heading { display:grid; gap:8px; margin:0 48px 14px 0; }
+    .modal-heading h2 { font-size:clamp(1.55rem,3vw,2rem); }
+    #account-dialog { width:min(520px,calc(100vw - 32px)); }
+    .site-modal .section-head { max-width:none; gap:7px; margin:0 48px 12px 0; }
+    .site-modal .section-head :is(h1,h2) { font-size:clamp(1.55rem,3vw,2rem); }
+    .site-modal .section-head p { font-size:.94rem; }
+    .site-modal .early-access-form { display:grid; clear:both; gap:10px; margin:0; padding:0; border:0; background:transparent; }
+    .site-modal .early-access-form > .section-head { display:none; }
+    .site-modal .early-access-form .form-grid { gap:10px; }
+    .site-modal .early-access-form textarea { min-height:70px; }
+    .site-modal .account { clear:both; max-width:none; margin:0; padding:0; border:0; background:transparent; }
+    .site-modal .tabs button { min-height:38px; }
+    .site-modal .form { gap:10px; }
+    .site-modal #account-form { margin-top:10px; }
+    .site-modal label { gap:5px; }
+    .site-modal input:not([type=checkbox]) { min-height:42px; }
+    .early-access-availability { margin-top:8px; color:var(--warn); font-size:var(--fs-sm); }
+    body.modal-open { position:fixed; inset-inline:0; width:100%; overflow:hidden; overscroll-behavior:none; }
+    @keyframes avara-modal-in { from { opacity:0; transform:translateY(10px) scale(.985); } to { opacity:1; transform:none; } }
+    @keyframes avara-modal-out { from { opacity:1; transform:none; } to { opacity:0; transform:translateY(6px) scale(.99); } }
+    @media (max-width:600px) {
+      .site-modal { width:calc(100vw - 16px); max-height:calc(100dvh - 16px); border-radius:16px; }
+      .modal-panel { padding:16px; }
+      .site-modal .early-access-form .form-grid { grid-template-columns:minmax(0, 1fr); gap:10px; }
+      .modal-heading, .site-modal .section-head { margin-right:46px; }
+    }
+    @media (prefers-reduced-motion:reduce) { .site-modal[open], .site-modal.is-closing { animation:none; } }
+  </style><link rel="stylesheet" href="/site3d/theme.css?v=1">
 </head>
 <body>
-<div class="wrap">
-  <nav class="nav" aria-label="Main navigation">
-    <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span> AVARA</a>
-    <div class="nav-links"><a href="#plans">Plans</a><a href="setup.html">Setup guide</a><a href="#order">Account</a><a href="#order" id="bag-link">Bag (0)</a></div>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <nav class="nav wrap" aria-label="Main">
+    <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a>
+    <div class="nav-links">
+      <a href="https://avara-ai.pages.dev/#orbit">Features</a><a href="https://avara-ai.pages.dev/#workflows">Showcase</a><a href="https://avara-ai.pages.dev/#integrations">Integrations</a><a href="/classic#pricing">Pricing</a><a href="https://avara-ai.pages.dev/about">About</a><a href="/setup.html">Docs</a>
+      <a class="keep" href="/account.html">Account</a><a class="btn mobile-download" href="/download">Get AVARA</a>
+      <details class="nav-menu"><summary aria-label="More navigation links">☰</summary><nav class="menu-panel" aria-label="More pages"><a href="/">Home</a><a href="https://avara-ai.pages.dev/#orbit">Features</a><a href="https://avara-ai.pages.dev/#workflows">Showcase</a><a href="https://avara-ai.pages.dev/#integrations">Integrations</a><a href="/classic#pricing">Pricing</a><a href="https://avara-ai.pages.dev/about">About and founders</a><a href="/setup.html">Setup guide</a><a href="/early-access.html#early-access-form">Early Access</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Reviews</a><a href="/classic#faq">FAQ</a><a href="/classic#support">Support</a><a href="/account.html">Account / Login</a></nav></details>
+    </div>
   </nav>
-  <main>
-  <header class="hero">
-    <div class="hero-copy">
-      <div class="eyebrow">PERSONAL AI FOR WINDOWS</div>
-      <h1>Your desktop. <span>Your AI.</span></h1>
-      <p>Plan your day, draft a presentation, or ask AVARA to help with what’s on your screen. Use your phone as a remote when you’re on the same Wi-Fi.</p>
-      <div class="hero-actions"><a class="btn" href="#plans">Explore plans</a><a class="btn secondary" href="#order">Sign in</a></div>
-    </div>
-    <figure class="preview">
-      <figcaption><strong>AVARA Command Center</strong><span>Product preview</span></figcaption>
-      <div class="preview-stage">
-        <div class="preview-orb" aria-hidden="true">Λ</div>
-        <p class="preview-prompt">“AVARA, help me plan my day.”</p>
+</header>
+
+<main id="main">
+  <div class="hero" id="home" style="min-height:0">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <span class="pill">AVARA PLANS</span>
+        <h1>Compare every <span>AVARA plan.</span></h1>
+        <p class="hero-lead">Prices, how long each plan lasts and what is included in Free, Plus, Pro and the six-month plans.</p>
+        <div class="hero-actions"><a class="btn" href="#pricing">See the plans</a><a class="btn ghost" href="/download">Get AVARA</a></div>
+        <div class="platforms"><span>Windows 1.3.5 · Available now</span><span>Apple Silicon Mac · Download paused</span></div>
       </div>
-      <ul class="preview-tasks" aria-label="Example daily plan">
-        <li><span>Review today’s priorities</span><time datetime="09:00">9:00 AM</time></li>
-        <li><span>Focus time</span><time datetime="10:30">10:30 AM</time></li>
-        <li><span>Prepare presentation outline</span><time datetime="14:00">2:00 PM</time></li>
-      </ul>
-    </figure>
-  </header>
-  <section id="plans"><div class="eyebrow">FLEXIBLE AVARA PLANS</div><h2 class="section-title">Choose the access that fits you</h2><div class="plans">
-    <article class="card"><div class="eyebrow">AVARA BASIC · LAUNCH OFFER</div><div class="price"><span class="old-price">₹299</span> ₹150 <small>/ month</small></div><p class="fine">A capable everyday assistant.</p><ul><li>Desktop assistant and chat</li><li>Tasks, local calendar, reminders, and day planner</li><li>Study tools, scripts, and workout tracking</li><li>Phone remote on your private Wi-Fi</li><li>Standard AI usage allowance</li></ul><button class="btn choose" data-plan="Basic">Choose Basic</button></article>
-    <article class="card featured"><div class="eyebrow">AVARA PRO · LAUNCH OFFER</div><div class="price"><span class="old-price">₹599</span> ₹200 <small>/ month</small></div><p class="fine">The complete AVARA experience.</p><ul><li>Everything in Basic</li><li>Website and presentation creation</li><li>Google Workspace connections when configured</li><li>Higher AI and voice usage allowance</li><li>Priority support, with cloud backup coming soon</li></ul><button class="btn choose" data-plan="Pro">Choose Pro</button></article>
-    <article class="card"><div class="eyebrow">6-MONTH PLUS · NO MONTHLY RENEWAL</div><div class="price">₹1,000 <small>/ 6 months</small></div><p class="fine">Pay once and keep AVARA active for 180 days.</p><ul><li>All AVARA Pro application features</li><li>No monthly renewal for six months</li><li>Higher AI, screen and creative allowances</li><li>Priority setup and support</li><li>Bonus templates and early feature access</li></ul><button class="btn choose" data-plan="AVARA 6-Month Plus">Choose 6-Month Plus</button></article>
+    </div>
   </div>
-  <div class="comparison" aria-labelledby="comparison-title">
-    <div class="comparison-heading"><h3 id="comparison-title">Compare Basic and Pro</h3><p class="fine" id="comparison-hint">On small screens, scroll the table to see both plans.</p></div>
-    <div class="comparison-wrap" tabindex="0" role="region" aria-labelledby="comparison-title" aria-describedby="comparison-hint">
-      <table class="comparison-table">
-        <thead><tr><th scope="col">Feature</th><th scope="col">Basic<br><span class="fine"><s>₹299</s> ₹150/month</span></th><th scope="col">Pro<br><span class="fine"><s>₹599</s> ₹200/month</span></th></tr></thead>
-        <tbody>
-          <tr><td>Chat and local assistant</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-          <tr><td>Tasks, calendar, and reminders</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-          <tr><td>Gym, study, scripts, and planner</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-          <tr><td>Phone Remote on home Wi-Fi</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-          <tr><td>Screen understanding</td><td class="limited">Limited monthly usage</td><td>Higher fair-use allowance</td></tr>
-          <tr><td>Website Builder</td><td class="limited">Limited projects and exports</td><td>Full builder and priority generation</td></tr>
-          <tr><td>Presentations</td><td class="limited">Limited exports</td><td>Included</td></tr>
-          <tr><td>AI model access</td><td class="limited">Standard model and capped usage</td><td>Premium routing and larger usage</td></tr>
-          <tr><td>Google Workspace integration</td><td class="limited">Read-only or limited</td><td>Full enabled integrations</td></tr>
-          <tr><td>Cloud backup and sync</td><td>Not included</td><td>Included <span class="status-soon">COMING SOON</span></td></tr>
-          <tr><td>Priority support</td><td>Not included</td><td class="yes">Yes</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p class="fine comparison-note">Usage allowances and connected integrations depend on the active release and configured services. Cloud backup and sync will become available after its release.</p>
-  </div></section>
-  <section class="formbox order-layout" id="order" aria-labelledby="order-title">
-    <div class="order-intro">
-      <div class="eyebrow">ACCOUNT &amp; ORDERS</div>
-      <h2 id="order-title">Make AVARA yours</h2>
-      <p class="fine">Sign in to request a cash order, check approval, or download your purchased plan.</p>
-    </div>
-    <div>
-    <div id="account-panel">
-      <div class="auth-tabs" role="group" aria-label="Account mode">
-        <button class="btn" type="button" id="login-tab" aria-pressed="true">Sign in</button>
-        <button class="btn" type="button" id="signup-tab" aria-pressed="false">Sign up</button>
-      </div>
-      <form id="account-form">
-        <div class="formgrid">
-          <label id="name-field" hidden>Your name<input id="name" autocomplete="name" maxlength="100"></label>
-          <label>Email<input id="email" type="email" autocomplete="username" required maxlength="254"></label>
-          <label>Password<input id="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></label>
-          <label id="confirm-field" hidden>Confirm password<input id="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128"></label>
-        </div>
-        <button class="btn" id="auth-submit" type="submit">Sign in</button>
-      </form>
-    </div>
-    <p id="signed-in" hidden></p>
-    <form id="order-form" hidden><div class="formgrid"><label>Plan<select id="plan" required><option value="">Select a plan</option><option>Basic — ₹150/month</option><option>Pro — ₹200/month</option><option>AVARA 6-Month Plus — ₹1,000/6 months</option></select></label><label>Optional add-on<select id="addon"><option>None</option><option>Setup assistance — discuss availability</option></select></label></div>
-      <label class="terms"><input id="accept" type="checkbox" required> I accept the <a href="terms.html" target="_blank" rel="noopener">Terms and Conditions</a> and <a href="privacy.html" target="_blank" rel="noopener">Privacy Notice</a>.</label>
-      <p class="fine">Payment method: cash. Payment and delivery arrangements are confirmed separately.</p>
-      <button class="btn" id="order-submit" type="submit">Request cash order</button>
-    </form>
-    <section class="customer-orders" id="customer-orders" hidden aria-labelledby="customer-orders-title"><div class="orders-top"><div><div class="eyebrow">DELIVERY CENTER</div><h3 id="customer-orders-title">Your orders</h3></div><button class="btn" type="button" id="refresh-orders">Refresh status</button></div><p class="fine">After AVARA approves your cash order, you will receive an email and your protected plan download will appear here. Read the <a href="setup.html">setup guide</a> before installing.</p><div class="orders-list" id="orders-list"></div></section>
-    <div class="notice" id="notice" role="status"></div>
+
+  <section id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="section-head"><span class="eyebrow">How it works</span><h2 id="how-title">Get AVARA today</h2><p>Download AVARA 1.3.5 for Windows, then use AVARA Free for life, try Pro free for 7 days, or choose a paid plan inside AVARA. The Mac download is paused for a security check. AVARA already installed on a Mac keeps working.</p></div>
+      <ol class="steps">
+        <li class="step"><h3>Download &amp; install</h3><p>Windows: run the setup. Mac: open the DMG and drag AVARA to Applications.</p></li>
+        <li class="step"><h3>Choose how to start</h3><p>AVARA Free has no subscription charge and has usage limits. You can also try Pro free for 7 days, once per account and computer.</p></li>
+        <li class="step"><h3>Want a paid plan?</h3><p>Pick it inside AVARA and AVARA shows you a code. Email that code to {{CONTACT_LINK}} and pay by cash or UPI. AVARA Free needs no code.</p></li>
+        <li class="step"><h3>You’re in</h3><p>AVARA unlocks automatically after approval and shows your plan and expiry.</p></li>
+      </ol>
     </div>
   </section>
-  </main>
-  <footer><div>© AVARA · <a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="setup.html">Setup guide</a></div><p class="fine">Orders and subscriptions become active only after approval. AI features require Ollama or compatible provider API keys.</p></footer>
-</div>
+  <hr class="divider">
+
+<section id="pricing" aria-labelledby="plans-title">
+    <span id="plans" aria-hidden="true"></span>
+    <div class="wrap">
+      <div class="section-head center"><span class="eyebrow">Plans</span><h2 id="plans-title">Choose your plan</h2><p>Start with AVARA Free, try Pro free for 7 days, or choose a paid plan inside AVARA. AVARA 1.3.5 is available for Windows. The Mac download is paused for a security check. AVARA already installed on a Mac keeps working.</p><a class="btn ghost" href="/download">Get AVARA</a><p class="fine">Free account needed to download.</p></div>
+      <div class="plan-switch" role="group" aria-label="Plan duration"><button type="button" data-term="monthly" aria-pressed="true">Monthly</button><button type="button" data-term="six" aria-pressed="false">6 months</button></div>
+      <div class="plans current-plans" data-term-panel="monthly" aria-label="Monthly plans">
+        <article class="plan free-plan"><span class="eyebrow">Free forever</span><h3>AVARA Free</h3><div class="price">₹0<small>/ month</small></div><ul><li>From AVARA 1.3.4: AVARA AI chat, 15 messages a week</li><li>Unlimited chat with your own AI key, or with Ollama from 1.3.4</li><li>3 website generations, 3 presentation generations and 30 screen actions per license month on 1.3.3 (from 1.3.4: 3 screen actions a week), whichever AI you use</li><li class="not-included">Not included: Google write actions or Agent Mode (phone remote: 20 minutes a month from 1.3.4, paused for now)</li></ul><a class="btn secondary" href="/download">Download AVARA Free</a></article>
+        <article class="plan"><span class="eyebrow">Plus · monthly</span><h3>AVARA Plus</h3><div class="price">₹150<small>/ month</small></div><ul><li>Desktop assistant and chat</li><li>Tasks, local calendar, reminders and day planner</li><li>Study tools, scripts and workout tracking</li><li>Phone remote: paused for now, while we improve its privacy</li><li>Standard AI usage allowance</li><li data-ai-on>AVARA AI chat: 100 messages a week; no provider key needed for chat.</li><li>From AVARA 1.3.4: 5 websites and 5 presentations a week, and 5 screen actions a day</li></ul><a class="btn secondary" href="/download">Download AVARA</a></article>
+        <article class="plan pro"><span class="eyebrow">Pro · monthly</span><h3>AVARA Pro</h3><div class="price">₹200<small>/ month</small></div><ul><li>Everything in Plus</li><li>Google Workspace connections when configured</li><li>Higher AI and voice usage allowance</li><li>Priority support, where available</li><li>From AVARA 1.3.4: 10 websites and 10 presentations a week, and 10 screen actions a day</li><li data-ai-on>AVARA AI chat: 250 messages a week; no provider key needed for chat.</li></ul><a class="btn" href="/download">Download AVARA</a></article>
+      </div>
+      <div class="plans current-plans" data-term-panel="six" aria-label="Six-month plans" hidden>
+        <article class="plan"><span class="eyebrow">6 months · one payment</span><h3>6-Month Plus</h3><div class="price">₹1,000<small>/ 180 days</small></div><p class="fine"><strong>Extra: double the Plus screen, website and presentation allowances.</strong></p><ul><li>Plus plan for 180 days</li><li>From AVARA 1.3.4: 10 websites and 10 presentations a week, and 10 screen actions a day</li><li>Double Plus screen, website and presentation allowances</li><li>AVARA AI chat: 100 messages a week, or use your own key</li></ul><a class="btn secondary" href="/download">Download AVARA</a></article>
+        <article class="plan pro"><span class="eyebrow">6 months · one payment</span><h3>6-Month Pro</h3><div class="price">₹1,400<small>/ 180 days</small></div><ul><li>Pro plan for 180 days</li><li>AVARA AI chat: 250 messages a week</li><li>No usage cap in AVARA 1.3.3. From 1.3.4: 20 websites and 20 presentations a week, and 20 screen actions a day</li></ul><a class="btn" href="/download">Download AVARA</a></article>
+      </div>
+      <p class="fine plans-note" data-term-note="six" hidden>Six monthly payments total ₹900 for Plus and ₹1,200 for Pro. The six-month prices are not discounts: 6-Month Plus doubles the Plus screen, website and presentation allowances; 6-Month Pro doubles the Pro screen, website and presentation allowances (20 a day, 20 a week, 20 a week) for 180 days. Payment is arranged by cash or UPI with the owner. A request becomes active only after payment is confirmed and the owner approves it.</p>
+      <p class="fine plans-note" data-ai-off hidden>Payment is by cash or UPI to the AVARA owner. AI features use your own Groq or Gemini keys or a local Ollama model; provider charges are separate.</p>
+      <p class="fine plans-note" data-ai-on>Payment is by cash or UPI to the AVARA owner. AVARA AI is built in (Free 15 from 1.3.4, Pro trial 250, Plus 100, Pro 250 messages a week; no extra sign-in; some screen-control tasks still need your own key). Your own Groq or Gemini keys or a local Ollama model also work; provider charges are separate.</p>
+
+      <div class="compare" aria-labelledby="compare-title" hidden>
+        <h3 id="compare-title">Compare Plus and Pro</h3>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="compare-title">
+          <table>
+            <thead><tr><th scope="col">Feature</th><th scope="col">Plus<small>₹150 / month</small></th><th scope="col">Pro<small>₹200 / month</small></th></tr></thead>
+            <tbody>
+              <tr><td>Chat and local assistant</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+              <tr><td>Tasks, calendar and reminders</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+              <tr><td>Gym, study, scripts and planner</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+              <tr><td>Phone remote</td><td>Paused for now</td><td>Paused for now</td></tr>
+              <tr><td>Screen understanding</td><td>Limited monthly usage</td><td>Higher fair-use allowance</td></tr>
+              <tr><td>Website builder</td><td>Limited projects and exports</td><td>Full builder and priority generation</td></tr>
+              <tr><td>Presentations</td><td>Limited exports</td><td>Included</td></tr>
+              <tr><td>AI model access</td><td>Standard model and capped usage</td><td>Premium routing and larger usage</td></tr>
+              <tr data-ai-on><td>AVARA AI messages a week</td><td>100</td><td>250</td></tr>
+              <tr><td>Google Workspace integration</td><td>Read-only or limited</td><td>Full enabled integrations</td></tr>
+              <tr><td>Cloud backup and sync</td><td>Not included</td><td>Not available</td></tr>
+              <tr><td>Priority support</td><td>Not included</td><td class="yes">Yes</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine plans-note">Monthly Free and Plus quotas reset each license month. Benefits marked “from AVARA 1.3.4” need that version, which is available on Windows now. Some features differ between Windows and Mac.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="early-access" aria-labelledby="early-access-title">
+    <div class="wrap">
+      <div class="section-head center"><span class="eyebrow">Coming next</span><h2 id="early-access-title">Get updates on what’s next.</h2><p>Join for AVARA release updates. Joining the list does not pay for a plan, activate a trial or provide a download.</p></div>
+      <div class="early-access"><div><span class="eyebrow">Early access</span><h3>One update list. No commitment.</h3><p>We’ll use your details for AVARA early-access updates. Unsupported operating systems are interest only; this does not indicate a supported release.</p></div><div class="early-access-actions"><a class="btn" href="/early-access.html" data-early-access-trigger>Join the update list</a><p id="early-access-availability" class="form-status early-access-availability" role="status" aria-live="polite" hidden></p></div></div>
+      <form id="early-access-form" class="early-access-form" novalidate>
+        <div class="section-head"><span class="eyebrow">Private early-access list</span><h3>Tell us where to send AVARA updates.</h3><p>We will use your details only for AVARA early-access updates and support.</p></div>
+        <div class="form-grid"><label>Name<input name="name" autocomplete="name" required maxlength="100"></label><label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label><label>Interested in<select name="preferred_plan" required><option value="free">AVARA Free · ₹0/month</option><option value="basic-monthly">AVARA Plus · ₹150/month</option><option value="pro-monthly">AVARA Pro · ₹200/month</option><option value="basic-six-month">AVARA Plus · six months · ₹1,000</option><option value="pro-six-month">AVARA Pro · six months · ₹1,400</option><option value="pro-trial">AVARA Pro · seven-day trial</option></select></label><label>Your computer<select name="operating_system" required><option value="windows">Windows</option><option value="mac">Apple Silicon Mac</option><option value="linux">Linux (interest only)</option><option value="other">Other (interest only)</option></select></label></div>
+        <label>What would you like AVARA to help with? <span class="fine">Optional</span><textarea name="feedback" maxlength="2000"></textarea></label>
+        <label class="consent"><input name="email_consent" type="checkbox" required><span>I agree to receive AVARA early-access updates. See the <a href="privacy.html">Privacy Notice</a>.</span></label>
+        <label class="honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+        <button class="btn" type="submit" disabled>Join the early-access list</button><p id="early-access-status" class="form-status" role="status"></p>
+      </form>
+    </div>
+  </section>
+
+  <section id="download" class="download-band" aria-labelledby="download-title">
+    <div class="wrap">
+      <div class="section-head center"><span class="eyebrow">Download</span><h2 id="download-title">Get AVARA</h2><p><strong>Sign in or create a free account to download.</strong> Your plan is chosen inside AVARA after installing. The selected computer is kept while you sign in or confirm your email.</p><p class="fine">AVARA 1.3.5 is available now for Windows. The Mac download is paused for a security check. AVARA already installed on a Mac keeps working.</p><a href="/account.html" id="download-retry" hidden>Already signed in? Retry your selected download</a></div>
+      <div class="downloads">
+        <article class="download-card" data-platform="windows"><span class="eyebrow">Windows</span><h3>AVARA for Windows</h3><p class="fine">Windows 10 or 11 (64-bit)</p><a class="btn" href="/download/windows" aria-disabled="true">Checking availability…</a><p class="fine detail"></p></article>
+        <article class="download-card" data-platform="mac"><span class="eyebrow">Mac</span><h3>AVARA for Mac</h3><p class="fine">Apple Silicon Mac, macOS 14 or later</p><a class="btn" href="/download/mac" aria-disabled="true">Checking availability…</a><p class="fine detail"></p></article>
+      </div>
+      <p class="fine plans-note" id="downgrade-warning"><strong>Important: signing out and downgrading.</strong> We recommend staying on AVARA 1.3.5. Do not install an older version while sign-out is incomplete. If sign-out is interrupted or your computer is offline, keep 1.3.5 installed, reconnect to the internet, close any programs holding AVARA files, and restart AVARA to finish signing out. Confirm that your name and email are no longer displayed. An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading. Your data and subscription are not deleted by signing out.</p>
+      <p class="fine plans-note" id="before-you-start"><strong>Before you start:</strong> if you create your account inside AVARA for Windows, confirm your email on the website under <a href="/account.html">Account</a>. Phone calls and Phone Remote are paused for now. <a href="/setup.html">Read the setup guide</a>.</p>
+      <p class="fine plans-note">Read the <a href="setup.html">setup guide</a> for AI-provider setup, permissions and troubleshooting.</p>
+    </div>
+  </section>
+
+  <section id="help" aria-labelledby="faq-title">
+    <span id="faq" aria-hidden="true"></span>
+    <div class="wrap">
+      <div class="section-head center"><span class="eyebrow">Help</span><h2 id="faq-title">Help when you need it</h2><p>Setup, answers, reviews and support in one place.</p></div>
+      <div class="features help-links"><article class="feature"><h3>Setup</h3><p>Install AVARA, choose an AI option and troubleshoot.</p><a href="setup.html">Open setup guide</a></article><article class="feature"><h3>Reviews</h3><p>Read reviews or sign in to submit one.</p><a href="reviews.html">Go to reviews</a></article><article class="feature" id="support"><h3>Support</h3><p>Questions about downloads, accounts or plans?</p><a href="mailto:{{CONTACT}}">Contact customer support</a></article></div>
+      <div class="faq">
+        <details><summary>What is AVARA Free?</summary><p>AVARA Free costs ₹0/month on Windows (1.3.5) and Apple Silicon Mac (1.3.3, download paused for a security check). It includes 15 AVARA AI messages a week from version 1.3.4 (on 1.3.3 it uses your own API key), plus 3 website generations, 3 presentations and 30 screen actions each license month (from 1.3.4: 3 screen actions a week); website and presentation quotas reset each license month. Google write actions and Agent Mode are not included. From 1.3.4 it includes 20 minutes of phone remote control a month. Phone remote is paused for now, while we improve its privacy.</p></details>
+        <details><summary>Is there a free trial?</summary><p>Yes. Eligible confirmed accounts can try AVARA Pro free for 7 days, once per account and computer. AVARA Free has no subscription charge and has usage limits. From version 1.3.4, up to three verified Free accounts on one computer share one allowance: 3 websites and 3 presentations a month, 3 screen actions and 15 AVARA AI messages a week, and 20 minutes of phone remote a month. Phone remote is paused for now, while we improve its privacy.</p></details>
+        <details><summary>What happens after the Pro trial?</summary><p>After seven days, the trial returns to AVARA Free without a charge. A paid plan requires a separate purchase.</p></details>
+        <details><summary>What is the referral programme?</summary><p>AVARA 1.3.3 awards one Plus month to a referrer after the referred account’s first successful paid purchase. A referred account can earn only one reward; self-referrals, free registrations and Pro trials do not qualify. If the purchase is refunded, the reward is reversed. Existing Pro access is not downgraded.</p></details>
+        <details><summary>How do I pay for a current paid plan?</summary><p>Choose Plus, Pro or a six-month paid plan inside AVARA to get a one-time code. Email the code to the AVARA owner at {{CONTACT_LINK}} and pay by cash or UPI. AVARA unlocks as soon as the owner approves. Free does not require payment.</p></details>
+        <details><summary>Does AVARA work offline?</summary><p>AVARA checks your plan online and keeps a signed copy of the last answer, so it keeps working offline for up to 7 days (never past your plan’s expiry). Your AI provider may still need internet.</p></details>
+        <details><summary>Can I change my plan?</summary><p>Yes. Before approval, choosing another plan gives you a new code. Later, open your plan screen in AVARA and choose Renew or change plan.</p></details>
+        <details><summary>What do I need for the AI features?</summary><p>Nothing extra: AVARA AI is built in, including 15 messages a week on AVARA Free from version 1.3.4. On Free in 1.3.3, add your own API key. With your own API key, or a local Ollama model (on Free from 1.3.4), chat has no AVARA message limit. Website, presentation and screen limits stay the same whichever AI you use. Some features may need their own key. Enter keys only in AVARA’s settings, never on this website; provider fees and limits may apply.</p></details>
+        <details><summary>How do I update AVARA?</summary><p>On Windows, 1.3.5 is a security update that needs one manual update from 1.3.4 or earlier: the app does not offer it and may say “You’re up to date”. Download it only from this website, close AVARA and run the installer over your existing installation. Do not uninstall the old version first; your account, plan and data stay. Please read <a href="/setup.html#update">how to update safely</a> first.</p></details>
+        <details><summary>I have a new computer or reinstalled Windows.</summary><p>Install AVARA and sign in with the same email: your plan moves to the new computer by itself (one computer at a time). To bring your settings, API keys and connected accounts too, make a backup first in AVARA → Settings → Backup (tick “Also include my API keys and connected accounts”) and restore it on the new computer.</p></details>
+        <details><summary>Is my data private?</summary><p>Chats, settings and files are generally stored on your computer. Account, purchase and licensing information is processed by AVARA’s service to provide those features. Some features send the data you choose to an AI or connected provider. See the <a href="privacy.html">Privacy Notice</a>.</p></details>
+      </div>
+    </div>
+  </section>
+  <hr class="divider">
+
+  <section id="account" aria-labelledby="account-title">
+    <div class="wrap">
+      <div class="section-head center"><span class="eyebrow">Account</span><h2 id="account-title">Your AVARA</h2><p>Sign in (or create an account) to download AVARA, see your plan and expiry, or leave a review.</p></div>
+      <div id="download-preview" class="block" hidden>
+        <h3>Installer details</h3><p class="fine">A free AVARA account is required to download an available release.</p>
+        <div class="form-grid">
+          <div class="public-release-card" data-platform="windows"><h4>Windows</h4><p class="fine detail" role="status">Checking availability…</p></div>
+          <div class="public-release-card" data-platform="mac"><h4>Apple Silicon Mac</h4><p class="fine detail" role="status">Checking availability…</p></div>
+        </div>
+      </div>
+      <div class="account">
+        <div id="account-panel">
+          <div class="tabs" role="group" aria-label="Account mode"><button type="button" id="login-tab" aria-pressed="true">Sign in</button><button type="button" id="signup-tab" aria-pressed="false">Create account</button></div>
+          <p class="fine">A free AVARA account is required before a download starts.</p>
+          <form id="account-form" class="form">
+            <label id="name-field" hidden>Your name<input id="name" autocomplete="name" maxlength="100"></label>
+            <label>Email<input id="email" type="email" autocomplete="username" required maxlength="254"></label>
+            <label>Password<input id="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></label>
+            <p class="fine">For a new account, use 12 to 128 characters for your password.</p>
+            <label id="confirm-field" hidden>Confirm password<input id="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128"></label>
+            <label id="marketing-field" class="check" hidden><input id="marketing" type="checkbox"><span>Optional: email me setup tips, product updates and offers. You can turn this off any time.</span></label>
+            <button class="btn" id="auth-submit" type="submit">Sign in</button>
+            <p class="fine">Read the <a href="terms.html">Terms</a> and <a href="privacy.html">Privacy Notice</a> before creating an account.</p>
+            <p class="fine" id="account-help">Forgot your password or cannot sign in? Email {{CONTACT_LINK}}.</p>
+          </form>
+        </div>
+        <div class="block-head" id="signed-in-row" hidden><p id="signed-in" class="signed-in"></p><button class="btn ghost" type="button" id="sign-out">Sign out</button></div>
+        <label id="marketing-pref" class="check" hidden><input id="marketing-toggle" type="checkbox"><span>Email me setup tips, product updates and offers. Account and security emails are sent either way.</span></label>
+        <form id="confirm-email-form" class="form" hidden>
+          <p>We emailed you a 6-digit code. Enter it to download AVARA and choose a plan. Check spam too.</p>
+          <label>Code<input id="email-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+          <div class="block-head"><button class="btn" type="submit">Confirm email</button><button class="btn ghost" type="button" id="resend-code">Send a new code</button></div>
+        </form>
+        <div class="block" id="my-avara" hidden>
+          <div class="block-head"><h3>Your plan</h3><button class="btn ghost" type="button" id="refresh-installations">Refresh</button></div>
+          <div class="list" id="installations-list"></div>
+          <div id="free-computer" hidden><h4>AVARA Free on your computer</h4><p class="fine" id="free-computer-text"></p><button class="btn ghost" type="button" id="free-computer-remove">Remove my account from that computer</button></div>
+          <form id="link-form" class="form"><label>Show a computer in this account<input id="link-code" autocomplete="off" spellcheck="false" maxlength="40" placeholder="Code shown in AVARA, e.g. AVR-7F3K-92QD" required></label><button class="btn ghost" type="submit">Add this computer</button></form>
+        </div>
+        <div class="notice" id="notice" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <a class="brand" href="/" aria-label="AVARA home"><span class="mark" aria-hidden="true">Λ</span>AVARA</a>
+    <nav aria-label="Footer"><a href="https://avara-ai.pages.dev/#orbit">Features</a><a href="/classic#pricing">Pricing</a><a href="https://avara-ai.pages.dev/about">About and founders</a><a href="/setup.html">Setup guide</a><a href="/changelog.html">Changelog</a><a href="/reviews.html">Reviews</a><a href="/early-access.html#early-access-form">Early access</a><a href="/account.html">Account</a><a href="/classic#help">Help</a><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a></nav>
+  </div>
+</footer>
+
+<script src="/plan-time.js"></script>
 <script>
-document.querySelectorAll('.choose').forEach(b=>b.addEventListener('click',()=>{document.querySelector('#plan').value=b.dataset.plan+' — ₹'+(b.dataset.plan==='Basic'?'150':'200')+'/month';document.querySelector('#bag-link').textContent='Bag (1)';document.querySelector('#order').scrollIntoView({behavior:'smooth'});}));
 const field = id => document.getElementById(id);
 let signup = false;
-function notice(message) {
-  field('notice').style.display = message ? 'block' : 'none';
-  field('notice').textContent = message;
-}
+function notice(message) { field('notice').textContent = message || ''; }
 async function api(path, body) {
-  if (location.protocol === 'file:') throw new Error('Open the hosted storefront to use accounts and orders.');
+  if (location.protocol === 'file:') throw new Error('Open the hosted website to use accounts.');
   const options = {cache: 'no-store', signal: AbortSignal.timeout(15000)};
   if (body) Object.assign(options, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(typeof data.detail === 'string' ? data.detail : 'Request failed. Check your entries and try again.');
-    error.status = response.status;
-    throw error;
-  }
+  if (!response.ok) { const error = new Error(typeof data.detail === 'string' ? data.detail : 'Request failed. Check your entries and try again.'); error.status = response.status; throw error; }
   return data;
 }
+function item(title, status, detail) {
+  const card = document.createElement('article'); card.className = 'item';
+  const text = document.createElement('div');
+  const heading = document.createElement('strong'); heading.textContent = title;
+  const state = document.createElement('span'); state.className = 'status'; state.textContent = status;
+  text.append(heading, state);
+  if (detail) { const extra = document.createElement('span'); extra.className = 'fine'; extra.textContent = detail; text.append(extra); }
+  card.append(text); return card;
+}
+const day = seconds => new Date(seconds * 1000).toLocaleDateString(undefined, {dateStyle: 'long'});
 function authMode(createAccount) {
   signup = createAccount;
-  for (const id of ['name', 'confirm']) {
-    field(id + '-field').hidden = !signup;
-    field(id).required = signup;
-  }
+  for (const id of ['name', 'confirm']) { field(id + '-field').hidden = !signup; field(id).required = signup; }
+  field('marketing-field').hidden = !signup;
   field('password').autocomplete = signup ? 'new-password' : 'current-password';
   field('signup-tab').setAttribute('aria-pressed', String(signup));
   field('login-tab').setAttribute('aria-pressed', String(!signup));
   field('auth-submit').textContent = signup ? 'Create account' : 'Sign in';
 }
-async function loadOrders() {
-  const list = field('orders-list');
-  list.textContent = 'Loading your orders…';
+for (const button of document.querySelectorAll('[data-term]')) {
+  button.addEventListener('click', () => {
+    const term = button.dataset.term;
+    document.querySelectorAll('[data-term]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    document.querySelectorAll('[data-term-panel]').forEach(panel => { panel.hidden = panel.dataset.termPanel !== term; });
+    document.querySelectorAll('[data-term-note]').forEach(note => { note.hidden = note.dataset.termNote !== term; });
+  });
+}
+document.querySelectorAll('.nav-menu a').forEach(link => link.addEventListener('click', () => { link.closest('details').open = false; }));
+const sampleAnswerButton = field('sample-answer-button');
+if (sampleAnswerButton) sampleAnswerButton.addEventListener('click', event => {
+  const answer = field('sample-answer'), open = answer.hidden;
+  answer.hidden = !open; event.currentTarget.setAttribute('aria-expanded', String(open));
+  event.currentTarget.textContent = open ? 'Hide answer' : 'Show answer';
+});
+async function loadFreeComputer() {
+  const box = field('free-computer'); if (!box) return;
   try {
-    const result = await api('/api/orders');
-    list.textContent = '';
-    if (!result.orders.length) {
-      list.textContent = 'You have not requested an order yet.';
-      return;
+    const data = await api('/api/account/free-computer'); box.hidden = !data.linked;
+    if (!data.linked) return;
+    const f = data.features, part = (name, key) => `${name} ${f[key].remaining} of ${f[key].limit} (resets ${day(f[key].resets)})`;
+    field('free-computer-text').textContent = `${data.accounts} of ${data.max_accounts} AVARA Free accounts share these allowances. Left: `
+      + [part('websites', 'website'), part('presentations', 'presentation'), part('screen actions', 'screen'), part('AI messages', 'ai'), part('remote minutes', 'remote_minutes')].join(', ') + '.';
+  } catch { box.hidden = true; }
+}
+async function removeFreeComputer() {
+  if (!confirm('Remove your account from that computer? AVARA Free stops there for you, used allowances stay used, and the place opens to another account after 7 days.')) return;
+  try { await api('/api/account/free-computer/remove', {}); } catch (error) { field('free-computer-text').textContent = error.message; return; }
+  loadInstallations();
+}
+async function loadInstallations() {
+  const list = field('installations-list'); list.textContent = 'Loading your plan…';
+  loadFreeComputer();
+  try {
+    const result = await api('/api/account/installations'); list.textContent = '';
+    const labels = {active: 'Active', paused: 'Paused', cancelled: 'Cancelled', expired: 'Expired'};
+    for (const row of result.installations) {
+      const where = row.platform === 'mac' ? 'Mac' : row.platform === 'windows' ? 'Windows' : 'Computer';
+      const note = row.needs_new_app && row.state === 'active'
+        ? 'Get AVARA 1.1.0 from Download above and install it on the same computer: your plan carries over automatically.' : '';
+      list.append(item('AVARA ' + row.plan_name.replace(/^AVARA /, '') + ' · ' + where, (labels[row.state] || row.state) + ({active: ' until ', paused: ' · was due to end '}[row.state] || ' · ended ') + AvaraTime.date(row.expires_at), note));
+      if (row.state !== 'cancelled') list.lastChild.append(AvaraTime.countdown(row, {onState: () => loadInstallations?.()}));
     }
-    result.orders.forEach(order => {
-      const card = document.createElement('article');
-      card.className = 'order-card';
-      const details = document.createElement('div');
-      const title = document.createElement('strong');
-      title.textContent = 'Order #' + order.id + ' · ' + order.plan;
-      const status = document.createElement('span');
-      status.className = 'order-status';
-      status.textContent = order.status === 'approved' ? 'Approved and ready' : 'Awaiting approval';
-      const email = document.createElement('span');
-      email.className = 'fine';
-      email.textContent = order.status === 'approved' ? 'Delivery email: ' + order.delivery_email_status : 'You will be emailed after approval.';
-      details.append(title, status, email);
-      card.append(details);
-      if (order.download_ready) {
-        const download = document.createElement('a');
-        download.className = 'btn';
-        download.href = '/api/order/' + order.id + '/download';
-        download.textContent = 'Download AVARA';
-        card.append(download);
-      } else if (order.status === 'approved') {
-        const unavailable = document.createElement('span');
-        unavailable.className = 'fine';
-        unavailable.textContent = 'Release file temporarily unavailable';
-        card.append(unavailable);
+    for (const row of result.pending) list.append(item(row.plan_name + ' · ₹' + Number(row.price_inr).toLocaleString('en-IN'), 'Waiting for owner approval', 'Code valid until ' + day(row.code_expires)));
+    if (result.pay_link) { const pay = document.createElement('a'); pay.className = 'btn'; pay.href = '/pay'; pay.textContent = 'Pay or check payment'; list.append(pay); }
+    if (!list.children.length) list.textContent = 'No computer is linked yet. Enter the code shown in AVARA below to see its plan here.';
+  } catch (error) { list.textContent = error.message; }
+}
+const storefrontPage = document.body.dataset.storefrontPage || 'home';
+const pageParams = new URLSearchParams(location.search);
+let signedInName = null;
+let pendingDownload = ['windows','mac'].includes(pageParams.get('platform') || pageParams.get('download'))
+  ? (pageParams.get('platform') || pageParams.get('download')) : null;
+let pendingDownloadRequest = storefrontPage !== 'download-page' && (pageParams.get('next') === 'download-page' || Boolean(pendingDownload));
+let accountReadyForDownload = false;
+// Windows customers go to the Microsoft Store (sent on by the server) once its listing is switched on.
+function storeFirst(platform) {
+  return 'windowsStore' in document.body.dataset && (platform === 'windows' || (!platform && /Windows NT/.test(navigator.userAgent)));
+}
+function startDownload(platform) {
+  pendingDownload = null;
+  pendingDownloadRequest = false;
+  location.href = '/download/' + encodeURIComponent(platform);
+}
+function showSession(name, confirm) {
+  signedInName = name || null;
+  accountReadyForDownload = Boolean(name && !confirm);
+  if (name && pendingDownloadRequest && !confirm) {
+    pendingDownloadRequest = false;
+    const platform = pendingDownload || pageParams.get('platform') || pageParams.get('download');
+    location.href = '/download-page.html' + (['windows','mac'].includes(platform) ? '?platform=' + encodeURIComponent(platform) : '');
+    return;
+  }
+  if (!field('account-panel')) return;
+  field('confirm-email-form').hidden = !(name && confirm);
+  if (field('download-retry')) field('download-retry').hidden = !(pendingDownload && !name);
+  field('account-panel').hidden = Boolean(name);
+  if (name) loadMarketing(); else field('marketing-pref').hidden = true;
+  field('my-avara').hidden = !name;
+  field('signed-in-row').hidden = !name;
+  field('signed-in').textContent = name ? 'Signed in as ' + name : '';
+  field('password').value = ''; field('confirm').value = '';
+  if (name) loadInstallations();
+}
+const retryDownloadLink = field('download-retry');
+if (retryDownloadLink && ['windows','mac'].includes(pageParams.get('platform') || pageParams.get('download'))) {
+  const retryPlatform = pageParams.get('platform') || pageParams.get('download');
+  retryDownloadLink.href = '/account.html?next=download-page&platform=' + encodeURIComponent(retryPlatform) + '&download=' + encodeURIComponent(retryPlatform);
+}
+let modalReturnFocus = null, modalScrollY = 0, modalCloseTimer = 0;
+function openAvaraModal(id, focusSelector) {
+  const dialog = field(id);
+  if (!dialog || typeof dialog.showModal !== 'function') return false;
+  if (dialog.open) return true;
+  modalReturnFocus = document.activeElement;
+  modalScrollY = window.scrollY;
+  document.body.classList.add('modal-open');
+  document.body.style.top = '-' + modalScrollY + 'px';
+  dialog.classList.remove('is-closing');
+  dialog.showModal();
+  if (id === 'account-dialog' && pendingDownloadRequest) loadDownloads();
+  requestAnimationFrame(() => (dialog.querySelector(focusSelector || '.modal-close, input, button, a, select, textarea'))?.focus({preventScroll:true}));
+  return true;
+}
+function closeAvaraModal(dialog) {
+  if (!dialog?.open || dialog.dataset.closing === 'true') return;
+  dialog.dataset.closing = 'true';
+  dialog.classList.add('is-closing');
+  clearTimeout(modalCloseTimer);
+  modalCloseTimer = setTimeout(() => {
+    dialog.close(); dialog.dataset.closing = 'false'; dialog.classList.remove('is-closing');
+    document.body.classList.remove('modal-open'); document.body.style.top = '';
+    window.scrollTo({top:modalScrollY,behavior:'instant'});
+    if (modalReturnFocus?.isConnected) modalReturnFocus.focus({preventScroll:true});
+    if (dialog.id === 'account-dialog') {
+      pendingDownloadRequest = false; pendingDownload = null;
+      const preview = field('download-preview');
+      if (preview) preview.hidden = true;
+    }
+  },155);
+}
+function setEarlyAccessMessage(message, kind='') {
+  const status = field('early-access-availability');
+  if (status) { status.textContent = message; status.className = 'form-status early-access-availability' + (kind ? ' ' + kind : ''); status.hidden = false; }
+  const formStatus = field('early-access-status');
+  if (formStatus && document.body.dataset.storefrontPage === 'early-access') { formStatus.textContent = message; formStatus.className = 'form-status' + (kind ? ' ' + kind : ''); }
+}
+function launchEarlyAccess(plan='') {
+  if (!window.__avaraEarlyAccessReady) {
+    const checked = window.__avaraEarlyAccessChecked === true;
+    setEarlyAccessMessage(checked ? 'Early-access registration is currently closed. Please check back later.' : 'We could not confirm early-access availability. Please try again later.', checked ? '' : 'error');
+    if (document.body.dataset.storefrontPage === 'early-access') {
+      field('early-access-form')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+      field('early-access-form')?.elements.name?.focus({preventScroll:true});
+    } else if (field('early-access')) field('early-access').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+    else location.href='/early-access.html#early-access-form';
+    return;
+  }
+  const select = field('early-access-dialog')?.querySelector('select[name="preferred_plan"]');
+  if (select && [...select.options].some(option=>option.value===plan)) select.value=plan;
+  if (openAvaraModal('early-access-dialog','#early-access-dialog input[name="name"]')) return;
+  if (!field('early-access-form')) { location.href='/early-access.html#early-access-form'; return; }
+  field('early-access-form').scrollIntoView({behavior:'smooth'});
+  field('early-access-form').elements.name?.focus({preventScroll:true});
+}
+for (const dialog of document.querySelectorAll('.site-modal')) {
+  dialog.querySelector('.modal-close')?.addEventListener('click',()=>closeAvaraModal(dialog));
+  dialog.addEventListener('cancel',event=>{event.preventDefault();closeAvaraModal(dialog);});
+  dialog.addEventListener('click',event=>{if(event.target===dialog)closeAvaraModal(dialog);});
+  dialog.addEventListener('keydown',event=>{
+    if (event.key !== 'Tab') return;
+    const focusable=[...dialog.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')]
+      .filter(el=>el.tabIndex>=0&&!el.closest('[hidden],[aria-hidden="true"]')&&el.getClientRects().length);
+    if(!focusable.length){event.preventDefault();dialog.focus();return;}
+    const first=focusable[0],last=focusable[focusable.length-1];
+    if(event.shiftKey&&(document.activeElement===first||!dialog.contains(document.activeElement))){event.preventDefault();last.focus();}
+    else if(!event.shiftKey&&(document.activeElement===last||!dialog.contains(document.activeElement))){event.preventDefault();first.focus();}
+  });
+}
+document.addEventListener('click',event=>{
+  if (event.defaultPrevented) return;
+  if (!(event.target instanceof Element)) return;
+  const link=event.target.closest('a[href]');
+  if(!link) return;
+  const target=new URL(link.href,location.href);
+  if(target.origin!==location.origin) return;
+  if(link.matches('[data-early-access-trigger]')){
+    event.preventDefault(); launchEarlyAccess(target.searchParams.get('plan')||''); return;
+  }
+  const isAccount=target.pathname==='/account.html'||target.hash==='#account';
+  if(isAccount && document.body.dataset.storefrontPage!=='account' && field('account-dialog')){
+    event.preventDefault(); openAvaraModal('account-dialog','#email'); return;
+  }
+  const isDownload=target.pathname==='/download'||target.pathname==='/download/'||
+    (document.body.dataset.storefrontPage==='home' && target.pathname==='/' && target.hash==='#download');
+  if(isDownload){
+    const platform=target.searchParams.get('platform')||'';
+    if(storeFirst(platform)){event.preventDefault();location.href='/download?platform=windows';return;}
+    event.preventDefault();
+    if(accountReadyForDownload){location.href='/download-page.html'+(platform?'?platform='+encodeURIComponent(platform):'');return;}
+    pendingDownload=platform; pendingDownloadRequest=true;
+    if(!openAvaraModal('account-dialog','#email'))
+      location.href='/account.html?next=download-page'+(platform?'&platform='+encodeURIComponent(platform)+'&download='+encodeURIComponent(platform):'');
+  }
+});
+
+// Resolve legacy homepage hash links (including Reviews sign-in) into the dialogs,
+// because the server removes the old embedded account section from the homepage.
+if (storefrontPage === 'home' && location.hash === '#download' && storeFirst('')) location.replace('/download?platform=windows');
+else if (storefrontPage === 'home' && ['#account','#download'].includes(location.hash)) {
+  if (location.hash === '#download') { pendingDownload = 'windows'; pendingDownloadRequest = true; }
+  requestAnimationFrame(() => openAvaraModal('account-dialog','#email'));
+}
+
+async function loadDownloads() {
+  const preview = document.getElementById('download-preview');
+  const showPreview = pendingDownloadRequest && (storefrontPage === 'account' || field('account-dialog')?.open);
+  if (preview) preview.hidden = !showPreview;
+  const cards = Array.from(document.querySelectorAll('.download-card, .public-release-card'))
+    .filter(card => !card.closest('[hidden]'));
+  if (!cards.length) return;
+  try {
+    const result = await api('/api/downloads');
+    for (const card of cards) {
+      const info = result.platforms[card.dataset.platform] || {};
+      const link = card.querySelector('.btn:not(.store-link)'), detail = card.querySelector('.detail');
+      if (link) {
+        link.setAttribute('aria-disabled', String(!info.available));
+        link.textContent = info.available ? 'Download for ' + (card.dataset.platform === 'mac' ? 'Mac' : 'Windows') : 'Not available yet';
       }
-      list.append(card);
+      if (info.store) {  // Microsoft Store first, the installer second
+        if (!card.querySelector('.store-link'))
+          (link || detail).before(Object.assign(document.createElement('a'), {className: 'btn store-link', href: info.store, textContent: 'Get it from Microsoft Store'}));
+        if (link) { link.classList.add('ghost'); if (info.available) link.textContent = 'Or download the EXE installer'; }
+      }
+      const facts = [];
+      if (info.available && info.version) facts.push('Version ' + info.version);
+      if (info.available && Number.isFinite(info.size) && info.size > 0) facts.push('File size ' + Math.round(info.size / 1048576) + ' MB');
+      if (info.requirement) facts.push(info.requirement);
+      if (!info.available) facts.push(info.message || 'Not available right now');
+      if (info.store && !link) facts.push('To get the EXE installer instead, sign in below');
+      detail.textContent = facts.join(' · ');
+      let sum = card.querySelector('.checksum');
+      if (!sum) { sum = document.createElement('p'); sum.className = 'fine checksum'; card.append(sum); }
+      sum.hidden = !(info.available && info.sha256 && Number.isFinite(info.size) && info.size > 0);
+      if (!sum.hidden) {
+        const command = card.dataset.platform === 'mac' ? 'shasum -a 256 <file>' : 'Get-FileHash <file>';
+        sum.textContent = '';
+        sum.append('SHA-256: ', Object.assign(document.createElement('code'), {textContent: info.sha256}),
+                   document.createElement('br'), 'Compare after downloading: ', Object.assign(document.createElement('code'), {textContent: command}));
+      }
+    }
+  } catch {
+    cards.forEach(card => {
+      const link = card.querySelector('.btn:not(.store-link)');
+      if (link) { link.textContent = 'Not available right now'; link.setAttribute('aria-disabled', 'true'); }
+      card.querySelector('.detail').textContent = 'Installer details are temporarily unavailable.';
     });
-  } catch (error) {
-    list.textContent = error.message;
   }
 }
-function showSession(name) {
-  field('account-panel').hidden = Boolean(name);
-  field('order-form').hidden = !name;
-  field('customer-orders').hidden = !name;
-  field('signed-in').hidden = !name;
-  field('signed-in').textContent = name ? 'Signed in as ' + name : '';
-  field('password').value = '';
-  field('confirm').value = '';
-  if (name) loadOrders();
+function askToSignIn(platform) {
+  pendingDownload = platform;
+  pendingDownloadRequest = true;
+  if (field('account-dialog')) { openAvaraModal('account-dialog','#email'); return; }
+  if (storefrontPage === 'account') return; // Already on the sign-in page. Keep the selected platform.
+  location.href = '/account.html?next=download-page&platform=' + encodeURIComponent(platform) + '&download=' + encodeURIComponent(platform);
 }
-field('refresh-orders').onclick = loadOrders;
-field('signup-tab').onclick = () => { authMode(true); notice(''); };
-field('login-tab').onclick = () => { authMode(false); notice(''); };
-field('account-form').onsubmit = async event => {
+for (const link of document.querySelectorAll('.download-card .btn')) {
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    if (link.getAttribute('aria-disabled') === 'true') return;
+    const platform = link.closest('.download-card').dataset.platform;
+    if (signedInName) startDownload(platform); else askToSignIn(platform);
+  });
+}
+if (field('refresh-installations')) field('refresh-installations').onclick = loadInstallations;
+// a reload after signing out leaves nothing of this account on the page for the next person
+if (field('sign-out')) field('sign-out').onclick = async () => {
+  field('sign-out').disabled = true;
+  try { await api('/api/logout', {}); location.reload(); }
+  catch (error) { field('sign-out').disabled = false; notice(error.message); }
+};
+if (field('free-computer-remove')) field('free-computer-remove').onclick = removeFreeComputer;
+if (field('signup-tab')) field('signup-tab').onclick = () => { authMode(true); notice(''); };
+if (field('login-tab')) field('login-tab').onclick = () => { authMode(false); notice(''); };
+if (field('account-form')) field('account-form').onsubmit = async event => {
   event.preventDefault();
-  const button = field('auth-submit');
-  if (button.disabled) return;
+  const button = field('auth-submit'); if (button.disabled) return;
   const data = {email: field('email').value, password: field('password').value};
   const creating = signup;
-  if (creating) {
-    if (data.password !== field('confirm').value) return notice('Passwords do not match.');
-    data.name = field('name').value;
-  }
+  if (creating) { if (data.password !== field('confirm').value) return notice('Passwords do not match.'); data.name = field('name').value; data.marketing = field('marketing').checked; }
   button.disabled = field('signup-tab').disabled = field('login-tab').disabled = true;
   notice(creating ? 'Creating account…' : 'Signing in…');
   try {
     const result = await api(creating ? '/api/account' : '/api/login', data);
-    if (creating) authMode(false);
-    showSession(result.name);
-    notice(creating ? result.message : '');
-  } catch (error) {
-    if (creating && error.status === 409) authMode(false);
-    notice(error.message);
-  } finally {
-    button.disabled = field('signup-tab').disabled = field('login-tab').disabled = false;
-  }
+    if (creating) { authMode(false); notice(result.message); } else { showSession(result.name, result.confirm); notice(''); }
+  } catch (error) { if (creating && error.status === 409) authMode(false); notice(error.message); }
+  finally { button.disabled = field('signup-tab').disabled = field('login-tab').disabled = false; }
 };
-async function reportOrder(result) {
-  const messages = {
-    pending: 'Checking the owner email notification…',
-    accepted: 'The email provider accepted the owner notification.',
-    failed: 'The email provider rejected the notification.',
-    disabled: 'The owner email notification is unavailable.',
-    unconfirmed: 'The owner email notification could not be confirmed.',
-  };
-  let status = result.notification;
-  notice([result.message, messages[status]].filter(Boolean).join(' '));
-  const deadline = Date.now() + 20000;
-  while (status === 'pending' && Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 1200));
-    try {
-      status = (await api('/api/order/' + result.order_id + '/notification')).status;
-    } catch {
-      status = 'unconfirmed';
-    }
-  }
-  if (status) notice(result.message + ' ' + (status === 'pending' ? messages.unconfirmed : messages[status]));
+async function loadMarketing() {
+  try { const choice = await api('/api/account/marketing'); field('marketing-toggle').checked = choice.on; field('marketing-pref').hidden = !choice.available; }
+  catch (error) { field('marketing-pref').hidden = true; }
 }
-field('order-form').onsubmit = async event => {
-  event.preventDefault();
-  const button = field('order-submit');
-  if (button.disabled) return;
-  button.disabled = true;
-  notice('Saving your cash order…');
-  try {
-    const result = await api('/api/order', {plan: field('plan').value, addon: field('addon').value, accepted: field('accept').checked});
-    field('accept').checked = false;
-    await reportOrder(result);
-    await loadOrders();
-  } catch (error) {
-    if (error.status === 401) showSession(null);
-    notice(error.status ? error.message : 'Could not confirm the order. Check with AVARA before submitting again.');
-  } finally {
-    button.disabled = false;
-  }
+if (field('marketing-toggle')) field('marketing-toggle').onchange = async event => {
+  try { await api('/api/account/marketing', {on: event.target.checked}); notice('Email preference saved.'); }
+  catch (error) { event.target.checked = !event.target.checked; notice(error.message); }
 };
+async function confirmEmail(code) {
+  try {
+    const result = await api('/api/email/confirm', {code});
+    field('email-code').value = ''; notice(result.message);
+    if (!result.confirm) showSession(signedInName);
+  } catch (error) { notice(error.message); }
+}
+if (field('confirm-email-form')) field('confirm-email-form').onsubmit = event => { event.preventDefault(); confirmEmail(field('email-code').value.trim()); };
+if (field('resend-code')) field('resend-code').onclick = () => confirmEmail('');
+field('download-retry')?.addEventListener('click', event => {
+  if (!pendingDownload) return;
+  event.preventDefault(); askToSignIn(pendingDownload);
+});
+if (field('link-form')) field('link-form').onsubmit = async event => {
+  event.preventDefault();
+  try { const result = await api('/api/account/link-installation', {code: field('link-code').value}); field('link-code').value = ''; notice(result.message); loadInstallations(); }
+  catch (error) { if (error.status === 401) showSession(null); notice(error.message); }
+};
+// 1.3.3 early access: buttons stay disabled until the server confirms that
+// private storage, Brevo and the owner notification address are configured.
+(() => {
+  const form = field('early-access-form'), status = field('early-access-status');
+  if (!form || !status) return;
+  const buttons = [...document.querySelectorAll('.early-plan-button')];
+  const select = form.elements.preferred_plan;
+  const submit = form.querySelector('button[type="submit"]');
+  const setStatus = (message, kind = '') => { status.textContent = message; status.className = 'form-status' + (kind ? ' ' + kind : ''); };
+  submit.disabled = true;
+  fetch('/api/early-access/status', {headers: {'Accept': 'application/json', 'Cache-Control': 'no-cache'}}).then(response => {
+    if (!response.ok) throw new Error('status');
+    return response.json();
+  }).then(result => {
+    window.__avaraEarlyAccessChecked = true;
+    window.__avaraEarlyAccessReady = Boolean(result.ready);
+    if (!result.ready) { setStatus('The early-access list is closed right now. Please check back later.'); setEarlyAccessMessage('Early-access registration is currently closed. Please check back later.'); return; }
+    const availability = field('early-access-availability'); if (availability) availability.hidden = true;
+    buttons.forEach(button => { button.disabled = false; button.removeAttribute('aria-disabled'); button.textContent = 'Join Early Access'; });
+    submit.disabled = false;
+    setStatus('Early access registration is open.');
+  }).catch(() => { window.__avaraEarlyAccessChecked = false; window.__avaraEarlyAccessReady = false; setStatus('We could not check early-access availability. Please refresh or try again later.', 'error'); setEarlyAccessMessage('We could not check early-access availability. Please refresh or try again later.','error'); });
+  buttons.forEach(button => button.addEventListener('click', () => {
+    select.value = button.dataset.earlyPlan || 'free'; form.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); form.elements.name.focus({preventScroll: true});
+  }));
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const data = Object.fromEntries(new FormData(form).entries());
+    data.email_consent = form.elements.email_consent.checked;
+    submit.disabled = true; setStatus('Saving your early-access request…');
+    try { const result = await api('/api/early-access', data); form.reset(); select.value = 'free'; setStatus(result.message, 'success'); }
+    catch (error) { setStatus(error.message || 'Registration could not be completed.', 'error'); }
+    finally { submit.disabled = false; }
+  };
+})();
+// Easter egg: five quick clicks on the footer logo, or typing "owner", opens the owner page.
+// It is only a shortcut; the owner page still asks for the private owner key.
+(() => {
+  const logo = document.querySelector('footer .brand');
+  let clicks = [], typed = '';
+  logo?.addEventListener('click', event => {
+    event.preventDefault();
+    const now = Date.now();
+    clicks = clicks.filter(time => now - time < 3000).concat(now);
+    if (clicks.length >= 5) location.href = '/owner';
+    else if (clicks.length === 1) scrollTo({top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+  });
+  document.addEventListener('keydown', event => {
+    if (event.target.closest('input, textarea, select, [contenteditable]') || event.key.length !== 1) return;
+    typed = (typed + event.key.toLowerCase()).slice(-5);
+    if (typed === 'owner') location.href = '/owner';
+  });
+})();
 if (location.protocol !== 'file:') {
-  api('/api/session').then(result => {
-    if (!field('auth-submit').disabled) showSession(result.name);
-  }).catch(() => {});
+  if (['account','download-page'].includes(storefrontPage)) loadDownloads();
+  if (['home','account','early-access','download-page'].includes(storefrontPage)) api('/api/session?probe=1')
+    .then(result => { if (result.name) showSession(result.name, result.confirm); else if (pendingDownload) askToSignIn(pendingDownload); })
+    .catch(() => { if (pendingDownload) askToSignIn(pendingDownload); });
 }
 </script>
-<script src="/reward.js?v=1" defer></script></body></html>
+<script>
+// AVARA AI wording appears only when it is on for everyone (not during the beta).
+fetch('/api/v2/ai/wake').then(r => r.json()).then(s => {
+  if (!s.public) return;
+  document.querySelectorAll('[data-ai-on]').forEach(e => { e.hidden = false; });
+  document.querySelectorAll('[data-ai-off]').forEach(e => { e.hidden = true; });
+}).catch(() => {});
+</script>
+<script src="/reward.js?v=1" defer></script>
+</body>
+</html>

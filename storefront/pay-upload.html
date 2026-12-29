@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>AVARA Pay — send screenshot</title>
+<style>
+:root{color-scheme:dark;--line:#233b2d;--green:#85f6ad;--muted:#9aaa9f}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 70% 0,#163a25 0,transparent 50%),#080d0b;color:#eef7f0;font:16px/1.5 system-ui,sans-serif;min-height:100vh;padding:18px}
+.brand{font-weight:900;letter-spacing:4px;text-align:center;margin:6px 0 16px}.brand span{color:var(--green);font-size:13px;letter-spacing:1px}
+main{max-width:420px;margin:auto;background:linear-gradient(140deg,#14231a,#101914);border:1px solid var(--line);border-radius:14px;padding:20px}
+h1{font-size:28px;margin:4px 0}p{color:var(--muted)}label{display:block;margin:16px 0 6px;font-weight:600}
+input{width:100%;font:inherit;min-height:48px;padding:11px;border:1px solid var(--line);background:#0b130e;color:#fff;border-radius:9px}
+input[type=file]{border-style:dashed}img{max-width:100%;max-height:340px;display:block;margin:12px auto;border-radius:9px}
+button{font:inherit;width:100%;min-height:50px;margin-top:14px;border-radius:10px;border:1px solid var(--line);background:#18261d;color:#eef7f0;cursor:pointer}
+button.primary{background:var(--green);border-color:var(--green);color:#092013;font-weight:750}button:disabled{opacity:.55}
+button:focus-visible,input:focus-visible{outline:2px solid var(--green);outline-offset:2px}progress{width:100%;margin-top:10px;accent-color:var(--green)}[hidden]{display:none!important}
+</style></head>
+<body>
+<div class="brand">AVARA <span>PAY</span></div>
+<main>
+<h1>Send your proof</h1>
+<p id="order">Checking your link…</p>
+<form id="form" hidden novalidate>
+  <label for="file">Payment screenshot</label>
+  <input id="file" type="file" accept="image/jpeg,image/png,image/webp" required>
+  <img id="preview" alt="Preview of the screenshot you chose" hidden>
+  <button id="remove" type="button" hidden>Remove picture</button>
+  <p>Crop out anything you do not need to share. Never include a UPI PIN or OTP.</p>
+  <label for="utr">UPI reference number (UTR, 12 digits)</label>
+  <input id="utr" inputmode="numeric" autocomplete="off" maxlength="14" required>
+  <progress id="progress" max="100" value="0" hidden></progress>
+  <button id="send" class="primary" type="submit">Send screenshot</button>
+</form>
+<p id="message" role="status" aria-live="polite"></p>
+</main>
+<script>
+(()=>{'use strict';
+const $=id=>document.getElementById(id),token=location.hash.slice(1);
+let uploadId=null,url='';
+const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+const say=t=>{$('message').textContent=t};
+async function start(tries=0){
+  try{const r=await fetch('/api/pay/upload',{headers:{'X-Pay-Token':token},cache:'no-store'});const d=await r.json();
+    if(!r.ok){if(r.status>=500&&tries<6){throw new Error(d.detail)}$('order').textContent=d.detail;return}
+    $('order').textContent=`${d.reference} · ${d.plan} · ${d.amount}`;if(d.reason)say('Please fix this: '+d.reason);$('form').hidden=false}
+  catch{if(tries<6){$('order').textContent='The server is waking up. This can take a minute…';setTimeout(()=>start(tries+1),5000)}else $('order').textContent='Could not connect. Check your internet and reload.'}
+}
+function clearPicture(){if(url)URL.revokeObjectURL(url);url='';$('preview').hidden=true;$('remove').hidden=true;uploadId=null}
+$('file').onchange=()=>{clearPicture();const f=$('file').files[0];say('');if(!f)return;
+  if(/\.hei[cf]$/i.test(f.name)||/hei[cf]/.test(f.type)){say('HEIC photos are not supported. Take a screenshot of the payment and choose that.');$('file').value='';return}
+  if(f.size>5*1024*1024||!['image/png','image/jpeg','image/webp'].includes(f.type)){say('Choose a JPG, PNG or WEBP picture under 5 MB.');$('file').value='';return}
+  url=URL.createObjectURL(f);$('preview').src=url;$('preview').hidden=false;$('remove').hidden=false};
+$('remove').onclick=()=>{$('file').value='';clearPicture()};
+$('utr').oninput=()=>{uploadId=null};
+function send(file,utr,tries){
+  // The same upload id is reused on every retry, so a lost answer cannot create a second submission.
+  const x=new XMLHttpRequest();x.open('POST','/api/pay/upload');x.timeout=90000;
+  x.setRequestHeader('X-Pay-Token',token);x.setRequestHeader('X-Pay-Utr',utr);x.setRequestHeader('X-Upload-Id',uploadId);x.setRequestHeader('Content-Type','application/octet-stream');
+  x.upload.onprogress=e=>{if(e.lengthComputable)$('progress').value=e.loaded*100/e.total};
+  const again=()=>{if(tries<3){say('Connection problem. Trying again…');setTimeout(()=>send(file,utr,tries+1),4000*(tries+1))}else{say('Not sent yet. Check your internet and press Send again.');$('send').disabled=false}};
+  x.onerror=x.ontimeout=again;
+  x.onload=()=>{let d={};try{d=JSON.parse(x.responseText)}catch{}
+    if(x.status===200){$('form').hidden=true;say(d.message);return}
+    if([502,503,504].includes(x.status))return again();
+    say(d.detail||'Something went wrong. Please try again.');$('send').disabled=false;$('progress').hidden=true};
+  x.send(file);
+}
+$('form').onsubmit=e=>{e.preventDefault();const f=$('file').files[0],utr=$('utr').value.replace(/\s/g,'');
+  if(!f){say('Choose your payment screenshot.');return}if(!/^\d{12}$/.test(utr)){say('The UPI reference is 12 digits. It is shown in your UPI app under the payment.');return}
+  uploadId=uploadId||newId();$('send').disabled=true;$('progress').hidden=false;say('Sending…');send(f,utr,0)};
+start();
+})();
+</script></body></html>

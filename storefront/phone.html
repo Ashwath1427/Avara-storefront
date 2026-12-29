@@ -1,0 +1,733 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AVARA on your phone</title>
+<link rel="manifest" href="/phone.webmanifest"><link rel="apple-touch-icon" href="/phone-icon.png">
+<meta name="theme-color" content="#000000">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}[hidden]{display:none!important}
+body{min-height:100dvh;display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px 22px;color:#f5f6f3;
+ font:16px/1.5 system-ui,"Segoe UI",sans-serif;background:radial-gradient(520px 420px at 50% 12%,rgba(62,145,59,.30),transparent 65%) #060906}
+main{width:100%;max-width:420px;flex:1;display:flex;flex-direction:column;align-items:center}
+h1{font-size:24px;margin:6px 0}p{color:#b2b5ac;margin:6px 0}
+.orb{width:140px;height:140px;border-radius:50%;margin:26px 0 20px;background:radial-gradient(circle at 36% 32%,#e8f1d6,#92b44d 40%,#285e27 72%,#10240f);box-shadow:0 0 0 12px rgba(146,180,77,.10),0 0 60px rgba(146,180,77,.40)}
+.orb.talking{animation:pulse 1s ease-in-out infinite}.orb.hearing{box-shadow:0 0 0 18px rgba(146,180,77,.28),0 0 70px rgba(146,180,77,.6)}
+@keyframes pulse{50%{transform:scale(1.07)}}
+@media (prefers-reduced-motion:reduce){.orb.talking{animation:none}}
+button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:15px;cursor:pointer;color:#0a1709;background:#92b44d}
+button.wide{width:100%;margin-top:12px}button.line{background:none;border:1px solid rgba(146,180,77,.45);color:#92b44d}
+input{width:100%;margin-top:12px;padding:14px;border-radius:12px;border:1px solid #353b35;background:#181d18;color:#fff;font:700 22px/1 ui-monospace,monospace;letter-spacing:.2em;text-align:center;text-transform:uppercase}
+.round{display:flex;gap:34px;margin-top:auto;padding-top:24px}.round div{font-size:13px;color:#b2b5ac}
+.round button{display:block;width:68px;height:68px;border-radius:50%;margin:0 auto 6px;background:#252b25;color:#fff;font-size:24px}
+.round button.green{background:#22c55e}.round button.red{background:#ef4444}.round button[aria-pressed="true"]{background:#f5f6f3;color:#000}
+.say{width:100%;text-align:left;background:rgba(255,255,255,.06);border-radius:14px;padding:11px 14px;margin-top:10px}.say.you{background:rgba(146,180,77,.14)}
+ul{list-style:none;width:100%;margin-top:10px}li{background:rgba(255,255,255,.05);border-radius:12px;padding:10px 14px;margin-top:8px;text-align:left}
+#note{color:#fcd34d;min-height:1.5em;margin-top:12px}
+#remote{width:100%}#screen{width:100%;border-radius:10px;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;min-height:120px;display:block}
+#remote .bar{display:flex;gap:8px;margin-top:10px}#remote .bar button{flex:1;padding:12px}#rstop{background:#ef4444;color:#fff}
+#keys{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}#keys button{flex:1 0 22%;padding:10px;background:#252b25;color:#fff}
+#rtext{font:16px system-ui;letter-spacing:0;text-transform:none;text-align:left}#hidden{padding:40px 10px;color:#fcd34d}
+#task-form{margin:14px 0;text-align:left}#task-form input{font:16px system-ui;letter-spacing:normal;text-transform:none;text-align:left}#task-form button{width:100%;margin-top:8px}#cmsg{white-space:pre-line}
+#card{background:rgba(255,255,255,.08);border-radius:14px;padding:12px;margin-top:10px;text-align:left}#card .bar button{padding:10px}
+ .mini{display:flex;align-items:center;gap:9px;text-align:left;padding:12px;border:1px solid #24514d;border-radius:14px;margin-top:14px}
+ .mini small{color:#a9a9b8;margin-left:auto}.mini-orb{width:28px;height:28px;border-radius:50%;background:radial-gradient(circle at 32% 30%,#ccfbf1,#2dd4bf 45%,#0f766e);box-shadow:0 0 14px #2dd4bf55}
+ #chat-mode{margin-top:8px;padding:8px;background:#16161f;color:#fff;border:1px solid #24514d;border-radius:8px}
+ #chatlog{max-height:220px;overflow:auto;text-align:left}#chatlog .say{font-size:14px}
+</style><link rel="stylesheet" href="/site3d/theme.css?v=1"></head><body>
+<main>
+ <section id="pair" hidden>
+  <div class="orb"></div><h1>Connect your phone</h1>
+  <p id="ios" hidden><b>iPhone:</b> tap Share, then <b>Add to Home Screen</b>, and open the new AVARA icon.</p>
+  <div id="pair-form">
+   <p>Enter the code shown in AVARA › Phone, then allow notifications.</p>
+   <input id="code" maxlength="9" autocomplete="off" aria-label="Code from AVARA">
+   <button class="wide" id="allow">Allow notifications</button>
+   <p><a id="app" hidden>Have the AVARA Calls app? Open this code in the app</a></p>
+  </div>
+ </section>
+ <section id="home" hidden style="width:100%">
+  <div class="orb" style="margin:26px auto 20px"></div><h1>Connected</h1>
+  <p>AVARA can call this phone. Silent mode and Do Not Disturb can keep it quiet.</p>
+  <ul id="booked"></ul>
+  <button class="wide" id="open-remote" hidden>Remote control</button>
+  <button class="wide line" id="remove">Remove this phone</button>
+ </section>
+ <section id="incoming" hidden style="flex:1;display:flex;flex-direction:column;align-items:center">
+  <div class="orb talking"></div><h1>AVARA</h1><p id="why">Incoming call</p>
+  <div class="round"><div><button class="red" id="decline" aria-label="Decline">✕</button>Decline</div>
+   <div><button class="green" id="answer" aria-label="Answer">✆</button>Answer</div></div>
+ </section>
+ <section id="talk" hidden style="flex:1;width:100%;display:flex;flex-direction:column;align-items:center">
+  <div class="orb" id="orb"></div><h1>AVARA</h1><p id="clock" role="timer">0:00</p>
+  <div id="words" aria-live="polite" style="width:100%"></div>
+  <div id="call-task-auth" hidden style="width:100%;margin-top:12px;text-align:left">
+   <p>To send spoken tasks to your paired laptop, allow them for this call. The laptop must approve the remote session before any command runs.</p>
+   <button class="wide line" id="call-task-enable" type="button">Allow laptop tasks this call</button>
+  </div>
+  <div id="call-view" hidden style="width:100%;margin-top:12px"><p>Live laptop view · read only</p>
+   <img id="call-screen" alt="Read-only laptop screen" style="width:100%;border-radius:12px"><p id="call-view-status"></p></div>
+  <div class="round"><div><button id="mute" aria-pressed="false" aria-label="Mute">🎙</button>Mute</div>
+   <div><button class="red" id="end" aria-label="End call">✕</button>End</div></div>
+ </section>
+ <section id="remote" hidden>
+  <p id="rstate" role="status">Connecting to your PC…</p>
+  <img id="screen" alt="Your PC's screen" hidden><p id="hidden" hidden></p>
+  <div id="card" hidden><b id="ctitle"></b><p id="cmsg"></p><div class="bar" id="cbuttons"></div></div>
+  <p id="step"></p>
+  <div class="bar"><button id="rstop">Stop</button><button class="line" id="rtake">Take over</button><button class="line" id="rclose">Close</button></div>
+  <button class="wide line" id="call-end-remote" hidden>End call</button>
+  <div id="control" hidden>
+   <div class="mini" aria-label="Mini AVARA"><span class="mini-orb"></span><b>Mini AVARA</b><small>Connected to your laptop</small></div>
+   <div id="chatlog" role="log" aria-live="polite"></div>
+   <form id="task-form"><label for="task-text">Message Mini AVARA</label>
+    <select id="chat-mode" aria-label="Message mode"><option value="chat">Chat</option><option value="task">Do a task</option></select>
+    <input id="task-text" maxlength="1000" required placeholder="Describe the task" autocomplete="off">
+    <button type="submit">Send to AVARA</button><p>Agent tasks require access and plan approval.</p></form>
+   <p>Tap = click · hold = right-click · two fingers = scroll</p>
+   <input id="rtext" maxlength="500" placeholder="Type on the PC" autocomplete="off" aria-label="Text to type on the PC">
+   <div id="keys"><button data-key="enter">Enter</button><button data-key="backspace">⌫</button><button data-key="tab">Tab</button><button data-key="esc">Esc</button>
+    <button data-key="up">↑</button><button data-key="down">↓</button><button data-key="pageup">PgUp</button><button data-key="pagedown">PgDn</button><button id="rsend">Send text</button></div>
+  </div>
+ </section>
+ <p id="note" role="status"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const store = window.localStorage;
+const appSubscription = fcm => window.AvaraApp?.platform?.() === 'ios' ? {fcm, platform: 'ios'} : {fcm};
+window.avaraSetFcm = fcm => {
+  window.avaraFcmToken = fcm;
+  if (fcm && store.avaraPhone && fcm !== store.avaraFcm) {
+    api('token', {subscription: appSubscription(fcm)}).then(() => { store.avaraFcm = fcm; }).catch(() => {});
+  }
+};
+const note = text => { $('note').textContent = text || ''; };
+const show = id => {
+  for (const s of ['pair', 'home', 'incoming', 'talk', 'remote']) $(s).hidden = s !== id;
+  $('call-end-remote').hidden = !(id === 'remote' && call);
+  window.AvaraApp?.shown?.(id === 'remote' && call ? 'talk' : id);
+};
+const clock = epoch => new Date(epoch * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
+let call = null;   // {id, history, started, timer, stream, audio, muted, over, turn, ok, drop, abort}
+let browserCallTaskConsent = false; // memory-only: one explicit phone gesture per web call
+const nativeUnlockAvailable = () => typeof window.AvaraApp?.unlock === 'function';
+
+async function api(path, body, {signal, ms = 30000} = {}) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
+  signal?.addEventListener('abort', () => stop.abort());
+  try {
+    const r = await fetch('/api/phone/' + path, {method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), signal: stop.signal,
+      headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + (store.avaraPhone || '')}})
+      .catch(() => { throw new Error('No connection to AVARA. Check the internet and try again.'); });
+    const result = await r.json().catch(() => ({}));
+    if (r.status === 401) { delete store.avaraPhone; if (!call) show('pair'); }   // during a call, hangUp switches the microphone off first
+    if (!r.ok) throw Object.assign(new Error(result.detail || 'Something went wrong. Try again.'), {status: r.status});
+    return result;
+  } finally { clearTimeout(timer); }
+}
+
+const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+let pairing = false;   // a second tap while this runs would cancel the address the first one gave the server
+$('allow').onclick = async () => {
+  if (pairing) return;
+  pairing = true; $('allow').disabled = true;
+  try {
+    note('Connecting…');
+    if (window.AvaraApp) {   // inside the AVARA Calls Android app: it rings through Firebase, not browser notifications
+      const fcm = window.AvaraApp.fcmToken();
+      if (!fcm) throw new Error('The app is still getting ready. Check the internet, wait a few seconds and try again.');
+      store.avaraPhone = (await api('pair', {code: $('code').value, subscription: appSubscription(fcm), label: window.AvaraApp?.platform?.() === 'ios' ? 'iPhone app' : 'Android app'})).token;
+      store.avaraFcm = fcm;
+      keepKey();
+      history.replaceState(null, '', '/phone');
+      note('Connected. AVARA can call this phone now.');
+      return home();
+    }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('This browser cannot receive calls. Use Chrome on Android, or add this page to your Home Screen on iPhone.');
+    const {key} = await api('key');
+    await navigator.serviceWorker.register('/phone-sw.js', {scope: '/phone'});
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications were not allowed. Allow them for this site, then try again.');
+    const reg = await navigator.serviceWorker.getRegistration('/phone');
+    while (!reg.active) await new Promise(r => setTimeout(r, 200));
+    const want = bytes(key), old = await reg.pushManager.getSubscription();
+    const have = old?.options?.applicationServerKey ? new Uint8Array(old.options.applicationServerKey) : null;
+    const same = have && have.length === want.length && have.every((b, i) => b === want[i]);
+    if (old && !same) await old.unsubscribe();
+    const subscription = same ? old : await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: want});
+    const label = /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Browser';
+    store.avaraPhone = (await api('pair', {code: $('code').value, subscription, label})).token;
+    keepKey();
+    history.replaceState(null, '', '/phone');
+    note('Connected. AVARA can call this phone now.');
+    home();
+  } catch (error) { note(error.message); }
+  finally { pairing = false; $('allow').disabled = false; }
+};
+
+async function home() {
+  if (!store.avaraPhone) return show('pair');
+  try {
+    const me = await api('me');
+    if (call) return;   // answered meanwhile
+    if (me.ringing) return incoming(me.ringing.id, me.ringing.note);
+    show('home');
+    $('open-remote').hidden = !store.avaraKey;
+    $('booked').replaceChildren(...me.booked.map(c => { const li = document.createElement('li'); li.textContent = clock(c.due_at) + ' · ' + (c.note || (c.kind === 'wake' ? 'Wake-up call' : 'Call')); return li; }));
+  } catch (error) { note(error.message); }
+}
+
+function incoming(id, why) {
+  if (call) return;
+  show('incoming');
+  $('why').textContent = why ? 'Incoming · ' + why : 'Incoming call';
+  $('answer').onclick = () => answer(id);
+  $('decline').onclick = async () => { try { await api('call', {id, do: 'decline'}); home(); } catch (e) { note(e.message); } };
+}
+
+function bubble(text, who) {
+  if (!text) return;
+  const div = document.createElement('div'); div.className = 'say ' + who; div.textContent = text;
+  $('words').append(div);
+  while ($('words').children.length > 4) $('words').firstChild.remove();
+}
+
+// Android WebView does not reliably expose speechSynthesis. Prefer the app's native TTS engine.
+let speechId = 0;
+const speechWaits = new Map();
+window.avaraSpoken = (id, ok) => { const finish = speechWaits.get(id); if (finish) finish(ok); };
+function speak(text) {
+  if (!text) return Promise.resolve();
+  if (window.AvaraApp?.speak) {
+    return new Promise(done => {
+      const id = String(++speechId);
+      let timer;
+      const finish = ok => {
+        if (!speechWaits.has(id)) return;
+        speechWaits.delete(id); clearTimeout(timer); $('orb').classList.remove('talking');
+        if (!ok) note('Phone speech is unavailable. Check Android text-to-speech settings.');
+        done();
+      };
+      speechWaits.set(id, finish);
+      timer = setTimeout(() => finish(false), Math.min(60000, 6000 + text.length * 130));
+      $('orb').classList.add('talking');
+      try { window.AvaraApp.speak(text, id); } catch { finish(false); }
+    });
+  }
+  return new Promise(done => {
+    if (!window.speechSynthesis) { note('Speech is unavailable in this browser.'); return done(); }
+    const line = new SpeechSynthesisUtterance(text);
+    const finish = () => { $('orb').classList.remove('talking'); done(); };
+    line.onend = line.onerror = finish;
+    setTimeout(finish, 4000 + text.length * 90);
+    speechSynthesis.cancel(); $('orb').classList.add('talking'); speechSynthesis.speak(line);
+  });
+}
+
+// The microphone may be used only while the server keeps confirming this call. Without an answer for LEASE ms the call ends.
+const LEASE = 5000;
+const hear = (me, on) => me.stream?.getAudioTracks().forEach(t => { t.enabled = on && !me.muted && !me.over; });
+function release(me) {   // microphone off for good, the words of this turn thrown away
+  me.drop?.();
+  me.stream?.getTracks().forEach(t => t.stop());
+  if (me.audio && me.audio.state !== 'closed') me.audio.close().catch(() => {});
+}
+function pause(me, why) {   // microphone off until the person taps Mute again
+  me.muted = true; me.turn++;
+  me.drop?.(); hear(me, false);
+  $('mute').setAttribute('aria-pressed', true); note(why);
+}
+function watch(me) {   // every 250 ms while a call is open
+  if (me.over) return;
+  const now = Date.now(), s = Math.floor((now - me.started) / 1000);
+  $('clock').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  if (s >= me.left) return hangUp();
+  if (me.ending) return;   // AVARA is saying goodbye, the microphone is off already
+  if (now - me.ok > LEASE) { note('The connection to AVARA was lost. The call has ended and the microphone is off.'); return hangUp(); }
+  if (me.asking || now - me.asked < 1500) return;
+  me.asking = true; me.asked = now;
+  api('call', {id: me.id, do: 'live'}, {signal: me.abort.signal, ms: LEASE}).then(() => { me.ok = now; }, error => {
+    if (me.over || me.ending || ![401, 403, 404, 409, 410].includes(error.status)) return;   // no answer: LEASE ends the call
+    note(error.message); hangUp();
+  }).finally(() => { me.asking = false; });
+}
+
+// records one turn. Speech = louder than this room's own noise for at least 0.3 s; the turn ends after 1.3 s of
+// quiet (0.9 s after a short "yes"), after 20 s of talking, or when nobody starts talking within 8 s
+function listen(me) {
+  me.drop?.();   // never two recordings at once
+  return new Promise(done => {
+    hear(me, true);
+    const recorder = new MediaRecorder(me.stream), chunks = [];
+    const context = me.audio, meter = context.createAnalyser(), source = context.createMediaStreamSource(me.stream);
+    source.connect(meter);
+    const data = new Uint8Array(meter.fftSize), started = Date.now();
+    let spoke = 0, talkStart = 0, quiet = Date.now(), dropped = false;
+    me.floor = me.floor || 4;
+    const stop = () => { if (recorder.state !== 'inactive') recorder.stop(); };
+    const drop = me.drop = () => { dropped = true; chunks.length = 0; stop(); };
+    recorder.ondataavailable = e => { if (!dropped) chunks.push(e.data); };
+    const timer = setInterval(() => {
+      if (me.over || me.muted || Date.now() - me.ok > LEASE) return drop();
+      meter.getByteTimeDomainData(data);
+      const level = Math.sqrt(data.reduce((sum, v) => sum + (v - 128) ** 2, 0) / data.length);
+      const loud = level > Math.max(6, me.floor * 2.5);
+      if (!loud) me.floor = me.floor * 0.95 + level * 0.05;   // follows the room's noise
+      $('orb').classList.toggle('hearing', loud);
+      if (loud) { spoke += 100; quiet = Date.now(); if (!talkStart) talkStart = Date.now(); }
+      const heard = spoke >= 300, pause = spoke < 800 ? 900 : 1300;
+      const finished = heard && Date.now() - quiet > pause;
+      const tooLong = talkStart && Date.now() - talkStart > 20000, nobody = !heard && Date.now() - started > 8000;
+      if (finished || tooLong || nobody) stop();
+    }, 100);
+    recorder.onstop = () => {
+      clearInterval(timer); source.disconnect(); $('orb').classList.remove('hearing');
+      if (me.drop === drop) { me.drop = null; hear(me, false); }   // off between turns, too
+      done(!dropped && spoke >= 300 ? new Blob(chunks, {type: recorder.mimeType}) : null);
+    };
+    recorder.start();
+  });
+}
+
+const base64 = blob => new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result.split(',')[1]); r.readAsDataURL(blob); });
+
+async function answer(id) {
+  if (call) return;
+  browserCallTaskConsent = false;
+  $('call-task-auth').hidden = true;
+  $('call-task-enable').disabled = false;
+  $('call-task-enable').textContent = 'Allow laptop tasks this call';
+  $('mute').setAttribute('aria-pressed', false);
+  const me = call = {id, history: [], started: Date.now(), over: false, muted: false, turn: 0, left: Infinity, asked: 0, abort: new AbortController()};
+  try {
+    me.audio = new AudioContext();   // created in the tap, so the phone lets it run
+    const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+    if (me.over) return stream.getTracks().forEach(t => t.stop());   // hung up while the phone was still asking
+    me.stream = stream; hear(me, false);   // silent until the server has let this phone into the call
+    const asked = Date.now(), first = await api('call', {id, do: 'answer'}, {ms: 15000});
+    me.answered = true;
+    if (me.over) return ended(me);
+    me.ok = me.asked = asked; me.left = first.seconds_left;
+    show('talk'); note(''); $('words').replaceChildren();
+    $('call-task-auth').hidden = !first.tasks || nativeUnlockAvailable() || !store.avaraKey;
+    me.timer = setInterval(() => watch(me), 250);
+    window.AvaraApp?.keepOn?.(true);   // a dark screen counts as leaving the page, and that switches the microphone off
+    navigator.wakeLock?.request('screen').then(lock => { if (me.over) lock.release(); else me.lock = lock; }).catch(() => {});
+    bubble(first.say, ''); me.history.push('AVARA: ' + first.say); await speak(first.say);
+    let silent = 0, failed = 0;
+    while (!me.over) {
+      if (me.muted) { await new Promise(r => setTimeout(r, 200)); continue; }
+      const mine = me.turn, blob = await listen(me);
+      if (me.over) break;
+      if (mine !== me.turn) continue;   // muted meanwhile: those words are gone
+      if (!blob) { if (++silent >= 3) break; continue; }
+      silent = 0;
+      let turn;
+      try {
+        const audio = await base64(blob);
+        if (me.over) break;
+        if (mine !== me.turn) continue;
+        turn = await api('say', {id, page: 2, audio, mime: blob.type.split(';')[0], history: me.history.slice(-6)}, {signal: me.abort.signal, ms: 90000});
+        failed = 0;
+      } catch (error) {
+        if (me.over) break;
+        note(error.message);
+        if (![429, 503].includes(error.status) || ++failed >= 3) break;   // only "busy, try again" may go on
+        await speak(error.message); continue;
+      }
+      if (me.over) break;
+      if (turn.end) { me.ending = true; release(me); }   // the goodbye needs no microphone
+      if (turn.pc_task) {
+        turn.say = await requestCallTask(turn.pc_task);
+        if (me.over) break;
+      }
+      if (!me.muted) note('');
+      bubble(turn.heard, 'you'); bubble(turn.say, '');
+      me.history.push('User: ' + turn.heard, 'AVARA: ' + turn.say);
+      await speak(turn.say);
+      await new Promise(r => setTimeout(r, 250));   // the end of AVARA's own voice is not your turn
+      if (turn.end) break;
+    }
+    if (call === me) hangUp();
+  } catch (error) {
+    if (me.over) return;
+    note(error.name === 'NotAllowedError' ? 'Allow the microphone to talk to AVARA.' : error.message);
+    hangUp();
+  }
+}
+
+const ended = me => store.avaraPhone && api('call', {id: me.id, do: 'end'}, {ms: 5000}).catch(() => {});
+
+async function hangUp() {
+  const me = call;
+  if (!me || me.over) return;
+  me.over = true; call = null; browserCallTaskConsent = false;
+  release(me);   // the microphone first, before anything that waits
+  clearInterval(me.timer); me.abort.abort();
+  me.lock?.release().catch(() => {}); window.AvaraApp?.keepOn?.(false);
+  window.AvaraApp?.stopSpeech?.();
+  for (const finish of [...speechWaits.values()]) finish(true);
+  window.speechSynthesis?.cancel();
+  const said = $('note').textContent;
+  show(store.avaraPhone ? 'home' : 'pair'); note(said);
+  if (me.answered) ended(me);
+  if (rc?.callOwned) {
+    if (rc.callMission) { try { await command({do: 'stop'}); } catch {} }
+    closeRemote(true);
+  }
+  await home();
+  if (!call) note(said);
+}
+$('end').onclick = () => hangUp();
+$('call-end-remote').onclick = () => hangUp();
+$('call-task-enable').onclick = () => {
+  if (!call || !store.avaraPhone || !store.avaraKey) return note('Pair this phone with AVARA Phone Remote on your laptop first.');
+  browserCallTaskConsent = true;
+  $('call-task-enable').disabled = true;
+  $('call-task-enable').textContent = 'Enabled for this call';
+  note('Laptop tasks are enabled for this call. Approve the remote session on your laptop when it asks.');
+};
+$('mute').onclick = () => {
+  if (!call) return;
+  if (!call.muted) return pause(call, 'The microphone is off. Tap Mute again to talk.');
+  call.muted = false; $('mute').setAttribute('aria-pressed', false); note('');
+};
+$('remove').onclick = async () => { try { await api('remove', {}); delete store.avaraPhone; show('pair'); note('Removed.'); } catch (e) { note(e.message); } };
+
+async function act(id, what) {
+  if (!store.avaraPhone) return show('pair');
+  if (what === 'decline' || what === 'snooze') {
+    try { const r = await api('call', {id, do: what}); await home(); note(r.message); } catch (e) { note(e.message); }
+  } else if (what === 'answer' && window.AvaraApp) {   // the app's Answer button: the app needs no second tap
+    answer(id);
+  } else {   // the microphone needs a tap: show the incoming screen with Answer
+    incoming(id, what === 'missed' ? 'You missed this call' : '');
+  }
+}
+navigator.serviceWorker?.addEventListener('message', e => act(e.data.call, e.data.do));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && call) pause(call, 'You left this page, so the microphone is off. Tap Mute to talk again.');
+  else if (!document.hidden && !call && store.avaraPhone) home();
+});
+window.addEventListener('pagehide', () => hangUp());
+
+// ------------------------------------------------------------------ phone remote control (1.3.2)
+// The PC's key came in the QR's #k= part, which browsers never send to a server. Everything to and from the PC is
+// sealed with it (AES-GCM), so the website only passes on noise. The PC numbers its session; old commands are refused.
+let pendingKey = null;
+function keepKey() { if (pendingKey) { store.avaraKey = pendingKey; pendingKey = null; } else delete store.avaraKey; }
+const b64u = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = text => bytes(text);
+const enc = new TextEncoder(), dec = new TextDecoder();
+let rc = null;   // {socket, key, s, last, n, taken, img}
+
+async function seal(message) {
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const body = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv: nonce, additionalData: enc.encode('avara-remote phone')}, rc.key, enc.encode(JSON.stringify(message))));
+  const all = new Uint8Array(12 + body.length); all.set(nonce); all.set(body, 12);
+  return b64u(all);
+}
+async function unseal(text) {
+  const raw = unb64u(text);
+  return JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: enc.encode('avara-remote pc')}, rc.key, raw.slice(12))));
+}
+async function requestCallTask(task) {
+  if (!store.avaraKey) return 'Pair phone remote in AVARA on your PC first.';
+  const nativeUnlock = nativeUnlockAvailable();
+  if (!nativeUnlock && !browserCallTaskConsent) return 'Tap “Allow laptop tasks this call” on your phone first. Your laptop must approve the remote session before this task can run.';
+  // Reuse the authenticated connection only during this call. A new connection
+  // requires native phone unlock in the Android app, or the web call's explicit
+  // in-memory consent, plus laptop approval. Pairing token, QR key and server
+  // entitlement checks remain required in both cases.
+  if (rc?.callOwned && rc.taken && rc.socket.readyState === 1) {
+    return new Promise(done => {
+      const me = rc;
+      me.setTask({task, done});
+      command({do: 'call_task', id: me.callId, text: task}).catch(() => {
+        me.finishTask?.('Could not send the task. Check the laptop before retrying.');
+        closeRemote(true);
+      });
+    });
+  }
+  if (nativeUnlock && !await unlock('Authorize PC tasks for this call')) return 'PC task authorization was cancelled.';
+  if (rc) closeRemote(true);
+  return new Promise(done => {
+    openRemote({task, done}).catch(() => done('Could not connect to your PC. Check phone remote in AVARA.'));
+  });
+}
+async function command(message) {
+  if (!rc || !rc.s || rc.socket.readyState !== 1) return;
+  rc.socket.send(JSON.stringify({t: 'x', d: await seal({...message, s: rc.s, n: ++rc.n})}));
+}
+const rstate = text => { $('rstate').textContent = text; };
+
+function unlock(why) {   // the phone's own fingerprint/face/PIN (AVARA Calls app)
+  return new Promise(done => {
+    if (!window.AvaraApp?.unlock) return done(false);
+    window.avaraUnlocked = (ok, message) => { if (!ok && message) note(message); done(Boolean(ok)); };
+    window.AvaraApp.unlock(why);
+  });
+}
+
+$('open-remote').onclick = async () => {
+  if (nativeUnlockAvailable() && !await unlock('Open remote control')) return;
+  if (!nativeUnlockAvailable()) note('Requesting a one-session approval on your laptop. No remote command runs until you approve it there.');
+  openRemote();
+};
+
+// The laptop's connection broke in a call that used it. Plain talking goes on only after a tap.
+function laptopGone(me) {
+  if (me.callOwned && me.s !== null && call && !call.over && !call.muted) pause(call, 'The laptop is no longer connected, so the microphone is off. Tap Mute to go on talking.');
+}
+
+async function openRemote(callTask = null) {
+  closeRemote(true);
+  note(''); show('remote'); rstate('Connecting to your PC…');
+  $('screen').hidden = true; $('hidden').hidden = true; $('card').hidden = true; $('control').hidden = true; $('step').textContent = '';
+  window.AvaraApp?.keepOn?.(true);
+  const key = await crypto.subtle.importKey('raw', unb64u(store.avaraKey), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/v2/remote/phone');
+  const me = rc = {socket, key, s: null, last: 0, n: 0, taken: false, callOwned: !!callTask};
+  me.setTask = task => {
+    me.callId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    me.finishTask = message => {
+      if (!me.finishTask) return;
+      clearTimeout(me.taskTimer); me.finishTask = null; task.done(message);
+    };
+    me.taskTimer = setTimeout(() => {
+      me.finishTask?.('The laptop did not confirm execution in time. Check the laptop before retrying.');
+      if (rc === me) closeRemote(true);
+    }, 65000);
+  };
+  if (callTask) me.setTask(callTask);
+  socket.onopen = () => socket.send(JSON.stringify({token: store.avaraPhone || ''}));
+  socket.onclose = () => { if (rc === me) { laptopGone(me); const calling = !!me.finishTask; me.finishTask?.('Disconnected from the PC.'); rstate('Disconnected from the PC.'); window.AvaraApp?.keepOn?.(false); if (calling) closeRemote(); } };
+  socket.onmessage = async e => {
+    if (rc !== me) return;
+    const m = JSON.parse(e.data);
+    if (['refused', 'end', 'replaced'].includes(m.t) || (['ready', 'peer'].includes(m.t) && !(m.peer || m.on))) laptopGone(me);
+    if (m.t === 'refused') { const calling = !!me.finishTask; me.finishTask?.(m.why); rstate(m.why); if (calling) closeRemote(); return; }
+    if (m.t === 'end') return rstate(m.why === 'time' ? 'Remote sessions last up to an hour. Open it again to carry on.' : 'Disconnected.');
+    if (m.t === 'replaced') return rstate('Remote control opened somewhere else.');
+    if (m.t === 'ready' || m.t === 'peer') {
+      if (!(m.peer || m.on)) {
+        const why = 'Your PC is not connected. Open AVARA and enable Phone remote on the laptop.';
+        const calling = !!me.finishTask; me.finishTask?.(why); rstate(why); if (calling) closeRemote();
+      }
+      return;
+    }
+    if (m.t !== 'x') return;
+    let msg;
+    try { msg = await unseal(m.d); } catch {
+      const why = 'This phone\'s key doesn\'t match the PC. Scan a new QR from AVARA › Phone.';
+      const calling = !!me.finishTask; me.finishTask?.(why); rstate(why); if (calling) closeRemote(); return;
+    }
+    if (msg.hello) {
+      me.s = msg.s; me.last = msg.n; me.n = 0; me.taken = false; $('control').hidden = true;
+      rstate('Connected. The PC shows that you\'re watching.');
+      await command({do: 'watch', no_frame: false});
+      if (callTask && me.finishTask) { rstate('Approve the session on your PC.'); await command({do: 'take'}); }
+      return;
+    }
+    if (msg.s !== me.s || !(msg.n > me.last)) return;   // an old message
+    me.last = msg.n;
+    if (msg.frame) {
+      if (me.callOwned) {
+        $('call-view').hidden = false;
+        $('call-view-status').textContent = msg.frame.hidden ? 'Screen hidden: ' + msg.frame.hidden : '';
+        $('call-screen').hidden = !!msg.frame.hidden;
+        if (!msg.frame.hidden) $('call-screen').src = 'data:image/jpeg;base64,' + msg.frame.jpg;
+        return command({do: 'next'});
+      }
+      if (msg.frame.hidden) { $('screen').hidden = true; $('hidden').hidden = false; $('hidden').textContent = 'Hidden on the phone: ' + msg.frame.hidden; }
+      else { $('hidden').hidden = true; $('screen').hidden = false; $('screen').src = 'data:image/jpeg;base64,' + msg.frame.jpg; }
+      return command({do: 'next'});
+    }
+    if (msg.end) laptopGone(me);
+    if (msg.end === 'signed out on the PC' && call) { note('AVARA was signed out on the laptop. The call has ended and the microphone is off.'); hangUp(); return; }
+    if (msg.end) { me.finishTask?.('The laptop ended the session before confirming execution.'); rstate('Session ended: ' + msg.end + '. Tap Remote control to watch again.'); me.taken = false; $('control').hidden = true; return; }
+    if ('take' in msg) {
+      me.taken = msg.take; $('control').hidden = !msg.take;
+      if (callTask && me.finishTask) {
+        if (!msg.take) { me.finishTask('Your PC did not allow the connection.'); closeRemote(); return; }
+        rstate('Waiting for the laptop to execute the command…');
+        await command({do: 'call_task', id: me.callId, text: callTask.task});
+      }
+      if (!callTask) rstate(msg.take ? 'Connected. Take-over allowed.' : 'Take-over wasn\'t allowed on the PC.');
+      return;
+    }
+    if (msg.call_agent && msg.call_agent.id === me.callId && me.finishTask) {
+      me.callMission = msg.call_agent.mission_id;
+      clearTimeout(me.taskTimer);
+      me.taskTimer = setTimeout(() => {
+        command({do: 'stop'}).catch(() => {});
+        me.finishTask?.('The task timed out. Check AVARA on the laptop.');
+        closeRemote(true); show('talk');
+      }, 600000);
+      rstate('Agent Mode is preparing your task.');
+      for (const a of (me.pendingAgent || [])) if (a.mission_id === me.callMission) handleCallAgent(me, a);
+      me.pendingAgent = [];
+      return;
+    }
+    if (msg.call_result && msg.call_result.id === me.callId && me.finishTask) {
+      const result = msg.call_result;
+      me.finishTask(result.message || 'The laptop did not confirm execution.');
+      // Keep the approved connection for subsequent tasks in this call.
+      return;
+    }
+    if (msg.chat_reply && !me.callOwned) { chatLine(msg.chat_reply, ''); return; }
+    if (msg.said) { if (!me.callOwned) chatLine(msg.said, ''); me.finishTask?.(msg.said); return rstate(msg.said); }
+    if (msg.agent) {
+      const a = msg.agent;
+      if (me.callOwned && !me.callMission && me.finishTask) {
+        (me.pendingAgent ||= []).push(a); return;
+      }
+      if (me.callOwned && a.mission_id !== me.callMission) return;
+      if (me.callOwned) handleCallAgent(me, a);
+      else { agentEvent(a); if (a.type === 'completed' || a.type === 'failed' || a.type === 'cancelled') chatLine(a.message || a.type, ''); }
+    }
+  };
+}
+
+// Calls use spoken approvals. Only explicit phrases for the current card are accepted.
+function handleCallAgent(me, a) {
+  if (['completed', 'failed', 'cancelled', 'interrupted'].includes(a.type)) {
+    me.callMission = null;
+    me.finishTask?.(a.message || 'The task ended. Check AVARA for its result.');
+    return;
+  }
+  if (a.type === 'agent_step') { $('call-view-status').textContent = 'Step ' + a.index + ' of ' + a.total; return; }
+  if (a.type !== 'agent_ask' || !call || me.voicePrompt) return;
+  me.voicePrompt = true;
+  const current = call;
+  (async () => {
+    const options = AGENT[a.kind] || [];
+    const summary = [a.title, a.message, ...(a.steps || []), ...(a.asks || [])].filter(Boolean).join('. ');
+    const choices = options.map(([, label]) => label).join(' or ');
+    for (let attempt = 0; attempt < 2 && !current.over && rc === me && me.callMission === a.mission_id; attempt++) {
+      if (!attempt) {
+        for (const part of summary.match(/[\s\S]{1,700}/g) || []) {
+          if (current.over) break;
+          await speak(part);
+        }
+      }
+      await speak('Please say ' + choices + '.');
+      if (current.over) break;
+      const mine = current.turn, blob = await listen(current);
+      if (!blob || current.over || mine !== current.turn) continue;
+      const audio = await base64(blob);
+      if (current.over || mine !== current.turn || rc !== me) return;
+      const reply = await api('say', {id: current.id, page: 2, audio, mime: blob.type.split(';')[0], transcribe_only: true}, {signal: current.abort.signal});
+      if (current.over || mine !== current.turn || rc !== me) return;
+      const phrase = (reply.heard || '').toLowerCase().replace(/[^a-z ]/g, '').trim();
+      const aliases = {start: ['start', 'yes start', 'go ahead'], cancel: ['cancel', 'no', 'cancel task'],
+        allow: ['allow once', 'allow', 'yes allow'], skip: ['skip'], stop: ['stop', 'stop task'],
+        continue: ['i did it continue'], resume: ['resume']};
+      const selected = options.find(([answer]) => (aliases[answer] || []).includes(phrase));
+      if (selected) { await command({do: 'agent', mission: a.mission_id, answer: selected[0]}); return; }
+    }
+    if (!current.over && rc === me && me.callMission === a.mission_id) await command({do: 'stop'});
+  })().catch(() => { if (rc === me) command({do: 'stop'}).catch(() => {}); })
+    .finally(() => { me.voicePrompt = false; });
+}
+function chatLine(text, who) {
+  if (!text) return;
+  const line = document.createElement('div'); line.className = 'say ' + (who === 'you' ? 'you' : '');
+  line.textContent = (who === 'you' ? 'You: ' : 'AVARA: ') + text;
+  $('chatlog').append(line); $('chatlog').scrollTop = $('chatlog').scrollHeight;
+}
+
+const AGENT = {plan: [['start', 'Start'], ['cancel', 'Cancel']], ask: [['allow', 'Allow once'], ['skip', 'Skip'], ['stop', 'Stop']],
+  handover: [['continue', 'I did it, continue'], ['stop', 'Stop']], paused: [['resume', 'Resume'], ['stop', 'Stop']]};
+function agentEvent(a) {
+  if (['completed', 'failed', 'cancelled', 'interrupted'].includes(a.type)) { rstate(a.message || 'Task ended.'); $('card').hidden = true; $('step').textContent = ''; return; }
+  if (a.type === 'agent_step') { $('step').textContent = `Agent: step ${a.index}/${a.total} · ${a.detail || ''}`; return; }
+  if (a.type === 'agent_ask') {
+    chatLine(a.message || a.title || 'Review this request.', '');
+    $('card').hidden = false; $('ctitle').textContent = a.title || 'AVARA Agent Mode'; $('cmsg').textContent = [a.message, ...(a.steps || []), ...(a.asks || [])].filter(Boolean).join('\n');
+    $('cbuttons').replaceChildren(...(AGENT[a.kind] || []).map(([answer, label]) => {
+      const b = document.createElement('button'); b.textContent = label; if (answer !== 'allow' && answer !== 'start' && answer !== 'continue' && answer !== 'resume') b.className = 'line';
+      b.onclick = () => { command({do: 'agent', mission: a.mission_id, answer}); $('card').hidden = true; }; return b;
+    }));
+    return;
+  }
+  $('card').hidden = true;
+  if (a.type !== 'agent_answered') $('step').textContent = '';
+}
+
+function closeRemote(quiet) {
+  if (!rc) return;
+  const old = rc; rc = null;
+  old.finishTask?.('Remote connection closed.');
+  try { old.socket.close(); } catch {}
+  if (!call) window.AvaraApp?.keepOn?.(false);
+  $('call-view').hidden = true; $('call-screen').removeAttribute('src');
+  if (!quiet) { if (call && !call.over) show('talk'); else home(); }
+}
+$('rclose').onclick = async () => { await command({do: 'bye'}); closeRemote(); };
+$('rstop').onclick = () => command({do: 'stop'});
+$('rtake').onclick = async () => {
+  if (rc?.taken) return rstate('You\'re already in control.');
+  if (nativeUnlockAvailable() && !await unlock('Take over your PC')) return;   // browsers: the laptop's Yes is the approval
+  rstate('Click Yes on the PC to allow this…');
+  command({do: 'take'});
+};
+for (const b of document.querySelectorAll('#keys [data-key]')) b.onclick = () => command({do: 'key', key: b.dataset.key});
+$('rsend').onclick = () => { const text = $('rtext').value; if (text) { command({do: 'type', text}); $('rtext').value = ''; } };
+$('task-form').onsubmit = async event => {
+  event.preventDefault();
+  const text = $('task-text').value.trim();
+  if (!rc?.taken || !text) return;
+  chatLine(text, 'you');
+  await command({do: $('chat-mode').value === 'task' ? 'task' : 'chat', text});
+  $('task-text').value = '';
+};
+
+(() => {   // tap = click, hold = right-click, two fingers = scroll
+  const img = $('screen');
+  let held = null, twoY = null;
+  const spot = t => { const r = img.getBoundingClientRect(); return {x: (t.clientX - r.left) / r.width, y: (t.clientY - r.top) / r.height}; };
+  img.addEventListener('touchstart', e => {
+    if (!rc?.taken) return;
+    if (e.touches.length === 2) { clearTimeout(held?.timer); held = null; twoY = (e.touches[0].clientY + e.touches[1].clientY) / 2; return; }
+    const at = spot(e.touches[0]);
+    held = {at, timer: setTimeout(() => { command({do: 'right', ...at}); held = null; }, 600)};
+  }, {passive: true});
+  img.addEventListener('touchmove', e => {
+    if (e.touches.length === 2 && twoY !== null) {
+      const y = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      if (Math.abs(y - twoY) > 30) { command({do: 'scroll', by: y > twoY ? 3 : -3}); twoY = y; }
+    } else if (held && e.touches.length === 1) {
+      const now = spot(e.touches[0]);
+      if (Math.abs(now.x - held.at.x) > 0.03 || Math.abs(now.y - held.at.y) > 0.03) { clearTimeout(held.timer); held = null; }
+    }
+  }, {passive: true});
+  img.addEventListener('touchend', e => {
+    if (held) { clearTimeout(held.timer); command({do: 'tap', ...held.at}); held = null; }
+    if (e.touches.length < 2) twoY = null;
+  });
+  img.addEventListener('click', e => { if (rc?.taken && !('ontouchstart' in window)) command({do: 'tap', ...spot(e)}); });
+})();
+
+(function start() {
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const ios = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches;
+  if (hash.get('call')) { history.replaceState(null, '', '/phone'); return act(Number(hash.get('call')), hash.get('do')); }
+  if (window.AvaraApp) $('allow').textContent = 'Connect';
+  const fcm = window.AvaraApp?.fcmToken();   // Firebase can give the app a new token: tell the server
+  if (fcm && store.avaraPhone && fcm !== store.avaraFcm) {
+    api('token', {subscription: appSubscription(fcm)}).then(() => { store.avaraFcm = fcm; }).catch(() => {});
+  }
+  if (hash.get('c') && /^[A-Za-z0-9_-]{43}$/.test(hash.get('k') || '')) pendingKey = hash.get('k');
+  if (hash.get('c')) {   // a new QR while already paired: pair again (it carries a new remote key)
+    $('code').value = hash.get('c'); $('ios').hidden = !ios;
+    if (/Android/.test(navigator.userAgent) && !window.AvaraApp && /^[A-Za-z0-9-]{4,12}$/.test(hash.get('c'))) {
+      $('app').href = 'intent://phone?c=' + hash.get('c') + (pendingKey ? '&k=' + pendingKey : '') + '#Intent;scheme=avaracalls;package=com.avara.calls;S.browser_fallback_url='
+        + encodeURIComponent(location.href) + ';end';
+      $('app').hidden = false;
+    }
+    return show('pair');
+  }
+  $('ios').hidden = !ios;
+  home();
+})();
+</script>
+</body></html>

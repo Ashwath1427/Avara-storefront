@@ -1,0 +1,64 @@
+{
+  "enabled": true,
+  "version": "1.0.1",
+  "platforms": {
+    "windows": {
+      "enabled": false,
+      "status": "withdrawn-pending-security-review",
+      "message": "The Windows release is temporarily unavailable while a Defender detection is investigated.",
+      "filename": "AVARA-1.0.1-windows-setup.exe",
+      "size": 136949846,
+      "sha256": "3f656d2819e67910e5757f7413911cced7f333e39ecf439e822c77a69d47c7af",
+      "parts": [
+        {
+          "name": "AVARA-1.0.1-windows-setup.exe.part01",
+          "size": 41943040,
+          "sha256": "44adbe975dc82bf15d3f36c88945e3a7d87b93d87789447349a4ec36f347930a"
+        },
+        {
+          "name": "AVARA-1.0.1-windows-setup.exe.part02",
+          "size": 41943040,
+          "sha256": "f5ff978af0c13e5cfc84d67c9d964689b2f057b8c9d931f9d4db5c93c058fe12"
+        },
+        {
+          "name": "AVARA-1.0.1-windows-setup.exe.part03",
+          "size": 41943040,
+          "sha256": "510c913cb029cdfa94eba39799a2e4c1fcd0efdc7e2009d62e1d98a98998f548"
+        },
+        {
+          "name": "AVARA-1.0.1-windows-setup.exe.part04",
+          "size": 11120726,
+          "sha256": "7f56812ac96d6bc16cdbc47f57a660190cc6a5069899be7343bb4f367a8a6eea"
+        }
+      ]
+    },
+    "mac-arm64": {
+      "enabled": true,
+      "filename": "AVARA-20261122-mac-arm64.dmg",
+      "size": 167761210,
+      "sha256": "7dbb2f0f530300ab580d8f936e584b3bf1bc5e2adabbeed47e0c69c4e9b554df",
+      "parts": [
+        {
+          "name": "AVARA-20261122-mac-arm64.dmg.part01",
+          "size": 41943040,
+          "sha256": "f8849a68838f2857831513a97ce9cad87c89d15cefe5dfbe77705e268a1da108"
+        },
+        {
+          "name": "AVARA-20261122-mac-arm64.dmg.part02",
+          "size": 41943040,
+          "sha256": "85edd6ccda0f78ff40c83c5fcd2c7485fd61739b7b1b16f277d43e6c97517482"
+        },
+        {
+          "name": "AVARA-20261122-mac-arm64.dmg.part03",
+          "size": 41943040,
+          "sha256": "cfe1e875456cefbf6f7d8fc9cc725a542a6ed0be5218c837d0f711ffe322d8fb"
+        },
+        {
+          "name": "AVARA-20261122-mac-arm64.dmg.part04",
+          "size": 41932090,
+          "sha256": "bc6ae5a931a6dcb2f4c877f7a8b4e08f1e3f7e7f965059c0573b90f74a754993"
+        }
+      ]
+    }
+  }
+}

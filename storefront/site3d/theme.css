@@ -1,0 +1,77 @@
+/* Doctor Doom theme for every page outside the 3D homepage. Loaded after each page's own styles; visual only. */
+:root {
+  --bg:#060c08; --surface:#0b120d; --surface-2:#0f1911; --surface-3:#162418;
+  --line:#929a9626; --line-strong:#929a9647;
+  --text:#e8ede9; --text-2:#cfd6d0; --muted:#aab3ac; --faint:#929a96;
+  --accent:#a4c85a; --accent-ink:#071006; --accent-soft:#a4c85a1a; --pass:#a4c85a; --cyan:#a4c85a;
+  --panel:#0b120de6; --panel2:#0f1911e6; --ink:#071006; --ok:#a4c85a; --blue:#4f7f32; --purple:#356b36; --green:#a4c85a;
+  accent-color:#a4c85a;
+}
+html { background:#060c08 !important; }
+body { background:transparent !important; color:#e8ede9; }
+body::before { content:""; position:fixed; inset:-6%; z-index:-2; pointer-events:none;
+  background:#060c08 url(/site3d/doom/smoke.webp) center/cover no-repeat; opacity:.55; animation:doom-smoke 38s ease-in-out infinite alternate; }
+body::after { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
+  background:radial-gradient(ellipse 90% 70% at 50% 25%, transparent 30%, #060c08e0 100%); }
+@keyframes doom-smoke { from { transform:scale(1) translateX(-1.5%); } to { transform:scale(1.09) translate(1.5%,-2%); } }
+@media (prefers-reduced-motion:reduce) { body::before { animation:none; } }
+::selection { background:#356b36; color:#e8ede9; }
+
+/* floating nav with the AVARA wordmark, as on the homepage */
+.topbar { top:10px !important; background:transparent !important; border:0 !important; backdrop-filter:none !important; }
+.topbar .nav { padding:0 10px 0 20px; border:1px solid #929a962e; border-radius:20px; min-height:62px !important;
+  background:linear-gradient(180deg,#131c15e8,#080e0ae8); backdrop-filter:blur(14px); box-shadow:inset 0 1px 0 #e8ede914, 0 14px 38px #000a; }
+.topbar .brand { font-size:0 !important; letter-spacing:0 !important; gap:0 !important; width:116px; height:20px; flex:none;
+  background:url(/site3d/avara-assets/avara-wordmark.svg) left center/contain no-repeat; }
+.topbar .brand .mark { display:none !important; }
+.nav-menu[open] .menu-panel { background:#0b120df5 !important; }
+@media (max-width:430px) {
+  .topbar .nav { padding:0 5px 0 12px; gap:4px !important; }
+  .topbar .brand { width:78px; }
+  .nav-links { gap:4px !important; }
+  .nav-links a.keep { font-size:.8rem; }
+  .mobile-download { padding-inline:10px !important; font-size:.84rem; }
+}
+
+/* surfaces */
+.step,.feature,.plan,.starter-card,.account,.early-access,.early-access-form,.faq details,.download-card,.table-wrap,.card,.modal-panel,.panel {
+  background:linear-gradient(160deg,#111b13ec,#080e0aec) !important; border-color:#929a962e;
+  box-shadow:inset 0 1px 0 #e8ede90d, 0 18px 44px #0007; }
+.site-modal .account,.site-modal .early-access-form { background:transparent !important; box-shadow:none; }
+.plan.pro,.plan.free { border-color:#a4c85a59 !important; }
+.download-band { background:linear-gradient(180deg,transparent,#0a140c 30%,#0a140c 70%,transparent) !important; }
+.hero { background:none !important; }
+.hero h1 span { background:linear-gradient(100deg,#a4c85a,#e8ede9 80%) !important; -webkit-background-clip:text !important; background-clip:text !important; }
+.site-modal::backdrop { background:#030604cc !important; }
+
+/* primary actions: platinum pills, like Get AVARA on the homepage */
+.btn:not(.ghost):not(.secondary):not(.danger):not(.bad):not(.line),.btn.primary,.plan-switch button[aria-pressed="true"] {
+  background:#e8ede9 !important; background-image:none !important; color:#071006 !important; border-color:transparent; }
+.btn:not(.ghost):not(.secondary):not(.danger):not(.bad):not(.line):hover,.btn.primary:hover { background:#fff !important; }
+.plan:not(.pro) .btn,.plan .btn.secondary { background:transparent !important; color:#e8ede9 !important; border-color:#929a9655; }
+.plan:not(.pro) .btn:hover,.plan .btn.secondary:hover { background:#a4c85a1a !important; border-color:#a4c85a; }
+
+/* Shared header and footer on pages that have no storefront stylesheet of their own (terms, privacy, setup, changelog, reviews). */
+body.has-chrome .wrap { width:min(1180px,calc(100% - 32px)); margin-inline:auto; }
+body.has-chrome .topbar { position:sticky; z-index:5; }
+body.has-chrome .nav { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+body.has-chrome .brand { display:inline-flex; align-items:center; color:#e8ede9; text-decoration:none; font-weight:800; }
+body.has-chrome footer .brand .mark { display:none; }
+body.has-chrome .nav-links { display:flex; align-items:center; gap:22px; }
+body.has-chrome .nav-links a { color:#aab3ac; text-decoration:none; font-size:.92rem; font-weight:600; }
+body.has-chrome .nav-links a:hover { color:#e8ede9; }
+body.has-chrome .nav-links .btn { display:inline-flex; align-items:center; min-height:40px; padding:0 16px; border-radius:999px; background:#e8ede9; color:#071006; font-weight:700; }
+body.has-chrome .nav-menu { display:none; position:relative; }
+body.has-chrome .nav-menu summary { list-style:none; cursor:pointer; display:grid; place-items:center; min-width:44px; min-height:44px; border:1px solid #929a9647; border-radius:12px; color:#e8ede9; }
+body.has-chrome .nav-menu summary::-webkit-details-marker { display:none; }
+body.has-chrome .nav-menu[open] .menu-panel { position:absolute; right:0; top:calc(100% + 10px); display:grid; gap:4px; min-width:210px; padding:10px; border:1px solid #929a9647; border-radius:14px; background:#0b120df5; }
+body.has-chrome .menu-panel a { display:block; padding:8px 12px; border-radius:8px; }
+body.has-chrome .menu-panel a:hover { background:#162418; }
+@media (max-width:860px) { body.has-chrome .nav-links > a:not(.keep):not(.btn) { display:none; } body.has-chrome .nav-menu { display:block; } }
+body.has-chrome main { padding-top:24px; }
+body.has-chrome footer { margin-top:48px; padding-block:40px; border-top:1px solid #929a9626; color:#929a96; }
+body.has-chrome .foot { display:flex; flex-wrap:wrap; justify-content:space-between; gap:16px; align-items:center; }
+body.has-chrome .foot nav { display:flex; flex-wrap:wrap; gap:8px 20px; }
+body.has-chrome .foot a { color:#aab3ac; text-decoration:none; font-size:.9rem; }
+body.has-chrome .foot a:hover { color:#e8ede9; }
+body.has-chrome main { overflow-wrap:anywhere; }

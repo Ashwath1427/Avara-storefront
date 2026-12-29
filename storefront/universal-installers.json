@@ -1,0 +1,142 @@
+{
+  "enabled": true,
+  "version": "1.3.5",
+  "platforms": {
+    "windows": {
+      "enabled": true,
+      "version": "1.3.5",
+      "filename": "AVARA-1.3.5-windows-setup.exe",
+      "size": 164432094,
+      "sha256": "88ecf87ed75a3bf4476f708832fd1dbf9a05a7aae6713f0e06d258faca4f93a6",
+      "parts": [
+        {
+          "name": "AVARA-1.3.5-windows-setup.exe.part01",
+          "size": 41943040,
+          "sha256": "97d5f0382c254c8ee8acae8009e9be4f40e53a0d35e89e839068e5d94507a0e1"
+        },
+        {
+          "name": "AVARA-1.3.5-windows-setup.exe.part02",
+          "size": 41943040,
+          "sha256": "84c44caefeacfabd696bac100bf7ba0d42bcdf7830fd43432d950a274a6b790b"
+        },
+        {
+          "name": "AVARA-1.3.5-windows-setup.exe.part03",
+          "size": 41943040,
+          "sha256": "9d17f5f5182faddf1ce751b64943158e41445cc97d4948152350c553f8ff8bd8"
+        },
+        {
+          "name": "AVARA-1.3.5-windows-setup.exe.part04",
+          "size": 38602974,
+          "sha256": "e7fa7aeb9bed1c836ea780998304f046f189726575d285b0fce6051543cba7ee"
+        }
+      ],
+      "github": {
+        "tag": "v1.3.5",
+        "asset": "AVARA-1.3.5-windows-setup.exe"
+      },
+      "requirement": "Windows 10 or 11 (64-bit)",
+      "message": "This download is paused for a security check. Your installed AVARA keeps working.",
+      "edition": "customer",
+      "notes": [
+        "The microphone opens only when you ask for it. Off means off, in every window.",
+        "AVARA looks at your screen only when you clearly ask. If the window changes while it looks, it stops and sends nothing. AVARA no longer gives the titles of your open windows to the AI.",
+        "Signing out also works without internet. Afterwards the line \"Signed in as ...\" must be gone; if your email address is still shown, sign out again. Your sign-in is stored encrypted.",
+        "Your phone can't see or control the PC in this version. Calls with AVARA and connecting a new phone are paused too. Typed chat works only on a phone that is already connected, after you click Yes on the PC. Sending files over your own Wi-Fi still works.",
+        "\"Look at my screen\" works with Chrome and with normal apps on your main screen. Other browsers are refused for now.",
+        "Talking to AVARA works in the desktop app, not when AVARA is open in a browser. The Floating Companion has no microphone button for now.",
+        "Signing in needs a password of 12 or more characters. If yours is shorter, write to avara.customersupport@gmail.com before you sign out.",
+        "Without internet, AVARA can show \"Can't check your plan right now\" after signing out, instead of the sign-in screen. That is normal. If the PC is offline, AVARA tells our server as soon as it is online again. Until then this PC can still count as one of your devices.",
+        "Important: signing out and downgrading. We recommend staying on AVARA 1.3.5. Do not install an older version while sign-out is incomplete.",
+        "If sign-out is interrupted or your computer is offline, keep 1.3.5 installed, reconnect to the internet, close any programs holding AVARA files, and restart AVARA to finish signing out. Confirm that your name and email are no longer displayed.",
+        "An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading.",
+        "Your data and subscription are not deleted by signing out."
+      ],
+      "signature": "6uZIxejx7cuGq21o07CFhbpsXMiB8Dxmixqfv1X4ETGOaQ-nLqHCWEc-NJZ8AUQLW8cnLheHQJQwyUXgD_d6BQ"
+    },
+    "mac-arm64": {
+      "platform": "mac-arm64",
+      "enabled": false,
+      "version": "1.3.3",
+      "filename": "AVARA-1.3.3-mac-arm64.dmg",
+      "size": 237765400,
+      "sha256": "6992bbb5d27c720516597f7a9ac751b545088c34366a4f8959501de16c2e6a3c",
+      "parts": [
+        {
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part01",
+          "size": 41943040,
+          "sha256": "6beff8d86252341175e4d1a70f3c87fd5b483ba65caac80f4e9bb0dd1b5a6b81"
+        },
+        {
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part02",
+          "size": 41943040,
+          "sha256": "47467d20b1fc0b64e140b7dd8f24416eec6b1ef7b0cd462ef7c047e7f9883a59"
+        },
+        {
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part03",
+          "size": 41943040,
+          "sha256": "fba4d33fcae7f4fb0e6dcf83d09260c3d0e9ee359cd287364cfed8819cc8e298"
+        },
+        {
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part04",
+          "size": 41943040,
+          "sha256": "82ff73c4075b0500bf06a90b77cba22beb414d62ec6f3e22cc7d10fedb4dc936"
+        },
+        {
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part05",
+          "size": 41943040,
+          "sha256": "93ba7fec30bc0cec74a923f2749bd19c16cbb402433535a71eff3793297ed1be"
+        },
+        {
+          "name": "AVARA-1.3.3-mac-arm64.dmg.part06",
+          "size": 28050200,
+          "sha256": "2839017668f33cf962b35db3a6c5b366dce35ee2f4b1b620e9594cbed996c0d1"
+        }
+      ],
+      "github": {
+        "tag": "v1.3.3",
+        "asset": "AVARA-1.3.3-mac-arm64.dmg"
+      },
+      "requirement": "Apple Silicon, macOS 14 or later",
+      "message": "This download is paused for a security check. Your installed AVARA keeps working.",
+      "edition": "customer",
+      "signature": "IEIBObmAfJV0IvBJOU5Wf5PlECNOzqJ1flU4OoOGLzIL3IlJwuFBQu3bd0xI9itRjKf_i_sEpwtdZ2PgEKdJBw"
+    }
+  },
+  "notes": [
+    "Flashcards: turn any study file into flashcards that flip, and track what you know. Maths shows as proper formulas.",
+    "Ask about your files: ask a question about your study files and get an answer from them.",
+    "\"Look at my screen\": say it (or press Ctrl+Alt+Space) and AVARA reads what's in front of you and suggests one clear fix you can copy or insert.",
+    "Music for your day: your plan blocks get a mood. Press Start now and AVARA asks \"Play your Focus music?\". It plays only when you say yes, and pauses when the block ends.",
+    "A clearer Day Planner: each block is a card with its time, type and a Start now button, with a countdown.",
+    "Easier voice and typing commands: \"open a new tab\", \"close this tab\", and \"close Discord\" all work, with short answers like \"Closed.\" and clearer messages when something can't be done.",
+    "Safer website photos: pictures now match your business, and AVARA never uses photos of people for a shop site.",
+    "Backups are safer: one-click \"Back up now\" saves to Downloads, AVARA keeps its own automatic backups, and a restore always saves a safety copy first."
+  ],
+  "email": {
+    "intro": "AVARA 1.3.5 is out for Windows. It is a privacy update. It needs one manual update from 1.3.4 or earlier. Download it only from the official AVARA storefront, close AVARA and run the installer over your existing installation. Do not uninstall the old version first. The Mac download is paused.",
+    "sections": [
+      {
+        "title": "What's better",
+        "items": [
+          "The microphone opens only when you ask for it. Off means off, in every window.",
+          "AVARA looks at your screen only when you clearly ask. If the window changes while it looks, it stops and sends nothing. AVARA no longer gives the titles of your open windows to the AI.",
+          "Signing out also works without internet. Afterwards the line \"Signed in as ...\" must be gone; if your email address is still shown, sign out again. Your sign-in is stored encrypted."
+        ]
+      },
+      {
+        "title": "Limited for now",
+        "items": [
+          "Your phone can't see or control the PC in this version. Calls with AVARA and connecting a new phone are paused too. Typed chat works only on a phone that is already connected, after you click Yes on the PC. Sending files over your own Wi-Fi still works.",
+          "\"Look at my screen\" works with Chrome and with normal apps on your main screen. Other browsers are refused for now.",
+          "Talking to AVARA works in the desktop app, not when AVARA is open in a browser. The Floating Companion has no microphone button for now.",
+          "Signing in needs a password of 12 or more characters. If yours is shorter, write to avara.customersupport@gmail.com before you sign out.",
+          "Without internet, AVARA can show \"Can't check your plan right now\" after signing out, instead of the sign-in screen. That is normal. If the PC is offline, AVARA tells our server as soon as it is online again. Until then this PC can still count as one of your devices.",
+          "Important: signing out and downgrading. We recommend staying on AVARA 1.3.5. Do not install an older version while sign-out is incomplete.",
+          "If sign-out is interrupted or your computer is offline, keep 1.3.5 installed, reconnect to the internet, close any programs holding AVARA files, and restart AVARA to finish signing out. Confirm that your name and email are no longer displayed.",
+          "An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading.",
+          "Your data and subscription are not deleted by signing out."
+        ]
+      }
+    ]
+  }
+}

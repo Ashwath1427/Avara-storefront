@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>AVARA Drive Picker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap">
+  <style>
+    :root{color-scheme:dark;--bg:#0a0e0a;--panel:#131913;--line:#ffffff1f;--line-strong:#ffffff33;--cyan:#cfe2a8;--ink:#0a160a;--text:#f8f9f6;--muted:#b9bcb2;--ok:#cadea1;--bad:#ff9aa5}
+    *{box-sizing:border-box}
+    body{margin:0;background:radial-gradient(ellipse 70% 50% at 70% 0%,#1a2219,transparent 70%),var(--bg);color:var(--text);font:15px/1.55 Manrope,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+    .wrap{width:min(640px,100% - 32px);margin:auto;padding:32px 0 64px}
+    .brand{display:inline-flex;align-items:center;gap:12px;color:var(--text);text-decoration:none;font-weight:800;letter-spacing:.24em}
+    .mark{display:grid;place-items:center;width:36px;height:36px;border:1.5px solid var(--cyan);border-radius:50%;color:var(--cyan);letter-spacing:0;font-size:15px}
+    .eyebrow{color:var(--cyan);font:500 12px/1.4 "DM Mono",ui-monospace,monospace;letter-spacing:.18em;text-transform:uppercase}
+    h1{margin:16px 0 4px;font-size:clamp(1.75rem,1.4rem + 1.4vw,2.5rem);letter-spacing:-.03em;line-height:1.1}
+    .panel{border:1px solid var(--line);border-radius:18px;background:var(--panel);padding:20px;margin-top:16px}
+    .meta{color:var(--muted);font-size:13px}
+    .btn{display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:999px;padding:0 18px;min-height:42px;background:var(--cyan);color:var(--ink);font-weight:700;cursor:pointer;font-size:14px}
+    .btn:hover{background:#dfecc5}.btn:disabled{opacity:.5;cursor:not-allowed}
+    .btn:focus-visible,a:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+    #status.ok{color:var(--ok)}#status.bad{color:var(--bad)}
+    ul{margin:10px 0 0;padding-left:20px;color:var(--muted)}
+  </style><link rel="stylesheet" href="/site3d/theme.css?v=1">
+</head>
+<body>
+<main class="wrap">
+  <a class="brand" href="/"><span class="mark">A</span>AVARA</a>
+  <p class="eyebrow" style="margin-top:28px">Google Drive</p>
+  <h1>Pick files for AVARA</h1>
+  <p class="meta">AVARA only gets the files you choose here. Your Google sign-in stays in this browser.</p>
+  <section class="panel">
+    <p id="status" role="status" aria-live="polite">Loading…</p>
+    <button class="btn" id="pick" type="button" hidden>Choose files from Drive</button>
+    <button class="btn" id="switch" type="button" hidden style="background:transparent;border:1px solid currentColor;margin-left:8px">Use a different Google account</button>
+    <ul id="files"></ul>
+  </section>
+</main>
+<script>
+(function () {
+  'use strict';
+  var requestId = new URLSearchParams(location.search).get('r') || '';
+  var statusEl = document.getElementById('status');
+  var pickBtn = document.getElementById('pick');
+  var listEl = document.getElementById('files');
+  var switchBtn = document.getElementById('switch');
+  var config = null, accessToken = null, finished = false;
+  // Remembered in THIS browser only (never sent to AVARA's server): the Google account used last time, and the
+  // short-lived Drive token until it expires, so reopening the picker goes straight to the files.
+  var HINT = 'avara.picker.account', TOKEN = 'avara.picker.token';
+  function remembered() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(TOKEN) || 'null');
+      return saved && saved.token && saved.expires > Date.now() + 60000 ? saved.token : null;
+    } catch (e) { return null; }
+  }
+  function remember(resp) {
+    try { localStorage.setItem(TOKEN, JSON.stringify({ token: resp.access_token, expires: Date.now() + (Number(resp.expires_in) || 3600) * 1000 })); } catch (e) { /* private mode: just ask next time */ }
+    // The account's email, so next time Google picks it without the account chooser (drive.file allows about.user).
+    fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', { headers: { Authorization: 'Bearer ' + resp.access_token } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (about) { var email = about && about.user && about.user.emailAddress; if (email) localStorage.setItem(HINT, email); })
+      .catch(function () { /* the chooser shows again next time; nothing else breaks */ });
+  }
+  async function usableToken() {  // a remembered token Google still accepts (revoked/expired ones are dropped)
+    var token = remembered();
+    if (!token) return null;
+    try {
+      var r = await fetch('https://oauth2.googleapis.com/tokeninfo?access_token=' + encodeURIComponent(token));
+      if (r.ok) return token;
+    } catch (e) { /* offline: fall through and ask Google again */ }
+    try { localStorage.removeItem(TOKEN); } catch (e) { /* nothing stored */ }
+    return null;
+  }
+  function forget() { try { localStorage.removeItem(TOKEN); localStorage.removeItem(HINT); } catch (e) { /* nothing stored */ } }
+
+  function show(text, kind) { statusEl.textContent = text; statusEl.className = kind || ''; }
+
+  async function getJson(url, options) {
+    var res = await fetch(url, Object.assign({ cache: 'no-store', credentials: 'same-origin' }, options || {}));
+    var body = {};
+    try { body = await res.json(); } catch (e) { body = {}; }
+    if (!res.ok) throw new Error((body && typeof body.detail === 'string') ? body.detail : 'Request failed (' + res.status + ').');
+    return body;
+  }
+
+  function post(path, data) {
+    return getJson('/api/picker/' + encodeURIComponent(requestId) + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {})
+    });
+  }
+
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = src; s.async = true; s.onload = resolve;
+      s.onerror = function () { reject(new Error('Could not load Google sign-in. Check your connection and reload.')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  async function onPicked(data) {
+    var action = data[google.picker.Response.ACTION];
+    if (action === google.picker.Action.CANCEL) {
+      finished = true; pickBtn.hidden = true;
+      try { await post('/cancel'); } catch (e) { /* the request may already be gone; nothing else to do */ }
+      show('Cancelled. You can close this tab and go back to AVARA.');
+      return;
+    }
+    if (action !== google.picker.Action.PICKED) return;
+    var files = (data[google.picker.Response.DOCUMENTS] || []).slice(0, 20).map(function (d) {
+      return { id: String(d[google.picker.Document.ID]), name: String(d[google.picker.Document.NAME] || '').slice(0, 300),
+               mimeType: String(d[google.picker.Document.MIME_TYPE] || '').slice(0, 200) };
+    });
+    show('Sending to AVARA…');
+    try {
+      await post('/done', { files: files });
+      finished = true; pickBtn.hidden = true;
+      listEl.replaceChildren.apply(listEl, files.map(function (f) { var li = document.createElement('li'); li.textContent = f.name; return li; }));
+      show('Done — go back to AVARA.', 'ok');
+    } catch (e) { show(e.message, 'bad'); }
+  }
+
+  function openPicker() {
+    var view = new google.picker.DocsView(google.picker.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(false);
+    new google.picker.PickerBuilder()
+      .addView(view)
+      .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
+      .setMaxItems(20)
+      .setOAuthToken(accessToken)
+      .setDeveloperKey(config.api_key)
+      .setAppId(config.app_id)
+      .setOrigin(location.protocol + '//' + location.host)
+      .setCallback(onPicked)
+      .build()
+      .setVisible(true);
+  }
+
+  async function start() {
+    if (!/^[A-Za-z0-9_-]{10,64}$/.test(requestId)) { show('This link is incomplete. Start again from AVARA.', 'bad'); return; }
+    try {
+      var state = await getJson('/api/picker/' + encodeURIComponent(requestId));
+      if (state.state !== 'pending') { show('This picker is already finished. Start again from AVARA if you need more files.', 'bad'); return; }
+      config = await getJson('/api/picker/config');
+      await Promise.all([loadScript('https://accounts.google.com/gsi/client'), loadScript('https://apis.google.com/js/api.js')]);
+      await new Promise(function (resolve, reject) {
+        gapi.load('picker', { callback: resolve, onerror: function () { reject(new Error('Could not load Google Picker.')); } });
+      });
+    } catch (e) { show(e.message, 'bad'); return; }
+
+    // The access token stays in this browser; only the chosen file ids/names go to AVARA's server.
+    var hint = '';
+    try { hint = localStorage.getItem(HINT) || ''; } catch (e) { hint = ''; }
+    var tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: config.client_id,
+      scope: 'https://www.googleapis.com/auth/drive.file',
+      hint: hint || undefined,
+      callback: function (resp) {
+        if (resp.error) { show('Google sign-in did not finish. Try again.', 'bad'); return; }
+        accessToken = resp.access_token;
+        remember(resp);
+        openPicker();
+      }
+    });
+    pickBtn.hidden = false;
+    switchBtn.hidden = !hint;
+    pickBtn.addEventListener('click', function () {
+      if (finished) return;
+      // Already allowed: prompt '' + the remembered account = no account chooser and no consent screen again.
+      if (accessToken) openPicker(); else tokenClient.requestAccessToken({ prompt: '', hint: hint || undefined });
+    });
+    switchBtn.addEventListener('click', function () {
+      if (finished) return;
+      forget(); accessToken = null; hint = '';
+      tokenClient.requestAccessToken({ prompt: 'select_account' });
+    });
+    accessToken = await usableToken();  // checked before any click, so the click can open Google's pop-up at once
+    if (accessToken) { show('Opening your Drive…'); openPicker(); return; }  // straight to the files
+    show(hint ? 'Choose the Drive files you want AVARA to use (up to 20). Using ' + hint + '.'
+              : 'Choose the Drive files you want AVARA to use (up to 20).');
+  }
+
+  start();
+})();
+</script>
+</body>
+</html>
