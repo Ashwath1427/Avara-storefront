@@ -1,6 +1,6 @@
 # AVARA storefront: premium upgrade
 
-Branch `feature/avara-storefront-premium-upgrade`, based on `main` at `61b16f04c3904254fcf048331da61ffca47a28f6`.
+Branch `feature/avara-storefront-premium-upgrade`, based on `main` at `7cedf92e8c63f125cf8906a862803fa7a2ddb84a` (the emergency phone pause). The work and the before measurements started from `61b16f0`.
 Not pushed, merged or deployed when this was written. Publication needs Ashwath's approval and the independent review.
 
 ## 1. Audit
@@ -13,6 +13,8 @@ Not pushed, merged or deployed when this was written. Publication needs Ashwath'
 
 ## 2. Design
 
+- Final design: spatial 3D. On the home page one live 3D scene runs behind the hero, the features and "You stay in charge": the real app screens turn, each feature brings its own screen forward, and a solid AVARA mark closes the sequence. The plans page (`/classic`) shows the same mark. Cards on every public page are glass slabs that tilt under a mouse.
+- `spatial.js` is WebGL2 without a library. Drag, click or use the tabs. It starts after the page has loaded, stops off screen and stays still with reduced motion. Without a graphics chip, WebGL2 or JavaScript the normal layout and pictures are shown.
 - Near-black green and platinum buttons stay. The accent is now the emerald of the app. The instrument dial of the app's Home screen is the recurring motif.
 - One cached stylesheet and one small presentation script for the public pages. Fonts: the existing self-hosted Manrope and DM Mono.
 - App pictures are the ones already published on avara-ai.pages.dev (AVARA for Windows with made-up data). A line under them says that phone features are paused.
@@ -24,7 +26,9 @@ Not pushed, merged or deployed when this was written. Publication needs Ashwath'
 | --- | --- |
 | `site3d/store/storefront.css` | new: design system |
 | `site3d/store/storefront.js` | new: showcase, contents list, copy button, menu closing |
-| `site3d/store/dial.svg` | new: dial motif |
+| `site3d/store/spatial.css`, `site3d/store/spatial.js` | new: 3D scene, glass slabs |
+| `site3d/store/spatial-layout.js` | new: chooses the 3D layout before the page is drawn |
+| `site3d/store/dial.svg` | new: dial motif, shown when the 3D scene is not |
 | `site3d/theme.css` | only the `body.has-chrome` rules, which style the Privacy Notice |
 | `index.html` | inline CSS removed, header and footer |
 | `home.html` | new hero, features, privacy promises, plan list, founders, closing call |
@@ -49,20 +53,21 @@ Compared page by page with the starting commit:
 - axe: 0 findings on 10 pages (6 before).
 - Links: every internal link and anchor works; external links answer 200.
 
-Lighthouse 12, local server with gzip. Home: median of 3 runs. Others: 1 run, so small differences are noise.
+- Chromium's layout checks ran both with and without a graphics chip. 3D scene on an Apple M1: 60 frames a second; dragging, clicking, pause, off-screen stop, reduced motion and the no-WebGL layout all checked.
+- The Content Security Policy is unchanged and reports nothing new.
+
+Lighthouse 12, home page, local server without compression, graphics chip on, median of 3 runs:
 
 | Page | Before: score, LCP, size | After: score, LCP, size |
 | --- | --- | --- |
-| Home, mobile | 96, 1.99 s, 150 KB | 99, 1.95 s, 255 KB |
-| Home, desktop | 100, 0.56 s, 150 KB | 100, 0.62 s, 266 KB |
-| Plans, mobile | 97, 2.00 s, 151 KB | 97, 2.02 s, 130 KB |
-| Account, mobile | 100, 1.55 s, 132 KB | 99, 1.69 s, 111 KB |
-| Setup, mobile | 97, 1.88 s, 65 KB | 100, 1.77 s, 129 KB |
+| Home, mobile | 97, 2.44 s, 218 KB | 93, 2.72 s, 432 KB |
+| Home, desktop | 100, 0.52 s, 218 KB | 100, 0.64 s, 627 KB |
 
-Accessibility and best practices are 100 throughout, layout shift is 0. The home page is about 105 KB heavier because it now shows the product.
+Accessibility and SEO are 100. Layout shift is 0 on mobile and 0.001 on desktop. The added weight is the app pictures used by the scene. Other pages were not measured again with the 3D styles.
 
 ## 6. Known limits
 
+- The 3D scene has not been tried on a low-cost Android phone; it lowers its own resolution when frames are slow.
 - Tested with browser engines on a Mac, not on physical iPhones or Android phones, nor in the branded Safari app.
 - The Mac card on the home page still has a "Download for Apple Silicon Mac" link while the download is paused. That text comes from `server.py`.
 - The payment, phone, Owner and ASP pages keep their present design.
