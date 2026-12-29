@@ -131,3 +131,6 @@ footer { background:#060b06; }
 @media (min-width:761px) and (max-width:1000px) { .price-list th,.price-list td { padding-right:12px; } .price-list tbody th { font-size:1.125rem; white-space:nowrap; } .price-list td { font-size:.9375rem; white-space:nowrap; } .price-list td:nth-child(2) { font-size:1.75rem; } }
 @media (max-width:1099px) { .after-download nav { margin-left:0; } }
 @media (min-width:386px) and (max-width:480px) { .topbar .nav { gap:8px; padding:0 8px 0 14px; } .topbar .brand { width:84px; height:15px; } .nav-links { gap:10px; } .nav-links .btn { padding-inline:14px !important; } }
+/* footer contact */
+.foot-contact { display:grid; justify-items:start; gap:4px; margin:0; } .foot-contact a { display:inline-flex; align-items:center; gap:10px; min-height:44px; color:#fbfdf8; font-size:.9375rem; font-weight:560; text-decoration:none; overflow-wrap:anywhere; } .foot-contact a:hover { color:#a4c85a; text-decoration:underline; }
+.foot-contact svg { flex:none; width:22px; height:22px; fill:none; stroke:#a4c85a; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
