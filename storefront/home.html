@@ -1,29 +1,67 @@
 <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://avara-ai.pages.dev/#organization", "name": "AVARA", "url": "https://avara-ai.pages.dev/", "logo": "https://avara-ai.pages.dev/site3d/avara-assets/avara-doomsday-192.png", "sameAs": ["https://avara-storefront.onrender.com/"], "founder": [{"@id": "https://avara-ai.pages.dev/about#ashwath"}, {"@id": "https://avara-ai.pages.dev/about#sai-charan"}]}, {"@type": "Person", "@id": "https://avara-ai.pages.dev/about#ashwath", "name": "Ashwath", "jobTitle": "Co-founder & CEO", "worksFor": {"@id": "https://avara-ai.pages.dev/#organization"}}, {"@type": "Person", "@id": "https://avara-ai.pages.dev/about#sai-charan", "name": "Sai Charan", "jobTitle": "Co-founder & COO", "worksFor": {"@id": "https://avara-ai.pages.dev/#organization"}}, {"@type": "SoftwareApplication", "@id": "https://avara-ai.pages.dev/#avara", "name": "AVARA Desktop AI Assistant", "url": "https://avara-ai.pages.dev/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Windows 10/11; macOS 14 or later (Apple Silicon)", "publisher": {"@id": "https://avara-ai.pages.dev/#organization"}, "downloadUrl": "https://avara-storefront.onrender.com/download"}, {"@type": "WebSite", "@id": "https://avara-storefront.onrender.com/#website", "name": "AVARA Storefront", "url": "https://avara-storefront.onrender.com/", "publisher": {"@id": "https://avara-ai.pages.dev/#organization"}}, {"@type": "WebPage", "@id": "https://avara-storefront.onrender.com/#webpage", "url": "https://avara-storefront.onrender.com/", "name": "AVARA Storefront | Download & Plans for Windows and Mac", "isPartOf": {"@id": "https://avara-storefront.onrender.com/#website"}, "about": {"@id": "https://avara-ai.pages.dev/#avara"}}]}</script>
-<div class="hero" id="home" style="min-height:0">
-  <div class="wrap">
-    <div class="hero-copy" style="max-width:820px">
-      <span class="pill">The official AVARA storefront</span>
-      <h1>Download AVARA <span>for Windows and Mac.</span></h1>
-      <p class="hero-lead">Get the current public AVARA desktop assistant, check the supported operating systems and installer details, compare plans, and manage your account in one place.</p>
-      <div class="hero-actions"><a class="btn" href="/download?platform=windows">Download for Windows</a><a class="btn ghost" href="/download?platform=mac">Mac download status</a></div>
-      <p class="fine">The Mac download is paused for a security check. AVARA already installed on a Mac keeps working.</p>
-      <p class="fine">Downloads need a free AVARA account. Already have one? <a href="/account.html">Sign in</a>.</p>
+<div class="hero launch" id="home">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <h1>AVARA, the AI assistant for your desktop.</h1>
+      <p class="hero-lead">Ask by voice or text. Plan your day, study, build websites and presentations, and let AVARA work on your screen when you ask it to.</p>
+      <div class="hero-actions"><a class="btn" href="/download?platform=windows"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0 4.500-4.500M12 15l-4.500-4.500M5 19.500h14"/></svg>Download for Windows</a><a class="btn ghost" href="#pricing">See plans and prices</a></div>
+      <div class="hero-notes">
+        <p class="fine">Windows 10 or 11, 64-bit. Downloads need a free AVARA account. Already have one? <a href="/account.html">Sign in</a>.</p>
+        <p class="fine">The Mac download is paused for a security check. AVARA already installed on a Mac keeps working. <a href="/download?platform=mac">Mac download status</a></p>
+      </div>
+    </div>
+    <div class="stage" role="group" aria-label="The AVARA desktop app">
+      <div class="window">
+        <div class="scene on" id="scene-home" role="tabpanel" aria-labelledby="tab-home"><picture><source media="(max-width:640px)" srcset="/site3d/showcase/home-phone.webp" width="800" height="640"><img src="/site3d/showcase/home-960.webp" srcset="/site3d/showcase/home-960.webp 960w, /site3d/showcase/home-1600.webp 1600w" sizes="(max-width:999px) min(92vw, 760px), min(56vw, 860px)" width="1600" height="1000" alt="AVARA for Windows, Home screen: a box to ask anything by text or voice, buttons for a daily briefing, planning the day and creating something, and quick links" decoding="async"></picture><p class="caption"><b>AVARA Home</b>Ask by voice or text, attach a file, or start with one tap.</p></div>
+        <div class="scene" id="scene-chat" role="tabpanel" aria-labelledby="tab-chat" hidden><picture><source media="(max-width:640px)" srcset="/site3d/showcase/chat-phone.webp" width="800" height="640"><img src="/site3d/showcase/chat-960.webp" srcset="/site3d/showcase/chat-960.webp 960w, /site3d/showcase/chat-1600.webp 1600w" sizes="(max-width:999px) min(92vw, 760px), min(56vw, 860px)" width="1600" height="1000" alt="AVARA desktop app, Chat screen: AVARA explains Newton’s law of gravitation, then makes a quiz from an attached PDF" loading="lazy" decoding="async"></picture><p class="caption"><b>AI chat</b>Ask, attach a file and keep going. You choose what it remembers.</p></div>
+        <div class="scene" id="scene-website" role="tabpanel" aria-labelledby="tab-website" hidden><picture><source media="(max-width:640px)" srcset="/site3d/showcase/website-phone.webp" width="800" height="640"><img src="/site3d/showcase/website-960.webp" srcset="/site3d/showcase/website-960.webp 960w, /site3d/showcase/website-1600.webp 1600w" sizes="(max-width:999px) min(92vw, 760px), min(56vw, 860px)" width="1600" height="1000" alt="AVARA desktop app, Build screen: a four-page website called Riverside Cafe has been created and can be downloaded as a ZIP" loading="lazy" decoding="async"></picture><p class="caption"><b>Website builder</b>Name it, choose the pages, and open the finished site.</p></div>
+        <div class="scene" id="scene-slides" role="tabpanel" aria-labelledby="tab-slides" hidden><picture><source media="(max-width:640px)" srcset="/site3d/showcase/slides-phone.webp" width="800" height="640"><img src="/site3d/showcase/slides-960.webp" srcset="/site3d/showcase/slides-960.webp 960w, /site3d/showcase/slides-1600.webp 1600w" sizes="(max-width:999px) min(92vw, 760px), min(56vw, 860px)" width="1600" height="1000" alt="AVARA desktop app: the presentation The Solar System is ready, with buttons to open the PowerPoint file, the PDF or the folder" loading="lazy" decoding="async"></picture><p class="caption"><b>Presentations</b>Give it a topic. Get an editable PowerPoint file and a PDF copy.</p></div>
+        <div class="scene" id="scene-agent" role="tabpanel" aria-labelledby="tab-agent" hidden><picture><source media="(max-width:640px)" srcset="/site3d/showcase/agent-phone.webp" width="800" height="640"><img src="/site3d/showcase/agent-960.webp" srcset="/site3d/showcase/agent-960.webp 960w, /site3d/showcase/agent-1600.webp 1600w" sizes="(max-width:999px) min(92vw, 760px), min(56vw, 860px)" width="1600" height="1000" alt="AVARA desktop app, Agent Mode: a plan with five steps and the buttons Start, Edit and Cancel; it asks before sending, deleting, paying or installing" loading="lazy" decoding="async"></picture><p class="caption"><b>Agent Mode, on paid plans</b>See the plan first. Touch the mouse to pause, press Esc to stop.</p></div>
+        <div class="scene" id="scene-calendar" role="tabpanel" aria-labelledby="tab-calendar" hidden><picture><source media="(max-width:640px)" srcset="/site3d/showcase/calendar-phone.webp" width="800" height="640"><img src="/site3d/showcase/calendar-960.webp" srcset="/site3d/showcase/calendar-960.webp 960w, /site3d/showcase/calendar-1600.webp 1600w" sizes="(max-width:999px) min(92vw, 760px), min(56vw, 860px)" width="1600" height="1000" alt="AVARA desktop app, Calendar screen: December 2026 with study and project events, and the agenda for one day" loading="lazy" decoding="async"></picture><p class="caption"><b>Calendar</b>Plan your days here. Connect Google Calendar if you use it.</p></div>
+      </div>
+      <div class="scene-bar"><button type="button" class="scene-pause" aria-label="Pause the showcase" aria-pressed="false"></button><div class="scene-tabs" role="tablist" aria-label="Choose a part of AVARA"><button type="button" role="tab" id="tab-home" aria-controls="scene-home" aria-selected="true">Home</button><button type="button" role="tab" id="tab-chat" aria-controls="scene-chat" aria-selected="false" tabindex="-1">Chat</button><button type="button" role="tab" id="tab-website" aria-controls="scene-website" aria-selected="false" tabindex="-1">Websites</button><button type="button" role="tab" id="tab-slides" aria-controls="scene-slides" aria-selected="false" tabindex="-1">Slides</button><button type="button" role="tab" id="tab-agent" aria-controls="scene-agent" aria-selected="false" tabindex="-1">Automate</button><button type="button" role="tab" id="tab-calendar" aria-controls="scene-calendar" aria-selected="false" tabindex="-1">Calendar</button></div></div>
+      <p class="stage-note">Real AVARA for Windows screens with made-up data. Phone features are paused for now.</p>
     </div>
   </div>
 </div>
 
+<section id="features" aria-labelledby="features-title">
+  <div class="wrap">
+    <div class="section-head"><h2 id="features-title">Ask once. Get something finished.</h2><p>AVARA answers questions, and it also makes the file, the site or the plan you asked for.</p></div>
+    <div class="work">
+      <article class="wide"><div class="words"><h3>Study with your own notes</h3><p>Ask a question, attach a PDF and have AVARA make a quiz from it.</p></div><div class="shot"><img src="/site3d/showcase/chat-960.webp" width="960" height="600" style="object-position:100% 34%" alt="An AVARA chat: an explanation of gravitation, then a quiz made from Physics_notes.pdf" loading="lazy" decoding="async"></div></article>
+      <article class="slim"><div class="words"><h3>Websites you can open and download</h3><p>Name it and choose the pages. AVARA builds the site and gives you a ZIP.</p></div><div class="made"><img src="/site3d/showcase/site.webp" width="720" height="450" alt="The Riverside Cafe example website that AVARA made" loading="lazy" decoding="async"></div></article>
+      <article><div class="words"><h3>Presentations from a topic</h3><p>You get an editable PowerPoint file and a PDF copy.</p></div><div class="made"><img src="/site3d/showcase/slide.webp" width="720" height="405" alt="A slide from an example presentation, with four facts about the Solar System" loading="lazy" decoding="async"></div></article>
+      <article><div class="words"><h3>Agent Mode, on paid plans</h3><p>AVARA shows its plan before it works on your screen. You start it, edit it or cancel.</p></div><div class="shot"><img src="/site3d/showcase/agent-phone.webp" width="800" height="640" style="object-position:0 22%" alt="An Agent Mode plan with five steps and the buttons Start, Edit and Cancel" loading="lazy" decoding="async"></div></article>
+      <article><div class="words"><h3>Your days in one calendar</h3><p>Plan events and reminders here, and connect Google Calendar if you use it.</p></div><div class="shot"><img src="/site3d/showcase/calendar-phone.webp" width="800" height="640" style="object-position:0 60%" alt="The AVARA calendar for December 2026" loading="lazy" decoding="async"></div></article>
+    </div>
+  </div>
+</section>
+
+<section class="charge" id="control" aria-labelledby="control-title">
+  <div class="wrap">
+    <div class="section-head"><h2 id="control-title">You stay in charge</h2><p>AVARA 1.3.5 for Windows is a privacy update. <a href="/changelog.html">Read what changed</a>, including what is limited for now.</p></div>
+    <dl class="promises">
+      <div><dt>Microphone</dt><dd>It opens only when you ask for it. Off means off, in every window.</dd></div>
+      <div><dt>Your screen</dt><dd>AVARA looks at it only when you clearly ask. If the window changes while it looks, it stops and sends nothing.</dd></div>
+      <div><dt>Agent Mode</dt><dd>It asks before sending, deleting, paying or installing. Esc ends it at once.</dd></div>
+      <div><dt>Your data</dt><dd>Chats, settings and files are generally stored on your computer. Some features send the data you choose to an AI or connected provider. See the <a href="/privacy.html">Privacy Notice</a>.</dd></div>
+    </dl>
+  </div>
+</section>
+
 <section id="installers" aria-labelledby="installers-title">
   <div class="wrap">
-    <div class="section-head"><span class="eyebrow">Current installers</span><h2 id="installers-title">Check it before you install</h2><p>One installer per system, the same for every plan. Compare the SHA-256 value with your file to be sure it is the original.</p></div>
+    <div class="section-head"><h2 id="installers-title">Check it before you install</h2><p>One installer per system, the same for every plan. Compare the SHA-256 value with your file to be sure it is the original.</p></div>
     <div class="features">{{INSTALLERS}}</div>
-    <p class="fine" style="margin-top:var(--s4)"><strong>Important: signing out and downgrading.</strong> We recommend staying on AVARA 1.3.5. Do not install an older version while sign-out is incomplete. If sign-out is interrupted or your computer is offline, keep 1.3.5 installed, reconnect to the internet, close any programs holding AVARA files, and restart AVARA to finish signing out. Confirm that your name and email are no longer displayed. An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading. Your data and subscription are not deleted by signing out.</p>
+    <p class="advice"><strong>Important: signing out and downgrading.</strong> We recommend staying on AVARA 1.3.5. Do not install an older version while sign-out is incomplete. If sign-out is interrupted or your computer is offline, keep 1.3.5 installed, reconnect to the internet, close any programs holding AVARA files, and restart AVARA to finish signing out. Confirm that your name and email are no longer displayed. An older version may temporarily display cached account details if installed before cleanup finishes, and may reintroduce previous privacy limitations. If the sign-out does not complete, contact avara.customersupport@gmail.com before downgrading. Your data and subscription are not deleted by signing out.</p>
     <p class="fine" style="margin-top:var(--s4)">To check a file, run <code>Get-FileHash &lt;file&gt;</code> in PowerShell on Windows, or <code>shasum -a 256 &lt;file&gt;</code> in Terminal on a Mac. <a href="/changelog.html">Release notes</a> · <a href="/setup.html">Installation and troubleshooting guide</a></p>
   </div>
 </section>
 
 <section id="how" aria-labelledby="how-title">
   <div class="wrap">
-    <div class="section-head"><span class="eyebrow">From download to ready</span><h2 id="how-title">Four steps</h2></div>
+    <div class="section-head"><h2 id="how-title">Four steps</h2></div>
     <ol class="steps">
       <li class="step"><h3>Sign in</h3><p>Create a free account or sign in. Your account keeps your plan when you change computers.</p></li>
       <li class="step"><h3>Download &amp; install</h3><p>Windows: run the setup. Mac: open the DMG and drag AVARA to Applications.</p></li>
@@ -36,16 +74,16 @@
 <section id="pricing" aria-labelledby="plans-title">
   <span id="plans" aria-hidden="true"></span>
   <div class="wrap">
-    <div class="section-head"><span class="eyebrow">Plans</span><h2 id="plans-title">What each plan includes</h2><p>Limits below are for AVARA 1.3.5 on Windows. The Mac release is 1.3.3 and has its own limits; the full comparison explains both.</p></div>
-    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="plans-title">
-      <table>
-        <thead><tr><th scope="col">Plan</th><th scope="col">Price</th><th scope="col">Lasts</th><th scope="col">AVARA AI messages</th><th scope="col">Websites and presentations</th><th scope="col">Screen actions</th></tr></thead>
+    <div class="section-head"><h2 id="plans-title">What each plan includes</h2><p>Limits below are for AVARA 1.3.5 on Windows. The Mac release is 1.3.3 and has its own limits; the full comparison explains both.</p></div>
+    <div class="table-wrap price-list">
+      <table role="table">
+        <thead><tr role="row"><th scope="col" role="columnheader">Plan</th><th scope="col" role="columnheader">Price</th><th scope="col" role="columnheader">Lasts</th><th scope="col" role="columnheader">AVARA AI messages</th><th scope="col" role="columnheader">Websites and presentations</th><th scope="col" role="columnheader">Screen actions</th></tr></thead>
         <tbody>
-          <tr><td>AVARA Free</td><td>₹0</td><td>No end date</td><td>15 a week</td><td>3 of each a month</td><td>3 a week</td></tr>
-          <tr><td>AVARA Plus</td><td>₹150</td><td>30 days</td><td>100 a week</td><td>5 of each a week</td><td>5 a day</td></tr>
-          <tr><td>AVARA Pro</td><td>₹200</td><td>30 days</td><td>250 a week</td><td>10 of each a week</td><td>10 a day</td></tr>
-          <tr><td>6-Month Plus</td><td>₹1,000</td><td>180 days</td><td>100 a week</td><td>10 of each a week</td><td>10 a day</td></tr>
-          <tr><td>6-Month Pro</td><td>₹1,400</td><td>180 days</td><td>250 a week</td><td>20 of each a week</td><td>20 a day</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">AVARA Free</th><td role="cell">₹0</td><td role="cell" data-label="Lasts">No end date</td><td role="cell" data-label="AVARA AI messages">15 a week</td><td role="cell" data-label="Websites and presentations">3 of each a month</td><td role="cell" data-label="Screen actions">3 a week</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">AVARA Plus</th><td role="cell">₹150</td><td role="cell" data-label="Lasts">30 days</td><td role="cell" data-label="AVARA AI messages">100 a week</td><td role="cell" data-label="Websites and presentations">5 of each a week</td><td role="cell" data-label="Screen actions">5 a day</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">AVARA Pro</th><td role="cell">₹200</td><td role="cell" data-label="Lasts">30 days</td><td role="cell" data-label="AVARA AI messages">250 a week</td><td role="cell" data-label="Websites and presentations">10 of each a week</td><td role="cell" data-label="Screen actions">10 a day</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">6-Month Plus</th><td role="cell">₹1,000</td><td role="cell" data-label="Lasts">180 days</td><td role="cell" data-label="AVARA AI messages">100 a week</td><td role="cell" data-label="Websites and presentations">10 of each a week</td><td role="cell" data-label="Screen actions">10 a day</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">6-Month Pro</th><td role="cell">₹1,400</td><td role="cell" data-label="Lasts">180 days</td><td role="cell" data-label="AVARA AI messages">250 a week</td><td role="cell" data-label="Websites and presentations">20 of each a week</td><td role="cell" data-label="Screen actions">20 a day</td></tr>
         </tbody>
       </table>
     </div>
@@ -56,8 +94,8 @@
 
 <section id="account-help" aria-labelledby="manage-title">
   <div class="wrap">
-    <div class="section-head"><span class="eyebrow">Your AVARA</span><h2 id="manage-title">Account, reviews and updates</h2></div>
-    <div class="features">
+    <div class="section-head"><h2 id="manage-title">Account, reviews and updates</h2></div>
+    <div class="links">
       <article class="feature"><h3>Your account</h3><p>See your plan, download again or move to a new computer.</p><a href="/account.html">Sign in or create an account</a></article>
       <article class="feature"><h3>Customer reviews</h3><p>Read what people say about AVARA, or sign in to write your own.</p><a href="/reviews.html">Read reviews</a></article>
       <article class="feature"><h3>Early Access</h3><p>Get updates on what is coming next. Joining does not pay for a plan or start a trial.</p><a href="/early-access.html#early-access-form" data-early-access-trigger>Join the list</a></article>
@@ -68,8 +106,8 @@
 
 <section id="help" aria-labelledby="faq-title">
   <span id="faq" aria-hidden="true"></span>
-  <div class="wrap">
-    <div class="section-head"><span class="eyebrow">Help</span><h2 id="faq-title">Download and account questions</h2></div>
+  <div class="wrap split">
+    <div class="section-head"><h2 id="faq-title">Download and account questions</h2><p><a href="/classic#faq">More answers about plans, trials and privacy</a></p></div>
     <div class="faq">
       <details><summary>Will AVARA run on my computer?</summary><p>AVARA runs on Windows 10 or 11 (64-bit), and on Apple Silicon Macs with macOS 14 or later. The two releases have different version numbers and feature sets.</p></details>
       <details><summary>Why do I need an account to download?</summary><p>Your account holds your plan. When you get a new computer, install AVARA and sign in with the same email; the plan moves by itself, one computer at a time.</p></details>
@@ -78,12 +116,21 @@
       <details><summary>How do I update AVARA?</summary><p>On Windows, 1.3.5 is a security update that needs one manual update from 1.3.4 or earlier: the app does not offer it and may say “You're up to date”. Download it only from this website, close AVARA and run the installer over your existing installation. Do not uninstall the old version first; your account, plan and data stay. Please read <a href="/setup.html#update">how to update safely</a> first.</p></details>
       <details><summary>Can I change or renew my plan?</summary><p>Yes. Open the plan screen in AVARA and choose Renew or change plan. Renewing early adds the new days to your current expiry date.</p></details>
     </div>
-    <p style="margin-top:var(--s5)"><a href="/classic#faq">More answers about plans, trials and privacy</a></p>
   </div>
 </section>
 
 <section id="official" aria-labelledby="official-title">
   <div class="wrap">
-    <div class="section-head" style="margin-bottom:0"><span class="eyebrow">Who makes AVARA</span><h2 id="official-title">From the founders of AVARA</h2><p>AVARA Desktop AI Assistant was created by <a href="https://avara-ai.pages.dev/about">Ashwath, Co-founder &amp; CEO, and Sai Charan, Co-founder &amp; COO</a>.</p><p><a href="https://avara-ai.pages.dev/">Explore AVARA’s product features</a> on the official AVARA showcase website.</p></div>
+    <div class="section-head"><h2 id="official-title">From the founders of AVARA</h2><p>AVARA Desktop AI Assistant was created by <a href="https://avara-ai.pages.dev/about">Ashwath, Co-founder &amp; CEO, and Sai Charan, Co-founder &amp; COO</a>. <a href="https://avara-ai.pages.dev/">Explore AVARA’s product features</a> on the official AVARA showcase website.</p></div>
+    <dl class="founders"><div><dt>Ashwath</dt><dd>Co-founder &amp; CEO</dd></div><div><dt>Sai Charan</dt><dd>Co-founder &amp; COO</dd></div></dl>
+  </div>
+</section>
+
+<section class="last-call" aria-labelledby="last-title">
+  <div class="wrap">
+    <div class="core"><img src="/site3d/avara-assets/avara-doomsday-192.png" width="192" height="192" alt="" loading="lazy" decoding="async"></div>
+    <h2 id="last-title">Start with AVARA Free</h2>
+    <p>It costs ₹0 and has no end date. Try Pro free for 7 days when you want more.</p>
+    <div class="hero-actions"><a class="btn" href="/download?platform=windows"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0 4.500-4.500M12 15l-4.500-4.500M5 19.500h14"/></svg>Download for Windows</a><a class="btn ghost" href="/classic#pricing">Compare all plans</a></div>
   </div>
 </section>
