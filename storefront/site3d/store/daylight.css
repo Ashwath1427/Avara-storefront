@@ -156,3 +156,5 @@ select { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.or
 #installers .feature:has(code)::after { content:""; position:absolute; z-index:-1; left:79%; top:42%; width:152px; aspect-ratio:1; translate:-50% -50%; border-radius:34px; background:url(/site3d/avara-assets/avara-doomsday-192.png) center/cover; box-shadow:0 26px 40px -14px #10174fb3; }
 @media (max-width:700px) { #installers .feature:has(code)::after { left:50%; top:106px; width:104px; border-radius:24px; } }
 @media (max-width:360px) { #installers .feature:has(code) > a { padding-inline:12px; font-size:1rem; } }
+.after-download { justify-content:flex-start; } .after-download nav { margin-left:auto; } .after-download details[open] { flex:1 0 100%; max-width:none; } .after-download details p { max-width:52rem; }
+#downgrade-warning { padding:0; background:none; } #downgrade-warning p { font-size:1rem; } @media (max-width:700px) { .after-download { flex-direction:column; } .after-download nav { margin-left:0; } }
