@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" fill="none">
+  <!-- The instrument dial around the AVARA core on the app's Home screen. -->
+  <circle cx="300" cy="300" r="291" stroke="#7fe3ab" stroke-opacity=".5" stroke-width="9" pathLength="360" stroke-dasharray=".5 4.5"/>
+  <circle cx="300" cy="300" r="291" stroke="#e8ede9" stroke-opacity=".75" stroke-width="16" pathLength="360" stroke-dasharray=".6 29.4"/>
+  <circle cx="300" cy="300" r="268" stroke="#e8ede9" stroke-opacity=".34" stroke-width="2"/>
+  <circle cx="300" cy="300" r="246" stroke="#4be094" stroke-opacity=".6" stroke-width="5" pathLength="360" stroke-dasharray="34 86" stroke-dashoffset="12"/>
+  <circle cx="300" cy="300" r="230" stroke="#e8ede9" stroke-opacity=".4" stroke-width="3" pathLength="360" stroke-dasharray="52 68" stroke-dashoffset="-40"/>
+  <circle cx="300" cy="300" r="204" stroke="#7fe3ab" stroke-opacity=".22" stroke-width="1"/>
+</svg>
