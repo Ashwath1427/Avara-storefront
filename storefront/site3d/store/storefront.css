@@ -123,7 +123,6 @@ section { padding-block:var(--s9); }
 /* ---------- the app window (home hero) ---------- */
 .stage { position:relative; }
 .stage::before { content:""; position:absolute; z-index:-1; inset:-16% -12% -6%; background:radial-gradient(50% 50% at 52% 48%,#1fae6266,#12693d33 55%,#0000 78%); }
-.stage::after { content:""; position:absolute; z-index:-1; top:-15%; right:-7%; width:62%; aspect-ratio:1; background:url(/site3d/store/dial.svg) center/contain no-repeat; opacity:.55; }
 .window { position:relative; aspect-ratio:16/10; border-radius:clamp(10px,1.1vw,16px); background:#030a07; box-shadow:0 0 0 1px #7fe3ab4d,0 0 0 6px #0d1f16cc,0 0 0 7px #ffffff14,0 44px 90px -20px #000e,0 0 70px -10px #22c97459; }
 .scene { position:absolute; inset:0; margin:0; opacity:0; visibility:hidden; transition:opacity .5s ease,visibility 0s .5s; }
 .scene.on { opacity:1; visibility:visible; transition:opacity .5s ease; }
@@ -296,8 +295,6 @@ td.yes { color:var(--accent); font-weight:700; }
 .founders dt { font-size:clamp(1.6rem,1.2rem + 1.8vw,2.6rem); font-weight:650; letter-spacing:-.035em; line-height:1.15; } .founders dd { margin:4px 0 0; color:var(--accent); font-weight:600; }
 .last-call { position:relative; overflow:hidden; text-align:center; }
 .last-call::before { content:""; position:absolute; inset:0; z-index:-1; background:radial-gradient(46% 70% at 50% 45%,#1fae623d,#0000 75%); }
-.last-call .core { display:grid; place-items:center; width:clamp(190px,22vw,270px); aspect-ratio:1; margin:0 auto var(--s6); background:url(/site3d/store/dial.svg) center/contain no-repeat; }
-.last-call .core img { width:46%; height:auto; border-radius:23%; }
 .last-call h2 { font-size:var(--fs-xl); } .last-call p { margin:var(--s3) auto var(--s5); color:var(--muted); } .last-call .hero-actions { justify-content:center; }
 
 /* ---------- account ---------- */

@@ -91,3 +91,19 @@ body.has-chrome .foot nav a { display:flex; align-items:center; min-height:36px;
 @media (max-width:860px) { body.has-chrome .foot { grid-template-columns:minmax(0,1fr); } body.has-chrome .foot nav { grid-template-columns:repeat(2,minmax(0,1fr)); } body.has-chrome .foot nav a { min-height:44px; } }
 @media (max-width:430px) { body.has-chrome .nav { gap:8px !important; padding:0 8px 0 14px; } body.has-chrome .topbar .brand { width:84px; height:15px; } body.has-chrome .nav-links { gap:10px !important; } body.has-chrome .nav-links .btn { padding-inline:14px !important; } }
 @media (max-width:350px) { body.has-chrome .nav-links > a.keep { display:none; } }
+
+/* Doomsday, Privacy Notice (its own file stays exactly as approved) */
+@font-face { font-family:"Inter"; font-weight:400 700; font-display:swap; src:url(/site3d/store/inter-rupee.woff2) format("woff2"); unicode-range:U+20B9; }
+@font-face { font-family:"Inter"; font-weight:400 700; font-display:swap; src:url(/site3d/store/inter-latin.woff2) format("woff2"); unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+body.has-chrome { --accent:#a4c85a; background:#060c08 !important; color:#fbfdf8; font-family:Inter,system-ui,sans-serif; } body.has-chrome a { color:#a4c85a; } body.has-chrome a:hover { color:#c9e98a; } body.has-chrome :focus-visible { outline-color:#a4c85a; }
+body.has-chrome h1,body.has-chrome h2 { font-family:inherit; font-weight:540; line-height:1.03; } body.has-chrome h1 { max-width:12em; font-size:clamp(2.6rem,1.4rem + 4.6vw,5rem); letter-spacing:-.06em; } body.has-chrome h2 { font-size:clamp(1.5rem,1.3rem + .8vw,1.95rem); letter-spacing:-.04em; }
+body.has-chrome > main :is(p,li) { color:#d3dbd5; font-size:1.0625rem; } body.has-chrome .topbar .nav { background:linear-gradient(180deg,#132017e6,#0a120cf0); } body.has-chrome footer { background:#060b06; }
+body.has-chrome .nav-menu[open] .menu-panel { background:#0b120d !important; }
+body.has-chrome .topbar .brand,body.has-chrome .foot .brand { position:relative; } body.has-chrome .topbar .brand::after,body.has-chrome .foot .brand::after { content:""; position:absolute; inset:-14px -8px; }
+@media (max-width:385px) { body.has-chrome .nav-links > a.keep { display:none; } }
+@media (max-height:480px) and (orientation:landscape) { body.has-chrome .topbar { position:relative; } }
+@media (pointer:coarse) { body.has-chrome .foot nav a { min-height:44px; } }
+@media (min-width:386px) and (max-width:480px) { body.has-chrome .topbar .nav { gap:8px; padding:0 8px 0 14px; } body.has-chrome .topbar .brand { width:84px; height:15px; } body.has-chrome .nav-links { gap:10px; } body.has-chrome .nav-links .btn { padding-inline:14px !important; } }
+body.has-chrome .nav-menu summary { color:#fbfdf8; font-size:0; } body.has-chrome .nav-menu summary::before { content:""; width:18px; height:12px; background:linear-gradient(currentColor 0 0) top/100% 2px no-repeat,linear-gradient(currentColor 0 0) center/100% 2px no-repeat,linear-gradient(currentColor 0 0) bottom/100% 2px no-repeat; }
+body.has-chrome .foot-contact { display:grid; justify-items:start; gap:4px; margin:0; } body.has-chrome .foot-contact a { display:inline-flex; align-items:center; gap:10px; min-height:44px; color:#fbfdf8; font-size:.9375rem; font-weight:560; text-decoration:none; overflow-wrap:anywhere; } body.has-chrome .foot-contact a:hover { color:#a4c85a; text-decoration:underline; }
+body.has-chrome .foot-contact svg { flex:none; width:22px; height:22px; fill:none; stroke:#a4c85a; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
