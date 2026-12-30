@@ -88,7 +88,7 @@
             </tbody>
           </table>
         </div>
-        <p class="fine plans-note">Monthly Free and Plus quotas reset each license month. Benefits marked “from AVARA 1.3.4” need that version, which is available on Windows now. Some features differ between Windows and Mac.</p>
+        <p class="fine plans-note">Monthly Free and Plus quotas reset each license month. Benefits marked “from AVARA 1.3.4” need AVARA 1.3.4 or later; the current Windows version is 1.3.5. Some features differ between Windows and Mac.</p>
       </div>
     </div>
   </section>
@@ -130,7 +130,7 @@
         <details><summary>What is AVARA Free?</summary><p>AVARA Free costs ₹0/month on Windows (1.3.5) and Apple Silicon Mac (1.3.3, download paused for a security check). It includes 15 AVARA AI messages a week from version 1.3.4 (on 1.3.3 it uses your own API key), plus 3 website generations, 3 presentations and 30 screen actions each license month (from 1.3.4: 3 screen actions a week); website and presentation quotas reset each license month. Google write actions and Agent Mode are not included. From 1.3.4 it includes 20 minutes of phone remote control a month. Phone remote is paused for now, while we improve its privacy.</p></details>
         <details><summary>Is there a free trial?</summary><p>Yes. Eligible confirmed accounts can try AVARA Pro free for 7 days, once per account and computer. AVARA Free has no subscription charge and has usage limits. From version 1.3.4, up to three verified Free accounts on one computer share one allowance: 3 websites and 3 presentations a month, 3 screen actions and 15 AVARA AI messages a week, and 20 minutes of phone remote a month. Phone remote is paused for now, while we improve its privacy.</p></details>
         <details><summary>What happens after the Pro trial?</summary><p>After seven days, the trial returns to AVARA Free without a charge. A paid plan requires a separate purchase.</p></details>
-        <details><summary>What is the referral programme?</summary><p>AVARA 1.3.3 awards one Plus month to a referrer after the referred account’s first successful paid purchase. A referred account can earn only one reward; self-referrals, free registrations and Pro trials do not qualify. If the purchase is refunded, the reward is reversed. Existing Pro access is not downgraded.</p></details>
+        <details><summary>What is the referral programme?</summary><p>AVARA awards one Plus month to a referrer after the referred account’s first successful paid purchase. A referred account can earn only one reward; self-referrals, free registrations and Pro trials do not qualify. If the purchase is refunded, the reward is reversed. Existing Pro access is not downgraded.</p></details>
         <details><summary>How do I pay for a current paid plan?</summary><p>Choose Plus, Pro or a six-month paid plan inside AVARA to get a one-time code. Email the code to the AVARA owner at {{CONTACT_LINK}} and pay by cash or UPI. AVARA unlocks as soon as the owner approves. Free does not require payment.</p></details>
         <details><summary>Does AVARA work offline?</summary><p>AVARA checks your plan online and keeps a signed copy of the last answer, so it keeps working offline for up to 7 days (never past your plan’s expiry). Your AI provider may still need internet.</p></details>
         <details><summary>Can I change my plan?</summary><p>Yes. Before approval, choosing another plan gives you a new code. Later, open your plan screen in AVARA and choose Renew or change plan.</p></details>
@@ -538,7 +538,7 @@ if (field('link-form')) field('link-form').onsubmit = async event => {
   try { const result = await api('/api/account/link-installation', {code: field('link-code').value}); field('link-code').value = ''; notice(result.message); loadInstallations(); }
   catch (error) { if (error.status === 401) showSession(null); notice(error.message); }
 };
-// 1.3.3 early access: buttons stay disabled until the server confirms that
+// early access: buttons stay disabled until the server confirms that
 // private storage, Brevo and the owner notification address are configured.
 (() => {
   const form = field('early-access-form'), status = field('early-access-status');

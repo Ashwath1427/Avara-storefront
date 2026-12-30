@@ -388,7 +388,7 @@ def db():
       CREATE INDEX IF NOT EXISTS early_access_plan_idx ON early_access_registrations(preferred_plan);''')
     for column, kind in (
         # Existing wait-list rows were collected for 1.3.3. Keep their
-        # programme identity while new submissions explicitly select 1.3.4.
+        # programme identity while new submissions explicitly select EARLY_ACCESS_PROGRAM_VERSION.
         ('program_version', "TEXT NOT NULL DEFAULT '1.3.3'"),
         ('sheets_status', "TEXT NOT NULL DEFAULT 'pending'"),
         ('owner_email_status', "TEXT NOT NULL DEFAULT 'pending'"),
@@ -1789,9 +1789,9 @@ def moderate_review(review_id: int, data: ReviewModeration, request: Request):
     return {'message': 'Review ' + data.status + '.'}
 
 
-# ------------------------------------------------------------------ 1.3.4 early access
+# ------------------------------------------------------------------ early access list for the next version
 
-EARLY_ACCESS_PROGRAM_VERSION = '1.3.4'
+EARLY_ACCESS_PROGRAM_VERSION = '1.3.6'
 EARLY_ACCESS_PLANS = ('free', 'basic-monthly', 'pro-monthly', 'basic-six-month', 'pro-six-month', 'pro-trial')
 EARLY_ACCESS_PLAN_LABELS = {
     'free': 'AVARA Free', 'basic-monthly': 'AVARA Plus', 'pro-monthly': 'AVARA Pro',
