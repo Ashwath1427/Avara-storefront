@@ -1,5 +1,5 @@
 // The AVARA world at the end of the home page: a planet of metal plates with light in the seams. Decoration only.
-// It turns for a few seconds when it comes into view, then follows the pointer. Without scripts the eclipse stays.
+// It turns for a few seconds when it comes into view, then follows the pointer, or the scrolling on a touch screen. Without scripts the eclipse stays.
 (function () {
   var host = document.querySelector('.last-call .eclipse');
   if (!host || !window.IntersectionObserver) return;
@@ -51,7 +51,9 @@
   }
   function go() { if (!frame) frame = requestAnimationFrame(step); }
   function fit() {
-    size = Math.round(host.clientWidth * Math.min(devicePixelRatio || 1, 2));
+    var next = Math.round(host.clientWidth * Math.min(devicePixelRatio || 1, 2));
+    if (next === size) return;  // a phone also reports a resize when its address bar slides away
+    size = next;
     canvas.width = canvas.height = size; draw(angle);
   }
   new IntersectionObserver(function (seen) {
@@ -61,6 +63,11 @@
     if (!started) { started = true; target = angle + 1.9; }
     go();
   }).observe(host);
+  var from = scrollY;
+  if (!still && matchMedia('(pointer:coarse)').matches) addEventListener('scroll', function () {
+    var moved = scrollY - from; from = scrollY;
+    if (frame || (started && host.getBoundingClientRect().top < innerHeight && host.getBoundingClientRect().bottom > 0)) { target += moved * 0.003; go(); }
+  }, { passive: true });
   if (!still) host.closest('section').addEventListener('pointermove', function (e) {
     if (e.pointerType !== 'mouse' || !size) return;
     target = 2.3 + (e.clientX / innerWidth - 0.5) * 1.6; go();

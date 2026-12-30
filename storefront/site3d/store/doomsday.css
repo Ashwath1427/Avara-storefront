@@ -134,3 +134,43 @@ footer { background:#060b06; }
 /* footer contact */
 .foot-contact { display:grid; justify-items:start; gap:4px; margin:0; } .foot-contact a { display:inline-flex; align-items:center; gap:10px; min-height:44px; color:#fbfdf8; font-size:.9375rem; font-weight:560; text-decoration:none; overflow-wrap:anywhere; } .foot-contact a:hover { color:#a4c85a; text-decoration:underline; }
 .foot-contact svg { flex:none; width:22px; height:22px; fill:none; stroke:#a4c85a; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+
+/* ---------- every picture and animation whole, on every screen ---------- */
+/* the header is solid, and the page fades out above it */
+.topbar .nav { background:linear-gradient(180deg,#132017,#0a120c); }
+@media (max-width:1099px) { .topbar::before { content:""; position:absolute; z-index:-1; inset:-10px 0 auto; height:44px; pointer-events:none; background:linear-gradient(#060c08 24%,#060c0800); } }
+/* the eclipse of the hero: complete, beside the words on wide screens, above the app on smaller ones */
+@media (min-width:1100px) and (max-width:1399px) { .launch::after { left:calc(100% - 92px); width:124px; } }
+@media (max-width:1099px) {
+  .launch .hero-grid { row-gap:clamp(176px,24vw,232px); }
+  .launch .stage::before { inset:auto auto calc(100% + 34px) 50%; width:clamp(108px,15vw,150px); height:auto; aspect-ratio:1; margin-left:calc(clamp(108px,15vw,150px)/-2); }
+}
+/* pictures of the app in the features: the whole picture in its own frame */
+.work .shot,.work .wide .shot,.work article:nth-child(4) .shot { flex:none; aspect-ratio:auto; margin:auto max(var(--gutter),4.6vw) clamp(32px,4.6vw,72px); border-width:1px; border-radius:16px; }
+.work .shot picture { height:auto; } .work .shot img { height:auto; object-fit:contain; }
+.work .made { align-items:end; } .work article:nth-child(4) .shot img { aspect-ratio:2; object-fit:cover; }
+@media (max-width:640px) { .work .wide .shot img { aspect-ratio:2.25; object-fit:cover; } }
+@media (min-width:901px) { .work .wide .shot { margin:clamp(40px,5vw,80px) max(var(--gutter),4.6vw) clamp(40px,5vw,80px) 0; align-self:center; } }
+/* the world at the end: above the peaks, not behind them */
+.last-call { --world:clamp(230px,34vw,460px); padding-bottom:calc(var(--world) + clamp(150px,15vw,230px)); }
+.last-call::before { background-size:max(1100px,100%) auto; background-position:center bottom clamp(-420px,-24vw,-250px); }
+.last-call .eclipse { width:var(--world); bottom:clamp(84px,9vw,140px); }
+@media (max-width:640px) {
+  :root { --s9:50px; }
+  .hero.launch { padding-top:calc(76px + 32px); padding-bottom:28px; } .launch .hero-copy { gap:16px; } .launch .hero-grid { row-gap:164px; }
+  .launch .stage::before { bottom:calc(100% + 28px); }
+  .window { box-shadow:0 0 0 1px #dfe8e14d,0 0 0 5px #0d1810,0 0 0 6px #dfe8e124,0 30px 60px -20px #000,0 0 70px -14px #5fae4a73; }
+  .launch .stage { width:calc(100% - 12px); }
+  /* the words on the left, the pause button on the right, the choices below */
+  .scene .caption,.scene .caption b { text-align:left; } .scene .caption { inset:calc(100% + 22px) 60px auto 2px; }
+  .scene-bar { position:relative; margin-top:116px; } .scene-bar .scene-pause { position:absolute; right:0; top:-98px; min-width:48px !important; min-height:48px; margin:0; padding:0; border:1px solid var(--line-strong); border-radius:50%; }
+  .scene-tabs { width:100%; } .stage-note { margin-top:14px; }
+  .work .words { gap:10px; padding:36px var(--gutter) 22px; } .work .shot,.work .wide .shot,.work article:nth-child(4) .shot { margin:0 var(--gutter) 36px; } .work .made { padding:0 var(--gutter) 36px; }
+  .section-head { margin-bottom:24px; } .hero:not(.launch) { padding-bottom:200px; } .hero:not(.launch)::before { background-size:1000px auto; background-position:center bottom -230px; }
+  .last-call { --world:min(64vw,270px); padding-top:64px; padding-bottom:calc(var(--world) + 150px); }
+  .last-call::before { background-size:900px auto; background-position:center bottom -250px; } .last-call .eclipse { bottom:88px; }
+  footer { padding-top:44px; }
+}
+@media (max-height:480px) and (orientation:landscape) { .last-call { --world:200px; } .topbar::before { content:none; } }
+@media (min-width:641px) and (max-width:760px) { .scene-bar { flex-wrap:nowrap; } .scene-tabs { flex:1; min-width:0; } .scene-bar .scene-tabs button { flex:1; min-width:0; padding-inline:4px; } }
+@media (max-width:350px) { .scene-bar { margin-top:154px; } .scene-bar .scene-pause { top:-136px; } .founders dd { font-size:.8125rem; } }
